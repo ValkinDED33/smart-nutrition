@@ -17,6 +17,7 @@ import {
 import { clearSyncOutbox } from "@shared/lib/syncOutbox";
 import { resolveCloudSyncFailureMessage } from "@shared/lib/cloudSyncErrors";
 import type { User } from "@domain/user/types";
+import type { PartnerConnectionResult } from "@shared/api/authRemote";
 import profileReducer, {
   normalizeProfileState,
   replaceProfileState,
@@ -34,6 +35,21 @@ type ProfileSyncAction =
 type ProfileSyncDispatch = (action: ProfileSyncAction) => unknown;
 
 type ProfileConflictRebase = (freshProfile: ProfileState) => ProfileState;
+
+export const applyPartnerConnectionResult = (
+  dispatch: ProfileSyncDispatch,
+  result: PartnerConnectionResult
+) => {
+  if (!result.ok || !isPlainObject(result.profile) ||
+    !isPlainObject(result.profile.partnerSharing) ||
+    !Array.isArray(result.profile.partnerSharing.links)) {
+    throw new Error("Partner connection could not be synchronized. Try again.");
+  }
+  dispatch(replaceProfileState(result.profile));
+  if (result.meta) {
+    dispatch(setCloudMeta(result.meta));
+  }
+};
 
 const PROFILE_CONFLICT_RETRY_MESSAGE =
   "Cloud data changed on another device. The latest cloud version has been loaded; please apply your profile change again.";

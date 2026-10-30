@@ -1,6 +1,6 @@
 import { lazy, Suspense, useEffect, useState } from "react";
 import { useSelector } from "react-redux";
-import { useNavigate } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import {
   Alert,
   Box,
@@ -218,6 +218,7 @@ const aiCopy = {
     backup: "Резерв",
     sections: {
       companion: "Помічник",
+      chat: "Чат",
       progress: "Прогрес",
       memory: "Пам'ять",
       settings: "Налаштування",
@@ -357,6 +358,7 @@ const aiCopy = {
     backup: "Zapasowy",
     sections: {
       companion: "Asystent",
+      chat: "Czat",
       progress: "Progres",
       memory: "Pamięć",
       settings: "Ustawienia",
@@ -496,6 +498,7 @@ const aiCopy = {
     backup: "Backup",
     sections: {
       companion: "Assistant",
+      chat: "Chat",
       progress: "Progress",
       memory: "Memory",
       settings: "Settings",
@@ -504,7 +507,7 @@ const aiCopy = {
   },
 } as const;
 
-type AiCompanionSection = "companion" | "progress" | "memory" | "settings";
+type AiCompanionSection = "companion" | "chat" | "progress" | "memory" | "settings";
 
 type AiCopy = (typeof aiCopy)[keyof typeof aiCopy];
 
@@ -572,6 +575,8 @@ const getAiCopy = (language: AppLanguage): AiCopy => {
 
 const getSectionLabel = (copy: AiCopy, section: AiCompanionSection): string => {
   switch (section) {
+    case "chat":
+      return copy.sections.chat;
     case "progress":
       return copy.sections.progress;
     case "memory":
@@ -678,7 +683,22 @@ const AiCompanionPage = () => {
   const { appLanguage } = useLanguage();
   const copy = getAiCopy(appLanguage);
   const [runtimeStatus, setRuntimeStatus] = useState<AssistantRuntimeStatus | null>(null);
-  const [activeSection, setActiveSection] = useState<AiCompanionSection>("companion");
+  const [searchParams, setSearchParams] = useSearchParams();
+  const requestedSection = searchParams.get("section");
+  const activeSection: AiCompanionSection =
+    requestedSection === "chat" || requestedSection === "progress" ||
+    requestedSection === "memory" || requestedSection === "settings"
+      ? requestedSection
+      : "companion";
+  const setActiveSection = (section: AiCompanionSection) => {
+    const nextParams = new URLSearchParams(searchParams);
+    if (section === "companion") {
+      nextParams.delete("section");
+    } else {
+      nextParams.set("section", section);
+    }
+    setSearchParams(nextParams, { replace: true });
+  };
   const recoveryCopy = buildLazyModuleRecoveryCopy(
     appLanguage,
     getSectionLabel(copy, activeSection)
@@ -755,7 +775,7 @@ const AiCompanionPage = () => {
             id: "water",
             title: copy.waterTitle(remainingWaterMl),
             body: copy.waterBody,
-            to: "/progress",
+            to: "/progress?section=water",
             progress: water.dailyWaterGoal
               ? Math.min((water.consumedMl / water.dailyWaterGoal) * 100, 100)
               : 0,
@@ -811,6 +831,7 @@ const AiCompanionPage = () => {
   ];
   const sections = [
     { id: "companion", label: getSectionLabel(copy, "companion") },
+    { id: "chat", label: getSectionLabel(copy, "chat") },
     { id: "progress", label: getSectionLabel(copy, "progress") },
     { id: "memory", label: getSectionLabel(copy, "memory") },
     { id: "settings", label: getSectionLabel(copy, "settings") },
@@ -1834,17 +1855,22 @@ const AiCompanionPage = () => {
           )}
         </Stack>
       </Paper>
+        </Stack>
+      ) : null}
+
+      {activeSection === "chat" ? (
+        <Box data-ai-assistant-chat="true">
           <LazyModuleBoundary
             errorTitle={recoveryCopy.errorTitle}
             errorBody={recoveryCopy.errorBody}
             reloadLabel={recoveryCopy.reloadLabel}
-            resetKey="ai-companion:settings-runtime"
+            resetKey="ai-companion:chat"
           >
             <Suspense fallback={<LoadingSkeleton cards={1} bodyRows={3} />}>
               <AssistantRuntimeCard />
             </Suspense>
           </LazyModuleBoundary>
-        </Stack>
+        </Box>
       ) : null}
 
       {activeSection === "progress" ? (

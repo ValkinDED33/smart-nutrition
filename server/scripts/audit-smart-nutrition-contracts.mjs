@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { execSync } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { createAuthRepository } from "../repositories/authRepository.mjs";
 
 const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 
@@ -57,7 +58,6 @@ const httpSource = readSource("server/lib/http.mjs");
 const httpTestSource = readSource("server/lib/http.test.mjs");
 const errorHandlerSource = readSource("server/runtime/errorHandler.mjs");
 const domainSource = readSource("server/lib/domain.mjs");
-const authRepositorySource = readSource("server/repositories/authRepository.mjs");
 const stateRepositorySource = readSource("server/repositories/stateRepository.mjs");
 const telegramServiceSource = readSource("server/services/telegramService.mjs");
 const telegramPhotoIntakeServiceSource = readSource(
@@ -671,12 +671,33 @@ addCheck(
   "Community actions must not dispatch locally computed state as success; backend must return canonical community state and frontend must reject missing canonical payloads."
 );
 
+const reminderContractInput = [{ id: "contract-reminder" }];
+const reminderContractOptions = { expectedReminders: [] };
+const reminderContractResult = { id: "contract-user", medicationReminders: reminderContractInput };
+const reminderContractCalls = [];
+let legacyReminderContractCalled = false;
+const reminderContractRepository = createAuthRepository({
+  updateUserReminders: (...args) => {
+    reminderContractCalls.push(args);
+    return reminderContractResult;
+  },
+  updateUserMedicationReminders: () => {
+    legacyReminderContractCalled = true;
+    return null;
+  },
+});
+const reminderContractSaved = reminderContractRepository.updateUserMedicationReminders(
+  "contract-user", reminderContractInput, reminderContractOptions
+);
+
 addCheck(
   "legacy reminder repository path delegates to canonical reminders",
-  /updateUserMedicationReminders:\s*\(userId,\s*reminders\)\s*=>\s*[\s\S]*storage\.updateUserReminders\?\.\(userId,\s*reminders\)/.test(
-    authRepositorySource
-  ),
-  "Legacy medication reminder repository method must delegate to canonical updateUserReminders before legacy compatibility."
+  reminderContractSaved === reminderContractResult &&
+    !legacyReminderContractCalled && reminderContractCalls.length === 1 &&
+    reminderContractCalls[0][0] === "contract-user" &&
+    reminderContractCalls[0][1] === reminderContractInput &&
+    reminderContractCalls[0][2] === reminderContractOptions,
+  "Legacy medication reminder repository method must call canonical updateUserReminders first and forward optimistic concurrency options."
 );
 
 addCheck(

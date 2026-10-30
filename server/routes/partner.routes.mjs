@@ -14,6 +14,11 @@ export const createPartnerRoutes = ({ partnerController } = {}) =>
           pathname: "/api/partner/pregnancy",
           handler: partnerController.listPregnancyShares,
         },
+        {
+          method: "POST",
+          pathname: "/api/partner/disconnect",
+          handler: partnerController.disconnectPartner,
+        },
       ]
     : [];
 
@@ -36,5 +41,9 @@ export const createPartnerController = ({ partnerService, bodyLimitBytes }) => (
 
   listPregnancyShares: async ({ response, auth }) => {
     sendJson(response, 200, await partnerService.listPregnancyShares(auth.user));
+  },
+  disconnectPartner: async ({ request, response, auth }) => {
+    const body = await readJsonBody(request, bodyLimitBytes);
+    sendJson(response, 200, await partnerService.disconnectPartner(auth.user, body?.partnerUserId));
   },
 });

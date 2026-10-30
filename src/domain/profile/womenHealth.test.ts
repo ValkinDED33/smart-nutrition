@@ -11,6 +11,8 @@ import {
   estimatePregnancyFromLastPeriod,
   getPregnancyMonth,
   getPregnancyTrimester,
+  normalizePregnancyDay,
+  parseDateInputValue,
 } from "./pregnancyDateMath";
 
 const NOW = new Date("2026-07-12T12:00:00.000Z");
@@ -19,6 +21,15 @@ const ESTIMATED_DUE_DATE = "2027-01-08";
 const ESTIMATED_LAST_PERIOD = "2026-04-03";
 
 describe("women health domain", () => {
+  it("rejects impossible calendar dates and absent gestational values", () => {
+    expect(parseDateInputValue("2026-02-31")).toBeNull();
+    expect(parseDateInputValue("2026-13-01")).toBeNull();
+    expect(parseDateInputValue("2024-02-29")?.toISOString()).toBe("2024-02-29T00:00:00.000Z");
+    expect(normalizePregnancyDay(null)).toBeNull();
+    expect(normalizePregnancyDay("")).toBeNull();
+    expect(getPregnancyMonth(null)).toBeNull();
+    expect(estimatePregnancyFromDueDate("2026-02-31", NOW)).toBeNull();
+  });
   it("uses an explicitly confirmed pregnancy week first", () => {
     const week = getEffectivePregnancyWeek(
       {

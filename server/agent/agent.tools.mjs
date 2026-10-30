@@ -639,6 +639,10 @@ export const createAgentTools = ({
   now = () => new Date(),
 } = {}) => {
   const reminders = reminderService ?? medicationReminderService;
+  const getMutationContext = async (user) => {
+    const meta = await stateService?.getSnapshotMeta?.(user);
+    return { source: "assistant-agent", ...(meta?.updatedAt ? { baseVersion: meta.updatedAt } : {}) };
+  };
 
   const addWater = async (user, { amountMl }) => {
     if (!stateService?.getWaterState || !stateService?.saveWaterState) {
@@ -646,6 +650,7 @@ export const createAgentTools = ({
     }
 
     const normalizedAmountMl = Math.min(toPositiveInteger(amountMl, 250), 3000);
+    const syncContext = await getMutationContext(user);
     const currentWaterState = normalizeWaterStateForToday(
       await stateService.getWaterState(user),
       now()
@@ -658,15 +663,17 @@ export const createAgentTools = ({
       now()
     );
 
-    await stateService.saveWaterState(user, nextWaterState, {
-      source: "assistant-agent",
-    });
+    const saved = await stateService.saveWaterState(user, nextWaterState, syncContext);
+    if (!saved || Number(saved.consumedMl) !== nextWaterState.consumedMl ||
+      saved.lastLoggedOn !== nextWaterState.lastLoggedOn) {
+      return { ok: false, code: "WATER_NOT_CONFIRMED" };
+    }
 
     return {
       ok: true,
       type: "water_added",
       amountMl: normalizedAmountMl,
-      water: toWaterStatus(nextWaterState),
+      water: toWaterStatus(saved),
     };
   };
 
@@ -721,6 +728,7 @@ export const createAgentTools = ({
     const normalizedQuantity = Math.min(toPositiveInteger(quantity, 100), 5000);
     const normalizedMealType = toMealType(mealType);
     const eatenAt = now().toISOString();
+    const syncContext = await getMutationContext(user);
     const intakeResult = await stateService.addProductIntake(
       user,
       {
@@ -736,7 +744,7 @@ export const createAgentTools = ({
         },
       },
       undefined,
-      { source: "assistant-agent" }
+      syncContext
     );
 
     if (intakeResult?.outcomes?.mealAdded !== true) {
@@ -786,9 +794,8 @@ export const createAgentTools = ({
       };
     }
 
-    await stateService.upsertMealProduct(user, "saved", product, {
-      source: "assistant-agent",
-    });
+    const syncContext = await getMutationContext(user);
+    await stateService.upsertMealProduct(user, "saved", product, syncContext);
 
     const confirmedMealState = await stateService.getMealState(user);
     const confirmedProduct = Array.isArray(confirmedMealState?.savedProducts)
@@ -872,7 +879,8 @@ export const createAgentTools = ({
       }))
     );
 
-    await stateService.addMealTemplate(user, template, { source: "assistant-agent" });
+    const syncContext = await getMutationContext(user);
+    await stateService.addMealTemplate(user, template, syncContext);
 
     const confirmedMealState = await stateService.getMealState(user);
     const confirmedTemplate = findConfirmedTemplate(confirmedMealState, template.id);
@@ -1016,6 +1024,7 @@ export const createAgentTools = ({
       return { ok: false, code: "INVALID_WEIGHT" };
     }
 
+    const syncContext = await getMutationContext(user);
     const currentProfileState = await stateService.getProfileState(user);
     const previousWeight =
       Array.isArray(currentProfileState?.weightHistory) &&
@@ -1037,9 +1046,7 @@ export const createAgentTools = ({
       ].slice(-180),
     };
 
-    await stateService.saveProfileState(user, nextProfileState, {
-      source: "assistant-agent",
-    });
+    await stateService.saveProfileState(user, nextProfileState, syncContext);
 
     const confirmedProfileState = await stateService.getProfileState(user);
     const confirmedEntry = Array.isArray(confirmedProfileState?.weightHistory)
@@ -1072,6 +1079,7 @@ export const createAgentTools = ({
       return { ok: false, code: "INVALID_SYMPTOM" };
     }
 
+    const syncContext = await getMutationContext(user);
     const currentProfileState = await stateService.getProfileState(user);
     const currentWomenHealth = currentProfileState?.womenHealth ?? {};
     const currentHistory = Array.isArray(currentWomenHealth.symptomHistory)
@@ -1094,9 +1102,7 @@ export const createAgentTools = ({
       },
     };
 
-    await stateService.saveProfileState(user, nextProfileState, {
-      source: "assistant-agent",
-    });
+    await stateService.saveProfileState(user, nextProfileState, syncContext);
 
     const confirmedProfileState = await stateService.getProfileState(user);
     const confirmedEntry = Array.isArray(confirmedProfileState?.womenHealth?.symptomHistory)

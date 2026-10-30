@@ -20,8 +20,10 @@ describe("PartnerInvitePage contract", () => {
 
     expect(inviteSource).toContain("PENDING_PARTNER_INVITE_KEY");
     expect(inviteSource).toContain("acceptRemotePartnerInvite");
-    expect(loginSource).toContain("acceptRemotePartnerInvite(pendingPartnerInvite)");
-    expect(verifySource).toContain("acceptRemotePartnerInvite(pendingPartnerInvite)");
+    expect(loginSource).toContain("getPendingPartnerInvitePath()");
+    expect(verifySource).toContain("getPendingPartnerInvitePath()");
+    expect(loginSource).not.toContain("acceptRemotePartnerInvite");
+    expect(verifySource).not.toContain("acceptRemotePartnerInvite");
     expect(inviteSource).not.toContain("partnerInvite=");
     expect(inviteSource).not.toContain("localStorage");
   });

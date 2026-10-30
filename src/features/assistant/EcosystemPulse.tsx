@@ -232,10 +232,10 @@ export const EcosystemPulse = ({ focus }: EcosystemPulseProps) => {
               icon={<Sparkles size={14} />}
               label={copy.worker}
               variant="outlined"
-              sx={{ fontWeight: 900 }}
+              sx={{ fontWeight: 900, display: { xs: "none", sm: "inline-flex" } }}
             />
           </Stack>
-          <Typography color="text.secondary" sx={{ lineHeight: 1.45 }}>
+          <Typography color="text.secondary" sx={{ lineHeight: 1.45, display: { xs: "none", sm: "block" } }}>
             {getFocusText(copy, focus)}
           </Typography>
           <Box
@@ -294,58 +294,54 @@ export const EcosystemPulse = ({ focus }: EcosystemPulseProps) => {
                   </Typography>
                 </Stack>
               ))}
+              <Stack direction="row" spacing={0.8} useFlexGap flexWrap="wrap">
+                <Chip size="small" label={`${copy.meal}: ${meals.length}`} />
+                <Chip size="small" label={`${copy.water}: ${formatPercent(waterPercent)}`} />
+                <Chip size="small" label={`${copy.companion}: ${companionBondPercent}%`} />
+              </Stack>
+              <LinearProgress
+                variant="determinate"
+                value={combinedSignal}
+                sx={{
+                  height: 6,
+                  borderRadius: 999,
+                  backgroundColor: "var(--sn-surface-muted)",
+                  "& .MuiLinearProgress-bar": {
+                    borderRadius: 999,
+                    background: "linear-gradient(135deg, #0f766e 0%, #14b8a6 48%, #84cc16 100%)",
+                  },
+                }}
+              />
+              <Stack
+                direction="row"
+                spacing={0.65}
+                useFlexGap
+                flexWrap="wrap"
+                data-ai-worker-pulse-tools="true"
+              >
+                {assistantWorkerTools.map((tool) => {
+                  const Icon = pulseToolIcons[tool.id] ?? Sparkles;
+                  const label = getAssistantWorkerToolText(tool.id, appLanguage, "short");
+
+                  return (
+                    <Chip
+                      key={tool.id}
+                      size="small"
+                      icon={<Icon size={13} />}
+                      label={label}
+                      variant="outlined"
+                      sx={{
+                        maxWidth: "100%",
+                        borderColor: "var(--sn-border-soft)",
+                        backgroundColor: "var(--sn-surface-glass)",
+                        fontWeight: 850,
+                      }}
+                    />
+                  );
+                })}
+              </Stack>
             </Stack>
           </Box>
-          <Stack direction="row" spacing={0.8} useFlexGap flexWrap="wrap">
-            <Chip size="small" label={`${copy.meal}: ${meals.length}`} />
-            <Chip size="small" label={`${copy.water}: ${formatPercent(waterPercent)}`} />
-            <Chip size="small" label={`${copy.companion}: ${companionBondPercent}%`} />
-          </Stack>
-          <LinearProgress
-            variant="determinate"
-            value={combinedSignal}
-            sx={{
-              height: 6,
-              borderRadius: 999,
-              backgroundColor: "var(--sn-surface-muted)",
-              "& .MuiLinearProgress-bar": {
-                borderRadius: 999,
-                background: "linear-gradient(135deg, #0f766e 0%, #14b8a6 48%, #84cc16 100%)",
-              },
-            }}
-          />
-          <Stack
-            direction="row"
-            spacing={0.65}
-            useFlexGap
-            flexWrap="wrap"
-            data-ai-worker-pulse-tools="true"
-          >
-            {assistantWorkerTools.map((tool) => {
-              const Icon = pulseToolIcons[tool.id] ?? Sparkles;
-              const label = getAssistantWorkerToolText(
-                tool.id,
-                appLanguage,
-                "short"
-              );
-
-              return (
-                <Chip
-                  key={tool.id}
-                  size="small"
-                  icon={<Icon size={13} />}
-                  label={label}
-                  variant="outlined"
-                  sx={{
-                    maxWidth: "100%",
-                    borderColor: "var(--sn-border-soft)",
-                    backgroundColor: "var(--sn-surface-glass)",
-                    fontWeight: 850,
-                  }}
-                />
-              );
-            })}
-          </Stack>
         </Stack>
       </Stack>
     </Box>

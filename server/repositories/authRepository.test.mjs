@@ -15,7 +15,7 @@ describe("createAuthRepository reminder persistence", () => {
       id: "user-1",
       medicationReminders: [],
     });
-    expect(storage.updateUserReminders).toHaveBeenCalledWith("user-1", reminders);
+    expect(storage.updateUserReminders).toHaveBeenCalledWith("user-1", reminders, undefined);
     expect(storage.updateUserMedicationReminders).not.toHaveBeenCalled();
   });
 
@@ -33,6 +33,16 @@ describe("createAuthRepository reminder persistence", () => {
       id: "user-1",
       medicationReminders: [],
     });
-    expect(storage.updateUserMedicationReminders).toHaveBeenCalledWith("user-1", reminders);
+    expect(storage.updateUserMedicationReminders).toHaveBeenCalledWith("user-1", reminders, undefined);
+  });
+
+  it("preserves the conditional reminder-write contract through both API names", () => {
+    const storage = { updateUserReminders: vi.fn(() => ({ id: "user-1" })) };
+    const repository = createAuthRepository(storage);
+    const options = { expectedReminders: [{ id: "existing" }] };
+    repository.updateUserReminders("user-1", [], options);
+    repository.updateUserMedicationReminders("user-1", [], options);
+    expect(storage.updateUserReminders).toHaveBeenNthCalledWith(1, "user-1", [], options);
+    expect(storage.updateUserReminders).toHaveBeenNthCalledWith(2, "user-1", [], options);
   });
 });

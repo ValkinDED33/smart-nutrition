@@ -251,7 +251,7 @@ function App() {
               <Route
                 path="/verify-email"
                 element={
-                  <PublicRoute>
+                  <PublicRoute redirectAuthenticated={false}>
                     <VerifyEmailPage />
                   </PublicRoute>
                 }
@@ -453,7 +453,7 @@ function App() {
               />
               <Route
                 path="/water"
-                element={<Navigate to="/progress" replace />}
+                element={<Navigate to="/progress?section=water" replace />}
               />
               <Route path="/ai" element={<Navigate to="/coach" replace />} />
               <Route

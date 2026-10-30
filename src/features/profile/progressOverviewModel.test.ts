@@ -7,7 +7,17 @@ import {
   createProgressOverviewItems,
   formatProgressPercent,
   getProgressTone,
+  resolveProgressSection,
 } from "./progressOverviewModel";
+
+describe("progress section navigation", () => {
+  it.each(["water", "body", "trends", "weight"])("restores the %s section", (section) => {
+    expect(resolveProgressSection(section)).toBe(section);
+  });
+  it.each([null, "", "unknown", "//example.com"])("falls back safely for %s", (section) => {
+    expect(resolveProgressSection(section)).toBe("weight");
+  });
+});
 
 const labels = {
   calories: "Calories",
@@ -20,6 +30,7 @@ const labels = {
   mealsDetail: (count: number) => `${count}/4 today`,
   checkInDetail: (count: number) => `${count} entries`,
 };
+const REPORT_NOW = new Date("2026-07-21T12:00:00.000Z");
 
 const createProfile = (overrides: Partial<ProfileState> = {}) =>
   ({
@@ -98,12 +109,25 @@ const createWater = (overrides: Partial<WaterState> = {}) =>
   }) satisfies WaterState;
 
 describe("progressOverviewModel", () => {
+  it("uses the shared protein goal and excludes past meals from today's totals", () => {
+    const meal = createMeal();
+    meal.totalNutrients = { ...meal.totalNutrients, calories: 9999, protein: 999 };
+    const items = createProgressOverviewItems({
+      profile: createProfile(), meal, water: createWater(), proteinTarget: 119,
+      now: REPORT_NOW, labels,
+    });
+    expect(items.find((item) => item.domain === "calories")?.detail).toBe("1200 / 2000 kcal");
+    expect(items.find((item) => item.domain === "protein")).toMatchObject({
+      value: 76, detail: "90 / 119 g",
+    });
+  });
   it("builds one tested overview across every counted progress domain", () => {
     const items = createProgressOverviewItems({
       profile: createProfile(),
       meal: createMeal(),
       water: createWater(),
-      now: new Date("2026-07-21T12:00:00.000Z"),
+      proteinTarget: 150,
+      now: REPORT_NOW,
       labels,
     });
 
@@ -153,7 +177,8 @@ describe("progressOverviewModel", () => {
       }),
       meal: createMeal(),
       water: createWater({ dailyWaterGoal: 0 }),
-      now: new Date("2026-07-21T12:00:00.000Z"),
+      proteinTarget: 0,
+      now: REPORT_NOW,
       labels,
     });
 

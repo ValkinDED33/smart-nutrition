@@ -44,6 +44,9 @@ import {
   type AssistantWorkerToolId,
 } from "@features/assistant/assistantManifest";
 
+const COLLECTION_ACTION_BACKGROUND = "rgba(229,249,255,0.08)";
+const COLLECTION_HIGHLIGHT_COLOR = "rgba(229,249,255,0.16)";
+
 const shopCopy = {
   uk: {
     title: "Студія AI-помічника",
@@ -592,6 +595,18 @@ const CompanionShopCard = () => {
         color: "#e5f9ff",
         background:
           "linear-gradient(115deg, rgba(34,211,238,0.08) 0 1px, transparent 1px 128px), linear-gradient(145deg, #020617 0%, #071322 46%, #061f1b 100%)",
+        "body[data-sn-color-mode='light'] &.MuiPaper-root": {
+          backgroundColor: "#020617",
+          backgroundImage: "none",
+          "& .MuiPaper-root": {
+            backgroundColor: "#0b1924",
+            backgroundImage: "none",
+          },
+          "& .MuiChip-colorDefault": {
+            color: "#e5f9ff",
+            backgroundColor: "rgba(229,249,255,0.1)",
+          },
+        },
       }}
     >
       <Stack spacing={{ xs: 1.2, md: 2.5 }}>
@@ -671,11 +686,11 @@ const CompanionShopCard = () => {
           sx={{
             display: "grid",
             gridTemplateColumns: {
-              xs: "1fr",
-              lg: "190px minmax(420px, 0.98fr) minmax(430px, 1.02fr)",
+              xs: "minmax(0, 1fr)",
+              lg: "190px minmax(0, 0.98fr) minmax(0, 1.02fr)",
             },
             gap: 2,
-            alignItems: "stretch",
+            alignItems: "start",
           }}
         >
           <Paper
@@ -867,12 +882,12 @@ const CompanionShopCard = () => {
                 sx={{
                   display: "grid",
                   gridTemplateColumns: {
-                    xs: "repeat(2, minmax(136px, 1fr))",
+                    xs: "repeat(2, minmax(0, 1fr))",
                     sm: "repeat(3, minmax(0, 1fr))",
                   },
                   gap: 1.1,
-                  maxHeight: { xs: "min(54vh, 560px)", md: "none" },
-                  overflowY: { xs: "auto", md: "visible" },
+                  maxHeight: { xs: "min(54vh, 560px)", md: "min(64vh, 680px)" },
+                  overflowY: "auto",
                   overscrollBehavior: "contain",
                   pr: { xs: 0.5, md: 0 },
                   scrollPaddingBottom: 12,
@@ -914,6 +929,7 @@ const CompanionShopCard = () => {
                       onClick={() => setPreviewItemId(item.id)}
                       sx={{
                         p: 1,
+                        minWidth: 0,
                         borderRadius: 1,
                         minHeight: { xs: 188, md: 230 },
                         cursor: "pointer",
@@ -989,8 +1005,8 @@ const CompanionShopCard = () => {
                         >
                           {getCatalogText(item.tagLabel, locale)}
                         </Typography>
-                        <Stack direction="row" spacing={1} alignItems="center">
-                          <Typography sx={{ fontWeight: 950, color: "#a7f3d0" }}>
+                        <Stack spacing={0.75}>
+                          <Typography sx={{ fontWeight: 700, fontSize: 14, color: "#a7f3d0", overflowWrap: "anywhere" }}>
                             {priceLabel}
                           </Typography>
                           <Button
@@ -1002,12 +1018,21 @@ const CompanionShopCard = () => {
                               void handleItemAction(item);
                             }}
                             sx={{
-                              ml: "auto",
+                              width: "100%",
+                              minHeight: 36,
                               minWidth: 0,
                               textTransform: "none",
                               fontWeight: 900,
                               color: isEquipped ? undefined : "#dffbff",
+                              backgroundColor: isEquipped ? undefined : COLLECTION_ACTION_BACKGROUND,
                               borderColor: "rgba(229,249,255,0.24)",
+                              "&:hover": {
+                                backgroundColor: COLLECTION_HIGHLIGHT_COLOR,
+                              },
+                              "&.Mui-disabled": {
+                                color: "rgba(229,249,255,0.5)",
+                                borderColor: "rgba(229,249,255,0.12)",
+                              },
                             }}
                           >
                             {isSaving
@@ -1029,6 +1054,8 @@ const CompanionShopCard = () => {
             variant="outlined"
             data-companion-live-preview="true"
             sx={{
+              minWidth: 0,
+              width: "100%",
               position: "relative",
               minHeight: { xs: 320, sm: 430, lg: 620 },
               p: { xs: 1.25, md: 3 },
@@ -1102,7 +1129,7 @@ const CompanionShopCard = () => {
                         background: "rgba(15,23,42,0.72)",
                         backdropFilter: "blur(14px)",
                         display: {
-                          xs: index > 1 ? "none" : "block",
+                          xs: "none",
                           md: index > 5 ? "none" : "block",
                           xl: "block",
                         },
@@ -1184,7 +1211,7 @@ const CompanionShopCard = () => {
                   mt: "auto",
                   borderRadius: 1,
                   color: "inherit",
-                  borderColor: "rgba(229,249,255,0.16)",
+                  borderColor: COLLECTION_HIGHLIGHT_COLOR,
                   background: "rgba(2,6,23,0.62)",
                 }}
               >
@@ -1250,12 +1277,17 @@ const CompanionShopCard = () => {
                       <Button
                         variant="outlined"
                         startIcon={<MessageCircle size={16} />}
-                        onClick={() => navigate("/coach")}
+                        onClick={() => navigate("/coach?section=chat")}
                         sx={{
                           textTransform: "none",
                           fontWeight: 900,
                           color: "#dffbff",
+                          backgroundColor: COLLECTION_ACTION_BACKGROUND,
                           borderColor: "rgba(229,249,255,0.24)",
+                          "&:hover": {
+                            backgroundColor: COLLECTION_HIGHLIGHT_COLOR,
+                            borderColor: "#67e8f9",
+                          },
                         }}
                       >
                         {copy.tryInChat}

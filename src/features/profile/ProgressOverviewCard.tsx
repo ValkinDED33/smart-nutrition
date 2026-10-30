@@ -9,6 +9,7 @@ import {
 } from "@mui/material";
 import { useSelector } from "react-redux";
 import type { RootState } from "../../app/store";
+import { selectDailyMacroTargets } from "./selectors";
 import { useLanguage } from "../../shared/language";
 import type { AppLanguage } from "../../shared/types/i18n";
 import { createWaterGlassSlots } from "../water/waterModel";
@@ -98,13 +99,14 @@ export const ProgressOverviewCard = ({ onSelectDomain }: ProgressOverviewCardPro
   const profile = useSelector((state: RootState) => state.profile);
   const meal = useSelector((state: RootState) => state.meal);
   const water = useSelector((state: RootState) => state.water);
+  const macroTargets = useSelector(selectDailyMacroTargets);
   const overviewWaterGlasses = createWaterGlassSlots(
     water.consumedMl,
     water.dailyWaterGoal,
     water.glassSizeMl,
     6
   ).slice(0, 8);
-  const items = createProgressOverviewItems({ profile, meal, water, labels: copy });
+  const items = createProgressOverviewItems({ profile, meal, water, proteinTarget: macroTargets.protein, labels: copy });
 
   return (
     <Paper

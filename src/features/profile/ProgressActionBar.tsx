@@ -50,6 +50,8 @@ const progressActionCopy = {
     fullscreen: "На весь екран",
     fullscreenShort: "Екран",
     copied: "Звіт скопійовано.",
+    copyFailed: "Не вдалося скопіювати звіт. Спробуйте ще раз.",
+    fullscreenFailed: "Не вдалося відкрити повний екран. Спробуйте ще раз.",
     fullscreenUnsupported: "Fullscreen недоступний у цьому браузері.",
     calories: "Калорії",
     water: "Вода",
@@ -64,6 +66,8 @@ const progressActionCopy = {
     fullscreen: "Pełny ekran",
     fullscreenShort: "Ekran",
     copied: "Raport skopiowany.",
+    copyFailed: "Nie udało się skopiować raportu. Spróbuj ponownie.",
+    fullscreenFailed: "Nie udało się włączyć pełnego ekranu. Spróbuj ponownie.",
     fullscreenUnsupported: "Fullscreen jest niedostępny w tej przeglądarce.",
     calories: "Kalorie",
     water: "Woda",
@@ -78,6 +82,8 @@ const progressActionCopy = {
     fullscreen: "Full screen",
     fullscreenShort: "Screen",
     copied: "Report copied.",
+    copyFailed: "Could not copy the report. Try again.",
+    fullscreenFailed: "Could not enter full screen. Try again.",
     fullscreenUnsupported: "Fullscreen is not available in this browser.",
     calories: "Calories",
     water: "Water",
@@ -118,9 +124,17 @@ export const ProgressActionBar = () => {
     `${copyText.weight}: ${latestWeight.toFixed(1)} ${t("common.kg")}`,
   ].join("\n");
 
-  const handleCopy = () => {
-    copy(report);
-    toast.success(copyText.copied);
+  const handleCopy = async () => {
+    try {
+      const copied = await copy(report);
+      if (!copied) {
+        toast.error(copyText.copyFailed);
+        return;
+      }
+      toast.success(copyText.copied);
+    } catch {
+      toast.error(copyText.copyFailed);
+    }
   };
 
   const handleFullscreen = () => {
@@ -129,7 +143,9 @@ export const ProgressActionBar = () => {
       return;
     }
 
-    void screenfull.toggle(document.documentElement);
+    void screenfull.toggle(document.documentElement).catch(() => {
+      toast.error(copyText.fullscreenFailed);
+    });
   };
 
   return (

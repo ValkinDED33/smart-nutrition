@@ -57,10 +57,13 @@ const stateErrorMessages = {
   INVALID_QUANTITY: "Meal quantity must be positive.",
   PARTNER_INVITE_EXPIRED: "Partner invite has expired.",
   PARTNER_INVITE_NOT_FOUND: "Partner invite was not found.",
+  PARTNER_LINK_NOT_FOUND: "Partner connection was not found.",
+  PARTNER_CONTEXT_REQUIRED: "Enable pregnancy or planning mode before inviting a partner.",
   PHOTO_ANALYSIS_FAILED: "Photo analysis could not be completed right now.",
   PHOTO_ANALYSIS_UNAVAILABLE: "Photo analysis is temporarily unavailable.",
   PRODUCT_NOT_FOUND: "Product could not be resolved.",
   PROFILE_NOT_FOUND: "Cloud profile is unavailable.",
+  STATE_SYNC_UNAVAILABLE: "Cloud profile sync is temporarily unavailable.",
   STATE_CONFLICT:
     "Cloud data changed on another device. Use the latest cloud version before retrying.",
 };
@@ -239,7 +242,7 @@ export const handleRouteError = (error, response) => {
 
   if (error instanceof StateApiError) {
     const statusCode =
-      error.code === "PHOTO_ANALYSIS_UNAVAILABLE"
+      ["PHOTO_ANALYSIS_UNAVAILABLE", "STATE_SYNC_UNAVAILABLE"].includes(error.code)
         ? 503
         : error.code === "PHOTO_ANALYSIS_FAILED"
           ? 502

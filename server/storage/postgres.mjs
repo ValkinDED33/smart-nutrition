@@ -626,6 +626,14 @@ export const POSTGRES_SCHEMA_MIGRATIONS = [
         ADD COLUMN IF NOT EXISTS medication_reminders_json JSONB NOT NULL DEFAULT '[]'::jsonb;
     `,
   },
+  {
+    id: "202610270001",
+    name: "single_use_telegram_connection",
+    sql: `
+      ALTER TABLE users
+        ADD COLUMN IF NOT EXISTS telegram_connect_token_hash TEXT;
+    `,
+  },
 ];
 
 export const POSTGRES_SCHEMA_VERSION =
@@ -1557,63 +1565,62 @@ export const createPostgresStorage = async ({
       return getResolvedUser(userId);
     },
 
+    setUserTelegramConnectTokenHash: async ({ userId, tokenHash }) => {
+      if (!/^[a-f0-9]{64}$/.test(tokenHash ?? "")) return false;
+      const result = await pool.query(
+        "UPDATE users SET telegram_connect_token_hash = $1 WHERE id = $2",
+        [tokenHash, userId]
+      );
+      return result.rowCount === 1;
+    },
+
     updateUserTelegramConnection: async ({
       userId,
       telegramChatId,
       telegramConnectedAt = new Date().toISOString(),
+      connectTokenHash,
     }) => {
       const normalizedChatId = String(telegramChatId ?? "").trim();
 
-      if (!normalizedChatId) {
-        return getResolvedUser(userId);
+      if (!normalizedChatId || !/^[a-f0-9]{64}$/.test(connectTokenHash ?? "")) {
+        return null;
       }
 
-      await pool.query("BEGIN");
-
-      try {
-        await pool.query(
-          `
-            UPDATE users
-            SET telegram_chat_id = NULL,
-                telegram_connected_at = NULL
-            WHERE telegram_chat_id = $1
-              AND id <> $2
-          `,
-          [normalizedChatId, userId]
-        );
-        await pool.query(
-          `
-            UPDATE users
-            SET telegram_chat_id = $1,
-                telegram_connected_at = $2
-            WHERE id = $3
-          `,
-          [normalizedChatId, telegramConnectedAt, userId]
-        );
-        await pool.query("COMMIT");
-      } catch (error) {
-        await pool.query("ROLLBACK");
-        throw error;
-      }
-
-      return getResolvedUser(userId);
+      const result = await pool.query(
+        `
+          UPDATE users
+          SET telegram_chat_id = $1,
+              telegram_connected_at = $2,
+              telegram_connect_token_hash = NULL
+          WHERE id = $3
+            AND telegram_connect_token_hash = $4
+            AND (telegram_chat_id IS NULL OR telegram_chat_id = $1)
+        `,
+        [normalizedChatId, telegramConnectedAt, userId, connectTokenHash]
+      );
+      return result.rowCount === 1 ? getResolvedUser(userId) : null;
     },
 
-    updateUserReminders: async (userId, reminders) => {
-      await pool.query(
+    updateUserReminders: async (userId, reminders, { expectedReminders } = {}) => {
+      const guarded = Array.isArray(expectedReminders);
+      const result = await pool.query(
         `
           UPDATE users
           SET medication_reminders_json = $1::jsonb
           WHERE id = $2
+            ${guarded ? "AND medication_reminders_json = $3::jsonb" : ""}
         `,
-        [toJsonParam(Array.isArray(reminders) ? reminders : []), userId]
+        [toJsonParam(Array.isArray(reminders) ? reminders : []), userId,
+          ...(guarded ? [toJsonParam(expectedReminders)] : [])]
       );
-
+      if (guarded && result.rowCount !== 1) {
+        throw new StateApiError("STATE_CONFLICT", "Reminder list changed. Reload and retry.");
+      }
       return getResolvedUser(userId);
     },
 
-    async updateUserMedicationReminders(userId, reminders) {
-      return this.updateUserReminders(userId, reminders);
+    async updateUserMedicationReminders(userId, reminders, options) {
+      return this.updateUserReminders(userId, reminders, options);
     },
 
     disconnectUserTelegram: async (userId) => {
@@ -1621,7 +1628,8 @@ export const createPostgresStorage = async ({
         `
           UPDATE users
           SET telegram_chat_id = NULL,
-              telegram_connected_at = NULL
+              telegram_connected_at = NULL,
+              telegram_connect_token_hash = NULL
           WHERE id = $1
         `,
         [userId]
@@ -1647,7 +1655,8 @@ export const createPostgresStorage = async ({
         `
           UPDATE users
           SET telegram_chat_id = NULL,
-              telegram_connected_at = NULL
+              telegram_connected_at = NULL,
+              telegram_connect_token_hash = NULL
           WHERE telegram_chat_id = $1
         `,
         [normalizedChatId]

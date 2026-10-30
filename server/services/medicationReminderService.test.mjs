@@ -1,4 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { createSqliteStorage } from "../storage/sqlite.mjs";
+import { createAuthRepository } from "../repositories/authRepository.mjs";
 import {
   calculateNextMedicationRunAt,
   createMedicationReminderService,
@@ -15,6 +20,56 @@ const createUser = (overrides = {}) => ({
 });
 
 describe("medicationReminderService", () => {
+  it.each([null, { id: "user-1", medicationReminders: [] }])(
+    "does not confirm a reminder without persisted data: %j", async (saved) => {
+      const service = createMedicationReminderService({
+        authRepository: { updateUserReminders: vi.fn(async () => saved) },
+      });
+      await expect(service.createTaskReminderFromText(
+        createUser(), "Call doctor at 10:00", new Date("2026-06-20T05:00:00.000Z")
+      )).rejects.toMatchObject({ code: "STATE_SYNC_UNAVAILABLE" });
+    }
+  );
+
+  it("merges stale independent reminder actions and retains all sent receipts in real storage", async () => {
+    const directory = await mkdtemp(join(tmpdir(), "smart-nutrition-reminders-"));
+    let storage;
+    try {
+      storage = await createSqliteStorage({
+        dataDir: directory, sqlitePath: join(directory, "test.sqlite"),
+        legacyJsonPath: join(directory, "legacy.json"), backupDir: join(directory, "backups"),
+        backupIntervalMs: 60_000, maxBackupFilesPerUser: 5,
+      });
+      const user = { ...createUser(), email: "reminder-qa@example.com", age: 30,
+        weight: 70, height: 175, gender: "male", goal: "maintain", activity: "moderate",
+        role: "USER", passwordHash: "test-hash", passwordSalt: "test-salt", passwordVersion: 1,
+        createdAt: "2026-06-20T05:00:00.000Z" };
+      storage.insertUser(user);
+      const service = createMedicationReminderService({ authRepository: createAuthRepository(storage) });
+      const now = new Date("2026-06-20T05:00:00.000Z");
+      await service.createTaskReminderFromText(user, "Call doctor at 10:00", now);
+      await service.createTaskReminderFromText(user, "Buy groceries at 10:00", now);
+      const before = storage.findUserById(user.id);
+      expect(before.medicationReminders).toHaveLength(2);
+      expect(() => storage.updateUserReminders(user.id, [], { expectedReminders: [] }))
+        .toThrow(expect.objectContaining({ code: "STATE_CONFLICT" }));
+      const sendReminder = vi.fn(async () => {});
+      const dueAt = new Date(before.medicationReminders[0].nextRunAt);
+      await service.sendDueReminders({ users: [before], sendReminder, now: dueAt });
+      const after = storage.findUserById(user.id);
+      expect(sendReminder).toHaveBeenCalledTimes(2);
+      expect(after.medicationReminders.every((item) => !item.active && !item.nextRunAt)).toBe(true);
+      expect(after.medicationReminders.every((item) => item.events.filter((event) => event.action === "sent").length === 1)).toBe(true);
+      await service.sendDueReminders({ users: [after], sendReminder, now: dueAt });
+      expect(sendReminder).toHaveBeenCalledTimes(2);
+      await expect(service.pauseReminder(before, before.medicationReminders[0].id, dueAt))
+        .rejects.toMatchObject({ code: "STATE_CONFLICT" });
+    } finally {
+      storage?.close();
+      await rm(directory, { recursive: true, force: true });
+    }
+  });
+
   it("parses explicit medication times, dose and duration from natural text", () => {
     const reminder = parseMedicationReminderText(
       "Амоксиклав 875 мг, 2 раза в день, 08:00 и 20:00, 7 дней",

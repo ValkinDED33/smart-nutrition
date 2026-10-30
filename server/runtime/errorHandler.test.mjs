@@ -42,6 +42,14 @@ const handleAndParse = (error) => {
 };
 
 describe("route error handler", () => {
+  it("reports unconfirmed partner persistence as a recoverable storage failure", () => {
+    const { response, payload } = handleAndParse(
+      new StateApiError("STATE_SYNC_UNAVAILABLE", "private storage details")
+    );
+    expect(response.statusCode).toBe(503);
+    expect(payload).toMatchObject({ code: "STATE_SYNC_UNAVAILABLE" });
+    expect(JSON.stringify(payload)).not.toContain("private storage details");
+  });
   it("maps auth errors to public copy instead of raw service messages", () => {
     const { handled, response, payload } = handleAndParse(
       new AuthApiError(

@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { normalizeProfileState, setAssistantCustomization } from "./profileSlice";
 import {
   applyProfileActionInCloud,
+  applyPartnerConnectionResult,
   buildProfileStateAfterAction,
   rebaseProfileStateChange,
   saveProfileAndUserToCloud,
@@ -59,6 +60,40 @@ const USER_PROFILE_FIXTURE = {
 describe("profileCloudSync", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+  });
+
+  it("applies confirmed partner access before navigation and keeps its cloud version", () => {
+    const dispatch = vi.fn();
+    const profile = normalizeProfileState({
+      partnerSharing: {
+        links: [{
+          id: "link-1", partnerUserId: "owner-1", role: "partner",
+          permissions: ["pregnancy_timeline"], status: "active",
+          connectedAt: PROFILE_UPDATED_AT, revokedAt: null,
+        }],
+        invites: [{
+          id: "invite-1", codeHash: "hash", codePreview: "1234",
+          permissions: ["pregnancy_timeline"], createdAt: PROFILE_UPDATED_AT,
+          expiresAt: CLOUD_SNAPSHOT_UPDATED_AT, acceptedAt: PROFILE_UPDATED_AT,
+          acceptedByUserId: "partner-1",
+        }],
+      },
+    });
+    const meta = { updatedAt: CLOUD_SNAPSHOT_UPDATED_AT };
+    applyPartnerConnectionResult(dispatch, { ok: true, profile, meta });
+
+    expect(profile.familyLifecycleMode).toBe("partner");
+    expect(profile.partnerSharing.invites[0]?.acceptedByUserId).toBe("partner-1");
+    expect(dispatch.mock.calls).toEqual([
+      [{ type: ACTION_REPLACE_PROFILE, payload: profile }],
+      [{ type: ACTION_SET_CLOUD_META, payload: meta }],
+    ]);
+  });
+
+  it.each([undefined, {}, { partnerSharing: {} }])("does not publish partner success with an incomplete saved profile: %j", (profile) => {
+    const dispatch = vi.fn();
+    expect(() => applyPartnerConnectionResult(dispatch, { ok: true, profile })).toThrow();
+    expect(dispatch).not.toHaveBeenCalled();
   });
 
   it("reuses the profile reducer to build the next cloud state", () => {

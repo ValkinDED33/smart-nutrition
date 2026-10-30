@@ -1,4 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { createSqliteStorage } from "../storage/sqlite.mjs";
+import { createAuthRepository as createStorageAuthRepository } from "../repositories/authRepository.mjs";
 import { assistantWorkerTools } from "./assistantWorkerManifest.mjs";
 import {
   buildTelegramAssistantCapabilitiesMessage,
@@ -30,6 +35,7 @@ const createAuthRepository = (overrides = {}) => ({
     telegramConnectedAt: null,
   })),
   updateUserTelegramConnection: vi.fn(),
+  setUserTelegramConnectTokenHash: vi.fn(async () => true),
   disconnectUserTelegram: vi.fn(async (userId) => ({
     id: userId,
     name: "Test User",
@@ -241,6 +247,120 @@ describe("telegramService", () => {
       userId: "user-6d8c5a68-16ec-45a1-81ca-cc69c1f89f9c",
       expiresAt: now + 60_000,
     });
+  });
+
+  it("issues distinct signed links even within the same second", () => {
+    const options = {
+      userId: "user-6d8c5a68-16ec-45a1-81ca-cc69c1f89f9c",
+      secret: "secret", ttlMs: 60_000, now: Date.now(),
+    };
+    const first = createTelegramConnectToken(options);
+    const second = createTelegramConnectToken(options);
+    expect(first.token).not.toBe(second.token);
+    expect(verifyTelegramConnectToken({ token: first.token, secret: "wrong" })).toBeNull();
+  });
+
+  it("does not return a connect link unless its one-time hash is saved", async () => {
+    const service = createTelegramService({
+      config: createConfig(),
+      authRepository: createAuthRepository({ setUserTelegramConnectTokenHash: vi.fn(async () => false) }),
+      logger: { info: vi.fn(), warn: vi.fn() },
+    });
+    await expect(service.createConnectLink({ id: "user-1" })).rejects.toMatchObject({
+      code: "TELEGRAM_CONNECT_FAILED",
+    });
+  });
+
+  it("consumes links atomically across restarts without replay, chat replacement, or stolen bindings", async () => {
+    const directory = await mkdtemp(join(tmpdir(), "smart-nutrition-telegram-"));
+    const options = {
+      dataDir: directory, sqlitePath: join(directory, "test.sqlite"),
+      legacyJsonPath: join(directory, "legacy.json"), backupDir: join(directory, "backups"),
+      backupIntervalMs: 60_000, maxBackupFilesPerUser: 5,
+    };
+    let storage;
+    let service;
+    let bot;
+    class TestBot {
+      commands = {};
+      constructor() { bot = this; this.telegram = { sendMessage: vi.fn() }; }
+      start(handler) { this.startHandler = handler; }
+      command(name, handler) { this.commands[name] = handler; }
+      on() {}
+      catch() {}
+      stop() {}
+      launch(_options, onLaunch) { onLaunch(); return new Promise(() => {}); }
+    }
+    const buildService = () => createTelegramService({
+      config: createConfig(), authRepository: createStorageAuthRepository(storage),
+      logger: { info: vi.fn(), warn: vi.fn() }, TelegrafClass: TestBot,
+    });
+    const startWithLink = async (link, chatId) => {
+      const reply = vi.fn();
+      await bot.startHandler({
+        payload: new URL(link.url).searchParams.get("start"),
+        chat: { id: chatId, type: "private" }, reply,
+      });
+      return reply;
+    };
+    const user = {
+      id: "user-6d8c5a68-16ec-45a1-81ca-cc69c1f89f9c", name: "Test User",
+      email: "telegram-test@example.com", age: 30, gender: "male", weight: 75, height: 175,
+      activity: "moderate", goal: "maintain", role: "USER", createdAt: new Date().toISOString(),
+      passwordHash: "test-hash", passwordSalt: "test-salt", passwordVersion: 1,
+    };
+    try {
+      storage = await createSqliteStorage(options);
+      storage.insertUser(user);
+      storage.insertUser({ ...user, id: "user-2", email: "telegram-other@example.com" });
+      service = buildService();
+      const oldLink = await service.createConnectLink(user);
+      const link = await service.createConnectLink(user);
+      storage.close();
+      storage = await createSqliteStorage(options);
+      service = buildService();
+      await service.start();
+      const staleReply = await startWithLink(oldLink, 42);
+      expect(staleReply).not.toHaveBeenCalledWith("Telegram підключено ✅");
+      expect(storage.findUserById(user.id).telegramChatId).toBeNull();
+      const reply = await startWithLink(link, 42);
+      expect(reply).toHaveBeenCalledWith("Telegram підключено ✅");
+      expect(storage.findUserById(user.id).telegramChatId).toBe("42");
+      const replay = await startWithLink(link, 99);
+      expect(replay).not.toHaveBeenCalledWith("Telegram підключено ✅");
+      expect(storage.findUserById(user.id).telegramChatId).toBe("42");
+
+      const replacementLink = await service.createConnectLink(user);
+      await startWithLink(replacementLink, 99);
+      expect(storage.findUserById(user.id).telegramChatId).toBe("42");
+      const otherLink = await service.createConnectLink({ id: "user-2" });
+      const otherReply = await startWithLink(otherLink, 42);
+      expect(otherReply).not.toHaveBeenCalledWith("Telegram підключено ✅");
+      expect(storage.findUserById("user-2").telegramChatId).toBeNull();
+      expect(storage.findUserById(user.id).telegramChatId).toBe("42");
+
+      await service.disconnectUser(user);
+      await startWithLink(replacementLink, 99);
+      expect(storage.findUserById(user.id).telegramChatId).toBeNull();
+      const reconnect = await service.createConnectLink(user);
+      await startWithLink(reconnect, 99);
+      expect(storage.findUserById(user.id).telegramChatId).toBe("99");
+      const pending = await service.createConnectLink(user);
+      vi.spyOn(storage, "disconnectTelegramChat").mockImplementationOnce(() => storage.findUserById(user.id));
+      const failedDisconnectReply = vi.fn();
+      await bot.commands.disconnect({ chat: { id: 99, type: "private" }, reply: failedDisconnectReply });
+      expect(failedDisconnectReply).not.toHaveBeenCalledWith("Telegram відключено від Smart Nutrition.");
+      expect(storage.findUserById(user.id).telegramChatId).toBe("99");
+      const disconnectReply = vi.fn();
+      await bot.commands.disconnect({ chat: { id: 99, type: "private" }, reply: disconnectReply });
+      expect(disconnectReply).toHaveBeenCalledWith("Telegram відключено від Smart Nutrition.");
+      await startWithLink(pending, 99);
+      expect(storage.findUserById(user.id).telegramChatId).toBeNull();
+    } finally {
+      service?.stop("test shutdown");
+      storage?.close();
+      await rm(directory, { recursive: true, force: true });
+    }
   });
 
   it("stays disabled without Telegram config and does not send", async () => {
@@ -485,6 +605,17 @@ describe("telegramService", () => {
     );
     expect(JSON.stringify(logger.info.mock.calls)).not.toContain("123456789");
 
+    repository.updateUserTelegramConnection.mockClear();
+    const groupReply = vi.fn();
+    await instances[0].startHandler({
+      payload: token,
+      chat: { id: -100123456789, type: "supergroup" },
+      from: { language_code: "en" },
+      reply: groupReply,
+    });
+    expect(repository.updateUserTelegramConnection).not.toHaveBeenCalled();
+    expect(groupReply).toHaveBeenCalledWith(expect.stringContaining("private chat"));
+
     service.stop("test shutdown");
   });
 
@@ -595,6 +726,24 @@ describe("telegramService", () => {
       })
     );
   });
+
+  it.each([null, { id: "user-1", telegramChatId: "42" }])(
+    "does not confirm Telegram disconnect without a saved unlink: %j",
+    async (savedUser) => {
+      const repository = createAuthRepository({
+        disconnectUserTelegram: vi.fn(async () => savedUser),
+      });
+      const service = createTelegramService({
+        config: createConfig(),
+        authRepository: repository,
+        logger: { info: vi.fn(), warn: vi.fn() },
+      });
+      await expect(service.disconnectUser({ id: "user-1" })).rejects.toMatchObject({
+        code: "TELEGRAM_DISCONNECT_FAILED",
+      });
+      expect(repository.createAuditLog).not.toHaveBeenCalled();
+    }
+  );
 
   it("starts Telegram polling through the launch callback without waiting forever", async () => {
     const instances = [];

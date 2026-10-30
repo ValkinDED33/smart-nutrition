@@ -678,7 +678,7 @@ const normalizePartnerSharingState = (value: unknown): PartnerSharingState => {
 
   const invites: PartnerShareInvite[] = Array.isArray(record.invites)
     ? record.invites
-        .map((item) => {
+        .map((item): PartnerShareInvite | null => {
           if (!isRecord(item)) {
             return null;
           }
@@ -704,6 +704,8 @@ const normalizePartnerSharingState = (value: unknown): PartnerSharingState => {
             expiresAt,
             createdAt,
             acceptedAt: toNullableIsoDate(item.acceptedAt),
+            acceptedByUserId:
+              typeof item.acceptedByUserId === "string" ? item.acceptedByUserId : null,
           };
         })
         .filter((item): item is PartnerShareInvite => item !== null)

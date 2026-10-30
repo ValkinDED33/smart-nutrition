@@ -11,6 +11,16 @@ const ASSISTANT_CUSTOMIZATION_SOURCE =
   "src/features/profile/AssistantCustomizationCard.tsx";
 
 describe("AiCompanionPage contract", () => {
+  it("exposes one canonical chat outside settings with a deep link", async () => {
+    const source = await readSource(AI_COMPANION_PAGE_SOURCE);
+
+    expect(source).toContain('requestedSection === "chat"');
+    expect(source).toContain('id: "chat", label: getSectionLabel(copy, "chat")');
+    expect(source).toContain('data-ai-assistant-chat="true"');
+    expect(source.match(/<AssistantRuntimeCard\s*\/>/g)).toHaveLength(1);
+    expect(source).not.toContain('resetKey="ai-companion:settings-runtime"');
+  });
+
   it("keeps assistant sections accessibility copy localized", async () => {
     const source = await readSource(AI_COMPANION_PAGE_SOURCE);
 

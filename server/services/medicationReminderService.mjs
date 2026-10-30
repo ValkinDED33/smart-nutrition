@@ -1,4 +1,5 @@
 import crypto from "node:crypto";
+import { StateApiError } from "../lib/domain.mjs";
 
 const DEFAULT_TIMEZONE = "Europe/Warsaw";
 const DEFAULT_SNOOZE_MINUTES = 10;
@@ -803,8 +804,50 @@ export const createMedicationReminderService = ({
     const normalizedReminders = normalizeMedicationReminders(reminders);
     const persist =
       authRepository.updateUserReminders ?? authRepository.updateUserMedicationReminders;
+    const baseline = new Map(getUserReminders(user).map((item) => [item.id, item]));
+    const desired = new Map(normalizedReminders.map((item) => [item.id, item]));
+    const changed = new Set(normalizedReminders.filter((item) =>
+      JSON.stringify(item) !== JSON.stringify(baseline.get(item.id))
+    ).map((item) => item.id));
+    const removed = new Set([...baseline.keys()].filter((id) => !desired.has(id)));
 
-    return persist?.(user.id, normalizedReminders);
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      const currentUser = authRepository.findUserById
+        ? await authRepository.findUserById(user.id)
+        : user;
+      if (!currentUser || !persist) {
+        throw new StateApiError("STATE_SYNC_UNAVAILABLE", "Could not save reminders.");
+      }
+      const current = getUserReminders(currentUser);
+      const currentById = new Map(current.map((item) => [item.id, item]));
+      for (const id of [...changed, ...removed]) {
+        const actual = JSON.stringify(currentById.get(id));
+        if (actual !== JSON.stringify(baseline.get(id)) && actual !== JSON.stringify(desired.get(id))) {
+          throw new StateApiError("STATE_CONFLICT", "Reminder changed. Reload and retry.");
+        }
+      }
+      const next = [
+        ...normalizedReminders.filter((item) => changed.has(item.id)),
+        ...current.filter((item) => !changed.has(item.id) && !removed.has(item.id)),
+      ];
+      if (next.length > MAX_REMINDERS_PER_USER) {
+        throw new StateApiError("STATE_CONFLICT", "Reminder list changed. Reload and retry.");
+      }
+      try {
+        const saved = authRepository.findUserById
+          ? await persist.call(authRepository, user.id, next, {
+              expectedReminders: currentUser.medicationReminders ?? [],
+            })
+          : await persist.call(authRepository, user.id, next);
+        if (!saved || saved.id !== user.id ||
+          JSON.stringify(getUserReminders(saved)) !== JSON.stringify(next)) {
+          throw new StateApiError("STATE_SYNC_UNAVAILABLE", "Could not confirm saved reminders.");
+        }
+        return saved;
+      } catch (error) {
+        if (error?.code !== "STATE_CONFLICT" || attempt === 2) throw error;
+      }
+    }
   };
 
   const createReminderFromText = async (user, text, now = new Date()) => {
@@ -817,7 +860,7 @@ export const createMedicationReminderService = ({
     const reminders = [reminder, ...getUserReminders(user)].slice(0, MAX_REMINDERS_PER_USER);
     const updatedUser = await persistReminders(user, reminders);
 
-    return { ok: true, reminder, user: updatedUser ?? { ...user, medicationReminders: reminders } };
+    return { ok: true, reminder, user: updatedUser };
   };
 
   const createTaskReminderFromText = async (user, text, now = new Date()) => {
@@ -830,7 +873,7 @@ export const createMedicationReminderService = ({
     const reminders = [reminder, ...getUserReminders(user)].slice(0, MAX_REMINDERS_PER_USER);
     const updatedUser = await persistReminders(user, reminders);
 
-    return { ok: true, reminder, user: updatedUser ?? { ...user, medicationReminders: reminders } };
+    return { ok: true, reminder, user: updatedUser };
   };
 
   const createParsedReminderFromText = async (user, text, parser, failureCode, now = new Date()) => {
@@ -843,7 +886,7 @@ export const createMedicationReminderService = ({
     const reminders = [reminder, ...getUserReminders(user)].slice(0, MAX_REMINDERS_PER_USER);
     const updatedUser = await persistReminders(user, reminders);
 
-    return { ok: true, reminder, user: updatedUser ?? { ...user, medicationReminders: reminders } };
+    return { ok: true, reminder, user: updatedUser };
   };
 
   const createMedicationCourseReminderFromText = (user, text, now = new Date()) =>
@@ -921,7 +964,7 @@ export const createMedicationReminderService = ({
     return {
       ok: true,
       reminder: updatedReminder,
-      user: updatedUser ?? { ...user, medicationReminders: updatedReminders },
+      user: updatedUser,
     };
   };
 
@@ -959,7 +1002,7 @@ export const createMedicationReminderService = ({
     return {
       ok: true,
       reminder: updatedReminder,
-      user: updatedUser ?? { ...user, medicationReminders: updatedReminders },
+      user: updatedUser,
     };
   };
 
@@ -977,7 +1020,7 @@ export const createMedicationReminderService = ({
     return {
       ok: true,
       reminder: { ...reminder, active: false, nextRunAt: null },
-      user: updatedUser ?? { ...user, medicationReminders: updatedReminders },
+      user: updatedUser,
     };
   };
 
@@ -1007,7 +1050,7 @@ export const createMedicationReminderService = ({
     return {
       ok: true,
       reminder: updatedReminder,
-      user: updatedUser ?? { ...user, medicationReminders: updatedReminders },
+      user: updatedUser,
     };
   };
 
@@ -1178,6 +1221,7 @@ export const createMedicationReminderService = ({
     const currentTime = now.getTime();
 
     for (const user of users) {
+      let currentUser = user;
       const userReminders = getUserReminders(user).filter((reminder) => reminder.active);
       const mealState = userReminders.some(
         (reminder) => reminder.trigger?.kind === REMINDER_TRIGGER_AFTER_MEAL
@@ -1196,8 +1240,14 @@ export const createMedicationReminderService = ({
 
       for (const { reminder, scheduledFor } of reminders) {
         try {
-          await sendReminder(user, reminder);
-          await markReminderSent(user, reminder, now, scheduledFor);
+          if (authRepository.findUserById) {
+            currentUser = await authRepository.findUserById(user.id);
+          }
+          const currentReminder = getUserReminders(currentUser).find((item) => item.id === reminder.id);
+          if (!currentUser || !currentReminder?.active ||
+            JSON.stringify(currentReminder) !== JSON.stringify(reminder)) continue;
+          await sendReminder(currentUser, currentReminder);
+          currentUser = await markReminderSent(currentUser, currentReminder, now, scheduledFor);
         } catch (error) {
           logger.warn?.("[medication-reminders] send failed", {
             userId: user.id,

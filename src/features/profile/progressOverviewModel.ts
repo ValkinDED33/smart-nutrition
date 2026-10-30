@@ -1,8 +1,12 @@
-import type { MealState } from "../meal/mealSlice";
+import { calculateMealTotalNutrients, type MealState } from "../meal/mealSlice";
 import type { WaterState } from "../water/waterModel";
 import type { ProfileState } from "./model/store";
 
 export type ProgressTone = "good" | "watch" | "missing";
+export type ProgressSection = "weight" | "water" | "body" | "trends";
+
+export const resolveProgressSection = (value: string | null): ProgressSection =>
+  value === "water" || value === "body" || value === "trends" ? value : "weight";
 
 export type ProgressDomain =
   | "calories"
@@ -24,6 +28,7 @@ interface CreateProgressOverviewItemsInput {
   profile: ProfileState;
   meal: MealState;
   water: WaterState;
+  proteinTarget: number;
   now?: Date;
   labels: {
     calories: string;
@@ -78,21 +83,21 @@ export const createProgressOverviewItems = ({
   profile,
   meal,
   water,
+  proteinTarget,
   now = new Date(),
   labels,
 }: CreateProgressOverviewItemsInput) => {
   const latestWeight = profile.weightHistory.at(-1)?.weight ?? 0;
-  const todayMealCount = meal.items.filter((item) =>
+  const todayMealItems = meal.items.filter((item) =>
     isSameLocalDate(item.eatenAt, now)
-  ).length;
+  );
+  const todayMealCount = todayMealItems.length;
+  const todayNutrients = calculateMealTotalNutrients(todayMealItems);
   const caloriesProgress = profile.dailyCalories
-    ? clampProgressPercent((meal.totalNutrients.calories / profile.dailyCalories) * 100)
+    ? clampProgressPercent((todayNutrients.calories / profile.dailyCalories) * 100)
     : null;
-  const proteinTarget = profile.dailyCalories
-    ? Math.max(60, Math.round(profile.dailyCalories * 0.075))
-    : 0;
   const proteinProgress = proteinTarget
-    ? clampProgressPercent((meal.totalNutrients.protein / proteinTarget) * 100)
+    ? clampProgressPercent((todayNutrients.protein / proteinTarget) * 100)
     : null;
   const waterProgress = water.dailyWaterGoal
     ? clampProgressPercent((water.consumedMl / water.dailyWaterGoal) * 100)
@@ -119,7 +124,7 @@ export const createProgressOverviewItems = ({
       domain: "calories",
       label: labels.calories,
       value: caloriesProgress,
-      detail: `${Math.round(meal.totalNutrients.calories)} / ${profile.dailyCalories || 0} kcal`,
+      detail: `${Math.round(todayNutrients.calories)} / ${profile.dailyCalories || 0} kcal`,
       color: "#14b8a6",
       tone: getProgressTone(caloriesProgress),
     },
@@ -127,7 +132,7 @@ export const createProgressOverviewItems = ({
       domain: "protein",
       label: labels.protein,
       value: proteinProgress,
-      detail: `${Math.round(meal.totalNutrients.protein)} / ${proteinTarget || 0} g`,
+      detail: `${Math.round(todayNutrients.protein)} / ${proteinTarget || 0} g`,
       color: "#8b5cf6",
       tone: getProgressTone(proteinProgress),
     },

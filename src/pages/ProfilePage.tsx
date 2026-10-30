@@ -104,11 +104,6 @@ const DailyHistoryExplorer = lazy(() =>
 const AssistantCustomizationCard = lazy(
   () => import("../features/profile/AssistantCustomizationCard")
 );
-const CommunityHubCard = lazy(() =>
-  import("../features/community/CommunityHubCard").then((module) => ({
-    default: module.CommunityHubCard,
-  }))
-);
 const BehaviorPersonalizationCard = lazy(
   () => import("../features/profile/BehaviorPersonalizationCard")
 );
@@ -1389,7 +1384,10 @@ const ProfilePage = () => {
                   <Stack spacing={{ xs: 1.4, md: 3 }}>
                     <CompanionShopEntryCard />
                     <AssistantCustomizationCard />
-                    <CommunityHubCard />
+                    <Button component={RouterLink} to="/community"
+                      startIcon={<MessageCircle size={18} aria-hidden="true" />}>
+                      {t("page.community.title")}
+                    </Button>
                   </Stack>
                 )
               )

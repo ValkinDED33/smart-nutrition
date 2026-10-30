@@ -1414,57 +1414,69 @@ export const createMongoStorage = async (config) => {
       return getResolvedUser(userId);
     },
 
+    setUserTelegramConnectTokenHash: async ({ userId, tokenHash }) => {
+      if (!/^[a-f0-9]{64}$/.test(tokenHash ?? "")) return false;
+      const result = await collections.users.updateOne(
+        { id: userId },
+        { $set: { telegramConnectTokenHash: tokenHash } }
+      );
+      return result.matchedCount === 1;
+    },
+
     updateUserTelegramConnection: async ({
       userId,
       telegramChatId,
       telegramConnectedAt = new Date().toISOString(),
+      connectTokenHash,
     }) => {
       const normalizedChatId = String(telegramChatId ?? "").trim();
 
-      if (!normalizedChatId) {
-        return getResolvedUser(userId);
+      if (!normalizedChatId || !/^[a-f0-9]{64}$/.test(connectTokenHash ?? "")) {
+        return null;
       }
 
-      await collections.users.updateMany(
+      const result = await collections.users.updateOne(
         {
-          telegramChatId: normalizedChatId,
-          id: { $ne: userId },
+          id: userId,
+          telegramConnectTokenHash: connectTokenHash,
+          $or: [{ telegramChatId: null }, { telegramChatId: normalizedChatId }],
         },
-        {
-          $unset: {
-            telegramChatId: "",
-            telegramConnectedAt: "",
-          },
-        }
-      );
-      await collections.users.updateOne(
-        { id: userId },
         {
           $set: {
             telegramChatId: normalizedChatId,
             telegramConnectedAt,
           },
+          $unset: { telegramConnectTokenHash: "" },
         }
       );
 
-      return getResolvedUser(userId);
+      return result.matchedCount === 1 ? getResolvedUser(userId) : null;
     },
 
-    updateUserReminders: async (userId, reminders) => {
-      await collections.users.updateOne(
-        { id: userId },
+    updateUserReminders: async (userId, reminders, { expectedReminders } = {}) => {
+      const filter = { id: userId };
+      if (Array.isArray(expectedReminders)) {
+        filter.$or = [{ medicationReminders: expectedReminders }];
+        if (expectedReminders.length === 0) {
+          filter.$or.push({ medicationReminders: { $exists: false } });
+        }
+      }
+      const result = await collections.users.updateOne(
+        filter,
         {
           $set: {
             medicationReminders: Array.isArray(reminders) ? reminders : [],
           },
         }
       );
-
+      if (Array.isArray(expectedReminders) && result.matchedCount !== 1) {
+        throw new StateApiError("STATE_CONFLICT", "Reminder list changed. Reload and retry.");
+      }
       return getResolvedUser(userId);
     },
 
-    async updateUserMedicationReminders(userId, reminders) {
-      return this.updateUserReminders(userId, reminders);
+    async updateUserMedicationReminders(userId, reminders, options) {
+      return this.updateUserReminders(userId, reminders, options);
     },
 
     disconnectUserTelegram: async (userId) => {
@@ -1474,6 +1486,7 @@ export const createMongoStorage = async (config) => {
           $unset: {
             telegramChatId: "",
             telegramConnectedAt: "",
+            telegramConnectTokenHash: "",
           },
         }
       );
@@ -1498,6 +1511,7 @@ export const createMongoStorage = async (config) => {
           $unset: {
             telegramChatId: "",
             telegramConnectedAt: "",
+            telegramConnectTokenHash: "",
           },
         }
       );

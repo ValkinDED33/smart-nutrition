@@ -617,11 +617,23 @@ const normalizeProfileState = (value, user) => {
       : fallback.personalDetails,
     bloodPressureHistory: normalizeBloodPressureHistory(record.bloodPressureHistory),
     womenHealth: normalizeWomenHealthState(record.womenHealth),
+    familyLifecycleMode: typeof record.familyLifecycleMode === "string"
+      ? record.familyLifecycleMode
+      : fallback.familyLifecycleMode,
     partnerSharing: isRecord(record.partnerSharing)
       ? { ...fallback.partnerSharing, ...record.partnerSharing }
       : fallback.partnerSharing,
   };
 };
+
+const getProfileContext = (profile) => ({
+  premium: profile.premium,
+  personalDetails: profile.personalDetails,
+  bloodPressureHistory: profile.bloodPressureHistory,
+  womenHealth: profile.womenHealth,
+  familyLifecycleMode: profile.familyLifecycleMode,
+  partnerSharing: profile.partnerSharing,
+});
 
 const normalizeMealEntries = (value) =>
   Array.isArray(value)
@@ -1690,8 +1702,9 @@ const replaceProfileStateRows = (
           weekly_check_in_json,
           motivation_json,
           assistant_json,
+          context_json,
           updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(user_id) DO UPDATE SET
           daily_calories = excluded.daily_calories,
           goal = excluded.goal,
@@ -1713,6 +1726,7 @@ const replaceProfileStateRows = (
           weekly_check_in_json = excluded.weekly_check_in_json,
           motivation_json = excluded.motivation_json,
           assistant_json = excluded.assistant_json,
+          context_json = excluded.context_json,
           updated_at = excluded.updated_at
       `
     )
@@ -1738,6 +1752,7 @@ const replaceProfileStateRows = (
       serializeJson(normalized.weeklyCheckIn),
       serializeJson(normalized.motivation),
       serializeJson(normalized.assistant),
+      serializeJson(getProfileContext(normalized)),
       updatedAt
     );
 
@@ -1892,6 +1907,7 @@ const buildProfileStateFromRows = (database, userId, user = null) => {
 
   return {
     dailyCalories: Number(row.daily_calories),
+    ...getProfileContext(normalizeProfileState(parseJson(row.context_json, {}), user)),
     goal: row.goal,
     weightHistory,
     maintenanceCalories: Number(row.maintenance_calories),
@@ -2237,6 +2253,7 @@ export const createSqliteStorage = async ({
   ensureColumn(database, "users", "two_factor_required", "INTEGER NOT NULL DEFAULT 0");
   ensureColumn(database, "users", "telegram_chat_id", "TEXT");
   ensureColumn(database, "users", "telegram_connected_at", "TEXT");
+  ensureColumn(database, "users", "telegram_connect_token_hash", "TEXT");
   ensureColumn(database, "users", "medication_reminders_json", "TEXT NOT NULL DEFAULT '[]'");
   ensureColumn(database, "users", "token_version", "INTEGER NOT NULL DEFAULT 0");
   ensureColumn(database, "profile_states", "diet_style", "TEXT NOT NULL DEFAULT 'balanced'");
@@ -2313,11 +2330,24 @@ export const createSqliteStorage = async ({
     "assistant_json",
       "TEXT NOT NULL DEFAULT '{\"name\":\"\",\"assistantName\":\"\",\"companionKind\":\"robot\",\"assistantAvatar\":\"robot\",\"preferredCompanionRenderMode\":\"2d\",\"role\":\"assistant\",\"tone\":\"gentle\",\"assistantPersonality\":\"gentle\",\"assistantMood\":\"idle\",\"assistantMemory\":{\"goals\":[],\"preferences\":[],\"conversationHighlights\":[],\"lastSyncedAt\":null},\"humorEnabled\":true,\"widgetEnabled\":true,\"proactiveHintsEnabled\":true,\"onboarding\":{\"preferredName\":\"\",\"primaryGoalNote\":\"\",\"goalSelections\":[],\"mainFriction\":\"unknown\",\"mainFrictions\":[],\"motivationStyle\":\"gentle\",\"motivationStyles\":[\"gentle\"],\"supportNote\":\"\",\"completedAt\":null}}'"
   );
+  ensureColumn(database, "profile_states", "context_json", "TEXT");
   createIndexes(database);
   setMeta(database, "storage_engine", "sqlite");
   setMeta(database, "storage_path", sqlitePath);
   await migrateLegacyJsonIfNeeded(database, legacyJsonPath);
   migrateNormalizedStateIfNeeded(database);
+  // Backfill only missing context from the last saved snapshot of older databases.
+  const legacyContexts = database.prepare(`
+    SELECT p.user_id, s.profile_json FROM profile_states p
+    LEFT JOIN snapshots s ON s.user_id = p.user_id
+    WHERE p.context_json IS NULL
+  `).all();
+  const writeContext = database.prepare("UPDATE profile_states SET context_json = ? WHERE user_id = ? AND context_json IS NULL");
+  for (const row of legacyContexts) {
+    const user = mapUserRow(database.prepare("SELECT * FROM users WHERE id = ?").get(row.user_id));
+    const context = getProfileContext(normalizeProfileState(parseJson(row.profile_json, {}), user));
+    writeContext.run(serializeJson(context), row.user_id);
+  }
   const backupWriteTracker = new Map();
 
   const pruneUserBackups = (userId) => {
@@ -3047,58 +3077,63 @@ export const createSqliteStorage = async ({
       return getResolvedUser(userId);
     },
 
+    setUserTelegramConnectTokenHash: ({ userId, tokenHash }) => {
+      if (!/^[a-f0-9]{64}$/.test(tokenHash ?? "")) return false;
+      return database.prepare(
+        "UPDATE users SET telegram_connect_token_hash = ? WHERE id = ?"
+      ).run(tokenHash, userId).changes === 1;
+    },
+
     updateUserTelegramConnection: ({
       userId,
       telegramChatId,
       telegramConnectedAt = new Date().toISOString(),
+      connectTokenHash,
     }) => {
       const normalizedChatId = String(telegramChatId ?? "").trim();
 
-      if (!normalizedChatId) {
-        return getResolvedUser(userId);
+      if (!normalizedChatId || !/^[a-f0-9]{64}$/.test(connectTokenHash ?? "")) {
+        return null;
       }
 
-      database
-        .prepare(
-          `
-            UPDATE users
-            SET telegram_chat_id = NULL,
-                telegram_connected_at = NULL
-            WHERE telegram_chat_id = ?
-              AND id <> ?
-          `
-        )
-        .run(normalizedChatId, userId);
-      database
+      const result = database
         .prepare(
           `
             UPDATE users
             SET telegram_chat_id = ?,
-                telegram_connected_at = ?
+                telegram_connected_at = ?,
+                telegram_connect_token_hash = NULL
             WHERE id = ?
+              AND telegram_connect_token_hash = ?
+              AND (telegram_chat_id IS NULL OR telegram_chat_id = ?)
           `
         )
-        .run(normalizedChatId, telegramConnectedAt, userId);
+        .run(normalizedChatId, telegramConnectedAt, userId, connectTokenHash, normalizedChatId);
 
-      return getResolvedUser(userId);
+      return result.changes === 1 ? getResolvedUser(userId) : null;
     },
 
-    updateUserReminders: (userId, reminders) => {
-      database
+    updateUserReminders: (userId, reminders, { expectedReminders } = {}) => {
+      const guarded = Array.isArray(expectedReminders);
+      const result = database
         .prepare(
           `
             UPDATE users
             SET medication_reminders_json = ?
             WHERE id = ?
+            ${guarded ? "AND medication_reminders_json = ?" : ""}
           `
         )
-        .run(JSON.stringify(Array.isArray(reminders) ? reminders : []), userId);
-
+        .run(JSON.stringify(Array.isArray(reminders) ? reminders : []), userId,
+          ...(guarded ? [JSON.stringify(expectedReminders)] : []));
+      if (guarded && result.changes !== 1) {
+        throw new StateApiError("STATE_CONFLICT", "Reminder list changed. Reload and retry.");
+      }
       return getResolvedUser(userId);
     },
 
-    updateUserMedicationReminders(userId, reminders) {
-      return this.updateUserReminders(userId, reminders);
+    updateUserMedicationReminders(userId, reminders, options) {
+      return this.updateUserReminders(userId, reminders, options);
     },
 
     disconnectUserTelegram: (userId) => {
@@ -3107,7 +3142,8 @@ export const createSqliteStorage = async ({
           `
             UPDATE users
             SET telegram_chat_id = NULL,
-                telegram_connected_at = NULL
+                telegram_connected_at = NULL,
+                telegram_connect_token_hash = NULL
             WHERE id = ?
           `
         )
@@ -3136,7 +3172,8 @@ export const createSqliteStorage = async ({
           `
             UPDATE users
             SET telegram_chat_id = NULL,
-                telegram_connected_at = NULL
+                telegram_connected_at = NULL,
+                telegram_connect_token_hash = NULL
             WHERE telegram_chat_id = ?
           `
         )

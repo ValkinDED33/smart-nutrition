@@ -8,13 +8,15 @@ export const createAuthRepository = (storage) => ({
   updateUser: (user) => storage.updateUser(user),
   updateUserTelegramConnection: (payload) =>
     storage.updateUserTelegramConnection?.(payload) ?? null,
-  updateUserReminders: (userId, reminders) =>
-    storage.updateUserReminders?.(userId, reminders) ??
-    storage.updateUserMedicationReminders?.(userId, reminders) ??
+  setUserTelegramConnectTokenHash: (payload) =>
+    storage.setUserTelegramConnectTokenHash?.(payload) ?? false,
+  updateUserReminders: (userId, reminders, options) =>
+    storage.updateUserReminders?.(userId, reminders, options) ??
+    storage.updateUserMedicationReminders?.(userId, reminders, options) ??
     null,
-  updateUserMedicationReminders: (userId, reminders) =>
-    storage.updateUserReminders?.(userId, reminders) ??
-    storage.updateUserMedicationReminders?.(userId, reminders) ??
+  updateUserMedicationReminders: (userId, reminders, options) =>
+    storage.updateUserReminders?.(userId, reminders, options) ??
+    storage.updateUserMedicationReminders?.(userId, reminders, options) ??
     null,
   disconnectUserTelegram: (userId) => storage.disconnectUserTelegram?.(userId) ?? null,
   disconnectTelegramChat: (telegramChatId) =>

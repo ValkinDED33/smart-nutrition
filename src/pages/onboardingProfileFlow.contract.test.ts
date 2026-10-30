@@ -110,8 +110,8 @@ describe("onboarding and profile flow contract", () => {
     expect(choiceSource).toContain("setAssistantCustomization");
     expect(choiceSource).toContain('navigate("/dashboard", { replace: true })');
     expect(choiceSource).not.toContain('onClick={() => navigate("/dashboard", { replace: true })}');
-    expect(loginSource).toContain('navigate("/dashboard")');
-    expect(publicRouteSource).toContain('to="/dashboard"');
+    expect(loginSource).toContain('getPendingPartnerInvitePath() ?? "/dashboard"');
+    expect(publicRouteSource).toContain('getPendingPartnerInvitePath() ?? "/dashboard"');
     expect(protectedRouteSource).toContain('data-protected-route-access-denied="true"');
     expect(protectedRouteSource).toContain('navigate("/dashboard", { replace: true })');
     expect(appSource).toContain('path="/home"');

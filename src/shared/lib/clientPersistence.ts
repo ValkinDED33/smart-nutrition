@@ -119,6 +119,13 @@ export const initializeClientPersistence = async () => {
 
 export const getClientStorageItem = (key: string) => memoryStore.get(key) ?? null;
 
+export const getPendingPartnerInvitePath = () => {
+  const code = getClientStorageItem(PENDING_PARTNER_INVITE_KEY)?.trim().toUpperCase();
+  return code && /^SN-[A-Z0-9]{6,12}$/.test(code)
+    ? `/partner-invite?code=${encodeURIComponent(code)}`
+    : null;
+};
+
 export const setClientStorageItem = (key: string, value: string) => {
   memoryStore.set(key, value);
 

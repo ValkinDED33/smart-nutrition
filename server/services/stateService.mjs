@@ -195,6 +195,9 @@ const requireSnapshot = (value) => {
   };
 };
 
+const requireSavedState = (value) =>
+  requireRecord(value, "STATE_SYNC_UNAVAILABLE", "Cloud write did not return confirmed state.");
+
 export const createStateService = ({ stateRepository }) => {
   const service = {
   getSnapshot: async (user) => stateRepository.getSnapshotByUserId(user.id, user),
@@ -204,57 +207,57 @@ export const createStateService = ({ stateRepository }) => {
   saveSnapshot: async (user, snapshot, syncContext = undefined) => {
     const nextSnapshot = requireSnapshot(snapshot);
 
-    return stateRepository.upsertSnapshot(user.id, {
+    return requireSavedState(await stateRepository.upsertSnapshot(user.id, {
       ...nextSnapshot,
       updatedAt: new Date().toISOString(),
-    }, syncContext);
+    }, syncContext));
   },
 
   getProfileState: async (user) => stateRepository.getProfileStateByUserId(user.id, user),
 
   saveProfileState: async (user, profileState, syncContext = undefined) =>
-    stateRepository.upsertProfileState(
+    requireSavedState(await stateRepository.upsertProfileState(
       user.id,
       requireProfileState(profileState),
       syncContext
-    ),
+    )),
 
   getMealState: async (user) => stateRepository.getMealStateByUserId(user.id),
 
   saveMealState: async (user, mealState, syncContext = undefined) =>
-    stateRepository.upsertMealState(user.id, requireMealState(mealState), syncContext),
+    requireSavedState(await stateRepository.upsertMealState(user.id, requireMealState(mealState), syncContext)),
 
   getWaterState: async (user) => stateRepository.getWaterStateByUserId(user.id),
 
   saveWaterState: async (user, waterState, syncContext = undefined) =>
-    stateRepository.upsertWaterState(user.id, requireWaterState(waterState), syncContext),
+    requireSavedState(await stateRepository.upsertWaterState(user.id, requireWaterState(waterState), syncContext)),
 
   getFridgeState: async (user) => stateRepository.getFridgeStateByUserId(user.id),
 
   saveFridgeState: async (user, fridgeState, syncContext = undefined) =>
-    stateRepository.upsertFridgeState(
+    requireSavedState(await stateRepository.upsertFridgeState(
       user.id,
       requireFridgeState(fridgeState),
       syncContext
-    ),
+    )),
 
   getCommunityState: async (user) => stateRepository.getCommunityStateByUserId(user.id),
 
   saveCommunityState: async (user, communityState, syncContext = undefined) =>
-    stateRepository.upsertCommunityState(
+    requireSavedState(await stateRepository.upsertCommunityState(
       user.id,
       requireCommunityState(communityState),
       syncContext
-    ),
+    )),
 
   getCompanionState: async (user) => stateRepository.getCompanionStateByUserId(user.id),
 
   saveCompanionState: async (user, companionState, syncContext = undefined) =>
-    stateRepository.upsertCompanionState(
+    requireSavedState(await stateRepository.upsertCompanionState(
       user.id,
       requireCompanionState(companionState),
       syncContext
-    ),
+    )),
 
   addMealEntries: async (user, requestBody, syncContext = undefined) =>
     stateRepository.addMealEntries(user.id, requireEntries(requestBody?.entries), syncContext),

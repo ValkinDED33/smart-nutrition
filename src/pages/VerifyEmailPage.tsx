@@ -19,18 +19,13 @@ import { getProfileCloudActionCopy } from "../features/profile/profileCloudActio
 import { useProfileCloudAction } from "../features/profile/useProfileCloudAction";
 import {
   AuthApiError,
-  acceptRemotePartnerInvite,
   getAuthRuntimeInfo,
   verifyRegistration,
 } from "../shared/api/auth";
 import { writeAuthIdentityHint } from "@features/auth/authIdentity";
 import { useLanguage } from "../shared/language";
 import { clearSensitiveSearchParamsFromCurrentUrl } from "../shared/lib/sensitiveUrl";
-import {
-  PENDING_PARTNER_INVITE_KEY,
-  getClientStorageItem,
-  removeClientStorageItem,
-} from "@shared/lib/clientPersistence";
+import { getPendingPartnerInvitePath } from "@shared/lib/clientPersistence";
 import { trackRuntimeEvent } from "@integration/runtime/analyticsEvent";
 import { AuthSurface } from "@shared/ui";
 
@@ -44,7 +39,8 @@ const VerifyEmailPage = () => {
   const [token] = useState(() => searchParams.get("token")?.trim() ?? "");
   const [status, setStatus] = useState<"pending" | "success" | "error">("pending");
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
-  const verifiedTokenRef = useRef<string | null>(null);
+  const verificationRequestRef = useRef<ReturnType<typeof verifyRegistration> | null>(null);
+  const verificationContextRef = useRef({ appLanguage, t });
   const profileActionCopy = getProfileCloudActionCopy(appLanguage);
   const profileAction = useProfileCloudAction(profileActionCopy);
   const profileActionRef = useRef(profileAction);
@@ -62,23 +58,25 @@ const VerifyEmailPage = () => {
   }, [profileAction]);
 
   useEffect(() => {
+    verificationContextRef.current = { appLanguage, t };
+  }, [appLanguage, t]);
+
+  useEffect(() => {
     let cancelled = false;
+    let redirectTimer: number | undefined;
 
     const run = async () => {
+      const { appLanguage, t } = verificationContextRef.current;
       if (!token) {
         setStatus("error");
         setErrorMessage(t("auth.invalidConfirmationLink"));
         return;
       }
 
-      if (verifiedTokenRef.current === token) {
-        return;
-      }
-
-      verifiedTokenRef.current = token;
-
       try {
-        const { user, snapshot } = await verifyRegistration({ token });
+        // Strict Mode reuses the in-flight one-time verification request.
+        verificationRequestRef.current ??= verifyRegistration({ token });
+        const { user, snapshot } = await verificationRequestRef.current;
 
         if (cancelled) {
           return;
@@ -122,18 +120,6 @@ const VerifyEmailPage = () => {
           }
         }
 
-        const pendingPartnerInvite = getClientStorageItem(PENDING_PARTNER_INVITE_KEY);
-
-        if (pendingPartnerInvite) {
-          try {
-            await acceptRemotePartnerInvite(pendingPartnerInvite);
-            removeClientStorageItem(PENDING_PARTNER_INVITE_KEY);
-          } catch {
-            // The account remains valid. The user can paste the invite code
-            // again from the family access block if the invite expired.
-          }
-        }
-
         let companionRewardPayload = {};
         const sessionCompanion =
           snapshot && "companion" in snapshot
@@ -153,10 +139,13 @@ const VerifyEmailPage = () => {
           // reward failures without blocking the user from entering the app.
         }
 
+        if (cancelled) {
+          return;
+        }
         setStatus("success");
-        const nextPath = hasCompletedOnboardingSnapshot(snapshot)
-          ? "/dashboard"
-          : "/onboarding/choice";
+        const nextPath = getPendingPartnerInvitePath() ?? (
+          hasCompletedOnboardingSnapshot(snapshot) ? "/dashboard" : "/onboarding/choice"
+        );
         trackRuntimeEvent("signup_completed", {
           authMode: getAuthRuntimeInfo().mode,
           requiresVerification: true,
@@ -165,7 +154,7 @@ const VerifyEmailPage = () => {
           language: appLanguage,
           ...companionRewardPayload,
         });
-        window.setTimeout(() => {
+        redirectTimer = window.setTimeout(() => {
           navigate(nextPath, { replace: true });
         }, 700);
       } catch (error) {
@@ -173,7 +162,7 @@ const VerifyEmailPage = () => {
           return;
         }
 
-        verifiedTokenRef.current = null;
+        verificationRequestRef.current = null;
 
         setStatus("error");
         setErrorMessage(
@@ -188,8 +177,9 @@ const VerifyEmailPage = () => {
 
     return () => {
       cancelled = true;
+      window.clearTimeout(redirectTimer);
     };
-  }, [appLanguage, dispatch, navigate, t, token]);
+  }, [dispatch, navigate, token]);
 
   return (
     <AuthSurface maxWidth={520} minHeight="70vh">

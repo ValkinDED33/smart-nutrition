@@ -1,8 +1,9 @@
 import { useEffect, useState } from "react";
-import { useSelector } from "react-redux";
+import { useDispatch, useSelector } from "react-redux";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { Alert, Box, Button, CircularProgress, Stack, Typography } from "@mui/material";
-import type { RootState } from "../app/store";
+import type { AppDispatch, RootState } from "../app/store";
+import { applyPartnerConnectionResult } from "@features/profile/profileCloudSync";
 import { acceptRemotePartnerInvite } from "../shared/api/auth";
 import { useLanguage } from "../shared/language";
 import {
@@ -32,6 +33,8 @@ const partnerInviteCopy = {
       "Запрошення збережено для цього браузера. Увійдіть, якщо акаунт уже є, або створіть акаунт і підтвердьте email, щоб підключення виконалося автоматично.",
     login: "Увійти",
     register: "Створити акаунт",
+    retry: "Спробувати ще раз",
+    later: "Продовжити без підключення",
   },
   pl: {
     title: "Dostęp rodzinny",
@@ -45,6 +48,8 @@ const partnerInviteCopy = {
       "Zaproszenie zapisano w tej przeglądarce. Zaloguj się, jeśli masz już konto, albo utwórz konto i potwierdź email, aby połączyć profile automatycznie.",
     login: "Zaloguj się",
     register: "Utwórz konto",
+    retry: "Spróbuj ponownie",
+    later: "Kontynuuj bez połączenia",
   },
   en: {
     title: "Family access",
@@ -58,6 +63,8 @@ const partnerInviteCopy = {
       "The invite is saved for this browser. Log in if you already have an account, or create one and confirm email to connect automatically.",
     login: "Log in",
     register: "Create account",
+    retry: "Try again",
+    later: "Continue without connecting",
   },
 } as const;
 
@@ -74,6 +81,7 @@ const getPartnerInviteCopy = (language: AppLanguage) => {
 };
 
 const PartnerInvitePage = () => {
+  const dispatch = useDispatch<AppDispatch>();
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
   const { t, appLanguage } = useLanguage();
@@ -81,6 +89,7 @@ const PartnerInvitePage = () => {
   const { isInitialized, isLoading, user } = useSelector((state: RootState) => state.auth);
   const [status, setStatus] = useState<"idle" | "connecting" | "connected" | "error">("idle");
   const [error, setError] = useState<string | null>(null);
+  const [attempt, setAttempt] = useState(0);
   const code = normalizePartnerInviteCode(searchParams.get("code"));
   const invalidInvite = !code;
 
@@ -96,29 +105,27 @@ const PartnerInvitePage = () => {
     }
 
     let cancelled = false;
+    let redirectTimer: number | undefined;
 
     const connectPartner = async () => {
       setStatus("connecting");
       setError(null);
 
       try {
-        await acceptRemotePartnerInvite(code);
+        const result = await acceptRemotePartnerInvite(code);
 
         if (!cancelled) {
+          applyPartnerConnectionResult(dispatch, result);
           removeClientStorageItem(PENDING_PARTNER_INVITE_KEY);
           setStatus("connected");
-          window.setTimeout(() => {
-            navigate("/profile", { replace: true });
+          redirectTimer = window.setTimeout(() => {
+            navigate("/women-health", { replace: true });
           }, 700);
         }
-      } catch (connectError) {
+      } catch {
         if (!cancelled) {
           setStatus("error");
-          setError(
-            connectError instanceof Error
-              ? connectError.message
-              : copy.genericError
-          );
+          setError(copy.genericError);
         }
       }
     };
@@ -127,8 +134,9 @@ const PartnerInvitePage = () => {
 
     return () => {
       cancelled = true;
+      window.clearTimeout(redirectTimer);
     };
-  }, [code, copy.genericError, isInitialized, isLoading, navigate, user]);
+  }, [attempt, code, copy.genericError, dispatch, isInitialized, isLoading, navigate, user]);
 
   const waitingForAuth = code && isInitialized && !isLoading && !user;
   const checkingSession = code && (!isInitialized || isLoading);
@@ -161,6 +169,19 @@ const PartnerInvitePage = () => {
           <Alert severity="error" sx={{ width: "100%", borderRadius: 3 }}>
             {invalidInvite ? copy.invalid : error}
           </Alert>
+        )}
+        {status === "error" && !invalidInvite && (
+          <Stack direction="row" spacing={1} sx={{ flexWrap: "wrap", gap: 1 }}>
+            <Button variant="outlined" onClick={() => setAttempt((value) => value + 1)}>
+              {copy.retry}
+            </Button>
+            <Button onClick={() => {
+              removeClientStorageItem(PENDING_PARTNER_INVITE_KEY);
+              navigate("/dashboard", { replace: true });
+            }}>
+              {copy.later}
+            </Button>
+          </Stack>
         )}
 
         {waitingForAuth && (

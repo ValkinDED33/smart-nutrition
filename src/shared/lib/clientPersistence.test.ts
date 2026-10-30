@@ -67,6 +67,24 @@ describe("clientPersistence", () => {
     Reflect.deleteProperty(globalThis, "window");
   });
 
+  it("resumes a valid family invitation after authentication without an external redirect", async () => {
+    const persistence = await import("./clientPersistence");
+    expect(persistence.getPendingPartnerInvitePath()).toBeNull();
+    persistence.setClientStorageItem(persistence.PENDING_PARTNER_INVITE_KEY, " sn-abc123 ");
+    expect(persistence.getPendingPartnerInvitePath()).toBe("/partner-invite?code=SN-ABC123");
+    persistence.removeClientStorageItem(persistence.PENDING_PARTNER_INVITE_KEY);
+    expect(persistence.getPendingPartnerInvitePath()).toBeNull();
+  });
+
+  it.each(["https://example.com", "SN-ABC123&redirect=//example.com", "SN-123", ""])(
+    "does not resume an invalid invitation: %s",
+    async (code) => {
+      const persistence = await import("./clientPersistence");
+      persistence.setClientStorageItem(persistence.PENDING_PARTNER_INVITE_KEY, code);
+      expect(persistence.getPendingPartnerInvitePath()).toBeNull();
+    }
+  );
+
   it("keeps durable preferences while purging local app data", async () => {
     const { localStorage, sessionStorage } = installStorage();
     localStorage.setItem(LANGUAGE_KEY, "en");

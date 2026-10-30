@@ -40,7 +40,7 @@ const hasActivePregnancyLink = (links, partnerUserId, role) =>
     (link) =>
       link?.partnerUserId === partnerUserId &&
       link?.role === role &&
-      link?.status !== "revoked" &&
+      link?.status === "active" &&
       Array.isArray(link?.permissions) &&
       link.permissions.includes(PARTNER_PERMISSION)
   );
@@ -50,7 +50,7 @@ const upsertActiveLink = (links, link) => {
     return links;
   }
 
-  return [...links, link].slice(-10);
+  return [...links.filter((item) => item.id !== link.id), link].slice(-10);
 };
 
 const weeklyPregnancyDevelopment = [
@@ -279,6 +279,37 @@ export const createPartnerService = ({
 }) => {
   const secret = config.jwtSecret;
 
+  const canResumeInvite = (sharing, invite, userId) =>
+    sharing.links.some((link) =>
+      link.partnerUserId === userId && link.role === "owner" &&
+      link.status === "active" && link.permissions?.includes(PARTNER_PERMISSION) &&
+      (invite.acceptedByUserId === userId ||
+        (!invite.acceptedByUserId && link.connectedAt === invite.acceptedAt))
+    );
+
+  const updateSharing = async (user, mutate) => {
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      const meta = await stateRepository.getSnapshotMetaByUserId?.(user.id);
+      const profile = await requireProfile(stateRepository, user);
+      const nextSharing = mutate(profile);
+      try {
+        const saved = await stateRepository.upsertProfileState(
+          user.id,
+          { ...profile, partnerSharing: nextSharing },
+          meta?.updatedAt ? { baseVersion: meta.updatedAt } : undefined
+        );
+        if (!saved || JSON.stringify(saved.partnerSharing) !== JSON.stringify(nextSharing)) {
+          throw new StateApiError("STATE_SYNC_UNAVAILABLE", "Could not save partner access.");
+        }
+        return saved;
+      } catch (error) {
+        if (error?.code !== "STATE_CONFLICT" || attempt === 2) {
+          throw error;
+        }
+      }
+    }
+  };
+
   const createInvite = async (currentUser, options = {}) => {
     const ownerProfile = await requireProfile(stateRepository, currentUser);
     const womenHealth = isRecord(ownerProfile.womenHealth) ? ownerProfile.womenHealth : {};
@@ -303,25 +334,25 @@ export const createPartnerService = ({
       acceptedAt: null,
     };
 
-    const nextProfile = {
-      ...ownerProfile,
-      partnerSharing: {
-        ...ownerProfile.partnerSharing,
-        invites: [...ownerProfile.partnerSharing.invites, invite].slice(-10),
-      },
-    };
-
-    await stateRepository.upsertProfileState(currentUser.id, nextProfile, undefined);
+    await updateSharing(currentUser, (profile) => ({
+      ...profile.partnerSharing,
+      invites: [...profile.partnerSharing.invites, invite].slice(-10),
+    }));
     const inviteUrl = `${config.appBaseUrl}/partner-invite?code=${encodeURIComponent(code)}`;
-    const emailDelivery = partnerEmail
-      ? await emailService?.sendPartnerInviteEmail?.({
+    let emailDelivery = null;
+    if (partnerEmail) {
+      try {
+        emailDelivery = await emailService?.sendPartnerInviteEmail?.({
           to: partnerEmail,
           inviterName: currentUser.name,
           inviteUrl,
           code,
           expiresAt: invite.expiresAt,
-        })
-      : null;
+        });
+      } catch {
+        emailDelivery = { ok: false, code: "EMAIL_DELIVERY_UNAVAILABLE" };
+      }
+    }
 
     await authRepository.createAuditLog?.({
       id: createShareId("audit"),
@@ -381,7 +412,9 @@ export const createPartnerService = ({
       const candidateProfile = await stateRepository.getProfileStateByUserId(candidate.id, candidate);
       const candidateSharing = normalizePartnerSharing(candidateProfile?.partnerSharing);
       const matchedInvite = candidateSharing.invites.find(
-        (item) => item.codeHash === codeHash && !item.acceptedAt
+        (item) => item.codeHash === codeHash && (
+          !item.acceptedAt || canResumeInvite(candidateSharing, item, currentUser.id)
+        )
       );
 
       if (matchedInvite) {
@@ -396,11 +429,10 @@ export const createPartnerService = ({
       throw new StateApiError("PARTNER_INVITE_NOT_FOUND", "Partner invite was not found.");
     }
 
-    if (Date.parse(invite.expiresAt) < Date.now()) {
+    if (!invite.acceptedAt && !(Date.parse(invite.expiresAt) > Date.now())) {
       throw new StateApiError("PARTNER_INVITE_EXPIRED", "Partner invite has expired.");
     }
 
-    const currentProfile = await requireProfile(stateRepository, currentUser);
     const linkId = createHash("sha256")
       .update(`${ownerUser.id}:${currentUser.id}:${PARTNER_PERMISSION}`)
       .digest("hex")
@@ -425,25 +457,26 @@ export const createPartnerService = ({
       revokedAt: null,
     };
 
-    const nextOwnerProfile = {
-      ...ownerProfile,
-      partnerSharing: {
-        invites: ownerProfile.partnerSharing.invites.map((item) =>
-          item.id === invite.id ? { ...item, acceptedAt: now } : item
+    // Reserve the invite for this account so a failed second write can be retried.
+    const nextOwnerProfile = await updateSharing(ownerUser, (profile) => {
+      const currentInvite = profile.partnerSharing.invites.find((item) => item.id === invite.id);
+      if (!currentInvite || (currentInvite.acceptedAt &&
+        !canResumeInvite(profile.partnerSharing, currentInvite, currentUser.id))) {
+        throw new StateApiError("PARTNER_INVITE_NOT_FOUND", "Partner invite was not found.");
+      }
+      return {
+        invites: profile.partnerSharing.invites.map((item) =>
+          item.id === invite.id
+            ? { ...item, acceptedAt: item.acceptedAt ?? now, acceptedByUserId: currentUser.id }
+            : item
         ),
-        links: upsertActiveLink(ownerProfile.partnerSharing.links, ownerLink),
-      },
-    };
-    const nextCurrentProfile = {
-      ...currentProfile,
-      partnerSharing: {
-        ...currentProfile.partnerSharing,
-        links: upsertActiveLink(currentProfile.partnerSharing.links, partnerLink),
-      },
-    };
-
-    await stateRepository.upsertProfileState(ownerUser.id, nextOwnerProfile, undefined);
-    await stateRepository.upsertProfileState(currentUser.id, nextCurrentProfile, undefined);
+        links: upsertActiveLink(profile.partnerSharing.links, ownerLink),
+      };
+    });
+    const nextCurrentProfile = await updateSharing(currentUser, (profile) => ({
+      ...profile.partnerSharing,
+      links: upsertActiveLink(profile.partnerSharing.links, partnerLink),
+    }));
     await authRepository.createAuditLog?.({
       id: createShareId("audit"),
       userId: currentUser.id,
@@ -454,6 +487,8 @@ export const createPartnerService = ({
 
     return {
       ok: true,
+      profile: nextCurrentProfile,
+      meta: await stateRepository.getSnapshotMetaByUserId?.(currentUser.id) ?? null,
       share: sanitizePregnancyShare({ ownerUser, ownerProfile: nextOwnerProfile }),
     };
   };
@@ -463,7 +498,7 @@ export const createPartnerService = ({
     const activePartnerLinks = currentProfile.partnerSharing.links.filter(
       (link) =>
         link.role === "partner" &&
-        link.status !== "revoked" &&
+        link.status === "active" &&
         Array.isArray(link.permissions) &&
         link.permissions.includes(PARTNER_PERMISSION)
     );
@@ -478,15 +513,46 @@ export const createPartnerService = ({
       }
 
       const ownerProfile = await stateRepository.getProfileStateByUserId(ownerUser.id, ownerUser);
+      const ownerSharing = normalizePartnerSharing(ownerProfile?.partnerSharing);
+      if (!ownerProfile || !hasActivePregnancyLink(ownerSharing.links, currentUser.id, "owner")) {
+        continue;
+      }
       items.push(sanitizePregnancyShare({ ownerUser, ownerProfile }));
     }
 
     return { items };
   };
 
+  const disconnectPartner = async (currentUser, partnerUserId) => {
+    const profile = await requireProfile(stateRepository, currentUser);
+    const links = profile.partnerSharing.links.filter((link) => link.partnerUserId === partnerUserId);
+    if (!links.length || partnerUserId === currentUser.id) {
+      throw new StateApiError("PARTNER_LINK_NOT_FOUND", "Partner connection was not found.");
+    }
+    const revokedAt = new Date().toISOString();
+    const revoke = (savedProfile, targetUserId) => ({
+      ...savedProfile.partnerSharing,
+      links: savedProfile.partnerSharing.links.map((link) => link.partnerUserId === targetUserId
+        ? { ...link, status: "revoked", revokedAt: link.revokedAt ?? revokedAt }
+        : link),
+    });
+    // Revoking either side immediately closes reads, even if the other save fails.
+    const savedProfile = await updateSharing(currentUser, (saved) => revoke(saved, partnerUserId));
+    const partnerUser = await authRepository.findUserById(partnerUserId);
+    if (partnerUser) {
+      await updateSharing(partnerUser, (saved) => revoke(saved, currentUser.id));
+    }
+    return {
+      ok: true,
+      profile: savedProfile,
+      meta: await stateRepository.getSnapshotMetaByUserId?.(currentUser.id) ?? null,
+    };
+  };
+
   return {
     createInvite,
     acceptInvite,
     listPregnancyShares,
+    disconnectPartner,
   };
 };

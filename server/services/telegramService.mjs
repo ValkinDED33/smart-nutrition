@@ -9,8 +9,8 @@ import {
 
 const TELEGRAM_CONNECT_PURPOSE = "telegram_connect";
 const TELEGRAM_START_RETRY_DELAY_MS = 60_000;
-const TELEGRAM_CONNECT_COMPACT_PREFIX = "c1";
-const TELEGRAM_CONNECT_GENERIC_PREFIX = "g1";
+const TELEGRAM_CONNECT_COMPACT_PREFIX = "c2";
+const TELEGRAM_CONNECT_GENERIC_PREFIX = "g2";
 const TELEGRAM_CONNECT_SIGNATURE_LENGTH = 16;
 const TELEGRAM_DEEP_LINK_MAX_PAYLOAD_LENGTH = 64;
 const TELEGRAM_DEEP_LINK_PAYLOAD_PATTERN = /^[\w-]{1,64}$/;
@@ -101,6 +101,8 @@ const TELEGRAM_COPY = {
     profileConnected: (name) => `Підключений акаунт Smart Nutrition: ${name}`,
     chatUnknown: "Не вдалося визначити Telegram чат.",
     disconnected: "Telegram відключено від Smart Nutrition.",
+    privateChatRequired: "Підключайте акаунт лише в особистому чаті з помічником.",
+    disconnectFailed: "Не вдалося відключити Telegram. Спробуйте ще раз.",
     profileDataUnavailable:
       "Дані профілю тимчасово недоступні. Спробуйте трохи пізніше.",
     waterDataUnavailable: "Дані води тимчасово недоступні. Спробуйте трохи пізніше.",
@@ -220,6 +222,8 @@ const TELEGRAM_COPY = {
     profileConnected: (name) => `Połączone konto Smart Nutrition: ${name}`,
     chatUnknown: "Nie udało się rozpoznać czatu Telegram.",
     disconnected: "Telegram odłączony od Smart Nutrition.",
+    privateChatRequired: "Połącz konto tylko w prywatnym czacie z asystentem.",
+    disconnectFailed: "Nie udało się odłączyć Telegram. Spróbuj ponownie.",
     profileDataUnavailable:
       "Dane profilu są chwilowo niedostępne. Spróbuj trochę później.",
     waterDataUnavailable: "Dane wody są chwilowo niedostępne. Spróbuj trochę później.",
@@ -338,6 +342,8 @@ const TELEGRAM_COPY = {
     profileConnected: (name) => `Connected Smart Nutrition account: ${name}`,
     chatUnknown: "Could not detect the Telegram chat.",
     disconnected: "Telegram disconnected from Smart Nutrition.",
+    privateChatRequired: "Connect your account only in a private chat with the assistant.",
+    disconnectFailed: "Could not disconnect Telegram. Try again.",
     profileDataUnavailable: "Profile data is temporarily unavailable. Try again soon.",
     waterDataUnavailable: "Water data is temporarily unavailable. Try again soon.",
     remindersDataUnavailable: "Reminders are temporarily unavailable. Try again soon.",
@@ -768,9 +774,11 @@ const fromBase36ExpiresAt = (value) => {
 const createTelegramSafeConnectToken = ({ userId, secret, expiresAt }) => {
   const compactUserId = toCompactUserId(userId);
   const expiresAtBase36 = toBase36ExpiresAt(expiresAt);
+  const nonce = crypto.randomBytes(6).toString("hex");
 
   if (compactUserId) {
-    const payload = `${compactUserId}_${expiresAtBase36}`;
+    const encodedUserId = Buffer.from(compactUserId, "hex").toString("base64url");
+    const payload = `${encodedUserId}_${nonce}_${expiresAtBase36}`;
     const signature = signCompactPayload(
       `${TELEGRAM_CONNECT_COMPACT_PREFIX}_${payload}`,
       secret
@@ -779,7 +787,7 @@ const createTelegramSafeConnectToken = ({ userId, secret, expiresAt }) => {
   }
 
   const encodedUserId = base64UrlEncodeString(userId);
-  const payload = `${encodedUserId}_${expiresAtBase36}`;
+  const payload = `${encodedUserId}_${nonce}_${expiresAtBase36}`;
   const signature = signCompactPayload(
     `${TELEGRAM_CONNECT_GENERIC_PREFIX}_${payload}`,
     secret
@@ -823,9 +831,10 @@ const verifyCompactTelegramConnectToken = ({ token, secret, now }) => {
   const prefix = parts[0];
   const signature = parts.at(-1);
   const expiresAtBase36 = parts.at(-2);
-  const encodedUserId = parts.slice(1, -2).join("_");
+  const singleUseFormat = prefix === "c2" || prefix === "g2";
+  const encodedUserId = parts.slice(1, singleUseFormat ? -3 : -2).join("_");
   const expectedSignature = signCompactPayload(
-    `${prefix}_${encodedUserId}_${expiresAtBase36}`,
+    parts.slice(0, -1).join("_"),
     secret
   );
 
@@ -849,8 +858,10 @@ const verifyCompactTelegramConnectToken = ({ token, secret, now }) => {
 
   const userId =
     prefix === TELEGRAM_CONNECT_COMPACT_PREFIX
-      ? fromCompactUserId(encodedUserId)
-      : base64UrlDecodeString(encodedUserId);
+      ? fromCompactUserId(Buffer.from(encodedUserId, "base64url").toString("hex"))
+      : prefix === "c1"
+        ? fromCompactUserId(encodedUserId)
+        : base64UrlDecodeString(encodedUserId);
 
   if (!userId) {
     return {
@@ -1516,7 +1527,8 @@ const verifyTelegramConnectTokenDetailed = ({
 
   if (
     token.startsWith(`${TELEGRAM_CONNECT_COMPACT_PREFIX}_`) ||
-    token.startsWith(`${TELEGRAM_CONNECT_GENERIC_PREFIX}_`)
+    token.startsWith(`${TELEGRAM_CONNECT_GENERIC_PREFIX}_`) ||
+    token.startsWith("c1_") || token.startsWith("g1_")
   ) {
     return verifyCompactTelegramConnectToken({ token, secret, now });
   }
@@ -1902,6 +1914,7 @@ export const createTelegramService = ({
       return { ok: false, code: "INVALID_BLOOD_PRESSURE" };
     }
 
+    const meta = await stateService.getSnapshotMeta?.(user);
     const profileState = await stateService.getProfileState(user);
     const recordedAt = new Date().toISOString();
     const entry = {
@@ -1924,6 +1937,7 @@ export const createTelegramService = ({
 
     await stateService.saveProfileState(user, nextProfileState, {
       source: "telegram-photo-blood-pressure",
+      ...(meta?.updatedAt ? { baseVersion: meta.updatedAt } : {}),
     });
 
     const confirmedProfileState = await stateService.getProfileState(user);
@@ -2229,6 +2243,11 @@ export const createTelegramService = ({
       const telegramLanguage = getTelegramLanguageFromContext(ctx);
       const telegramCopy = getTelegramCopy(telegramLanguage);
 
+      if ((ctx.chat?.type && ctx.chat.type !== "private") || Number(chatId) <= 0) {
+        await ctx.reply(telegramCopy.privateChatRequired);
+        return;
+      }
+
       logger.info?.("[telegram] connect payload received", {
         provider: "telegram",
         chatId: maskTelegramChatId(chatId),
@@ -2308,14 +2327,22 @@ export const createTelegramService = ({
         return;
       }
 
-      const updatedUser = await authRepository.updateUserTelegramConnection?.({
-        userId: user.id,
-        telegramChatId: chatId,
-        telegramConnectedAt: new Date().toISOString(),
-      });
+      let updatedUser = null;
+      try {
+        updatedUser = await authRepository.updateUserTelegramConnection?.({
+          userId: user.id,
+          telegramChatId: chatId,
+          telegramConnectedAt: new Date().toISOString(),
+          connectTokenHash: crypto.createHash("sha256").update(payloadToken).digest("hex"),
+        });
+      } catch (error) {
+        logger.warn?.("[telegram] connect save rejected", { code: toSafeErrorCode(error) });
+      }
       const telegramPersisted =
-        String(updatedUser?.telegramChatId ?? "") === chatId ||
-        String(updatedUser?.telegramId ?? "") === chatId;
+        updatedUser?.id === user.id && (
+          String(updatedUser?.telegramChatId ?? "") === chatId ||
+          String(updatedUser?.telegramId ?? "") === chatId
+        );
 
       logger.info?.("[telegram] connect database update result", {
         provider: "telegram",
@@ -2419,14 +2446,18 @@ export const createTelegramService = ({
       }
 
       const user = await authRepository.disconnectTelegramChat?.(chatId);
+      const confirmedUser = user ? await authRepository.findUserById(user.id) : null;
 
-      if (user) {
-        await writeAuditLog({
-          user,
-          action: "telegram.disconnected",
-          details: { provider: "telegram", source: "bot" },
-        });
+      if (!confirmedUser || confirmedUser.telegramChatId || confirmedUser.telegramId) {
+        await ctx.reply(copy.disconnectFailed);
+        return;
       }
+
+      await writeAuditLog({
+        user: confirmedUser,
+        action: "telegram.disconnected",
+        details: { provider: "telegram", source: "bot" },
+      });
 
       await ctx.reply(copy.disconnected);
     });
@@ -2606,6 +2637,13 @@ export const createTelegramService = ({
       secret: config.jwtSecret,
       ttlMs: config.telegramConnectTokenTtlMs,
     });
+    const saved = await authRepository.setUserTelegramConnectTokenHash?.({
+      userId: user.id,
+      tokenHash: crypto.createHash("sha256").update(token).digest("hex"),
+    });
+    if (!saved) {
+      throw new AuthApiError("TELEGRAM_CONNECT_FAILED", "Could not create a Telegram connection link.");
+    }
 
     logger.info?.("[telegram] connect link created", {
       provider: "telegram",
@@ -2640,8 +2678,14 @@ export const createTelegramService = ({
   };
 
   const disconnectUser = async (currentUser) => {
-    const updatedUser =
-      (await authRepository.disconnectUserTelegram?.(currentUser.id)) ?? currentUser;
+    const updatedUser = await authRepository.disconnectUserTelegram?.(currentUser.id);
+    if (!updatedUser || updatedUser.id !== currentUser.id || updatedUser.telegramChatId || updatedUser.telegramId) {
+      throw new AuthApiError("TELEGRAM_DISCONNECT_FAILED", "Could not disconnect Telegram.");
+    }
+    const status = await getConnectionStatus(updatedUser);
+    if (status.connected) {
+      throw new AuthApiError("TELEGRAM_DISCONNECT_FAILED", "Could not disconnect Telegram.");
+    }
 
     await writeAuditLog({
       user: updatedUser,
@@ -2649,7 +2693,7 @@ export const createTelegramService = ({
       details: { provider: "telegram", source: "web" },
     });
 
-    return getConnectionStatus(updatedUser);
+    return status;
   };
 
   const sendTelegramMessage = async (chatId, text, extra = undefined, options = {}) => {

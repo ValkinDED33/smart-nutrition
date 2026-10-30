@@ -12,9 +12,9 @@ import {
   Typography,
 } from "@mui/material";
 import QRCode from "qrcode";
-import { useSelector } from "react-redux";
+import { useDispatch, useSelector } from "react-redux";
 import { Baby, CalendarDays, HeartPulse, Link2 } from "lucide-react";
-import type { RootState } from "../../app/store";
+import type { AppDispatch, RootState } from "../../app/store";
 import type {
   ChineseZodiacSign,
   EyeColor,
@@ -31,13 +31,15 @@ import {
   isWomenHealthVisibleForGender,
   zodiacSigns,
 } from "@domain/profile/womenHealth";
-import { buildProfileStateAfterAction } from "./profileCloudSync";
+import { applyPartnerConnectionResult, buildProfileStateAfterAction } from "./profileCloudSync";
+import { hasActivePregnancyPartnerLink } from "@domain/profile/familyLifecycle";
 import { updatePersonalDetails, updateWomenHealth } from "./profileSlice";
 import { getProfileCloudActionCopy } from "./profileCloudActionCopy";
 import { useProfileCloudAction } from "./useProfileCloudAction";
 import {
   acceptRemotePartnerInvite,
   createRemotePartnerInvite,
+  disconnectRemotePartner,
   fetchRemotePartnerPregnancyShares,
   type PartnerInviteResult,
   type PartnerPregnancyShare,
@@ -144,6 +146,10 @@ const womenHealthCopy = {
       "Запрошення створено, але лист не вдалося доставити. Код і посилання можна передати вручну.",
     partnerCodeLabel: "Код SN-...",
     partnerConnected: "Профілі підключені",
+    partnerConnectionLabel: (number: number) => `Партнер ${number}`,
+    disconnectPartner: "Відключити доступ",
+    partnerDisconnected: "Партнерський доступ відключено.",
+    partnerDisconnectError: "Не вдалося відключити доступ. Спробуйте ще раз.",
     partnerEmpty: "Партнерських даних поки немає.",
     partnerBabyThisWeek: "Малюк цього тижня",
     babyVisualTitle: "Візуальний розмір малюка",
@@ -158,6 +164,8 @@ const womenHealthCopy = {
     babySize: "Орієнтовний розмір",
     copy: "Копіювати",
     copied: "Скопійовано",
+    copyFailed: "Не вдалося скопіювати. Виділіть і скопіюйте код або посилання вручну.",
+    partnerContextRequired: "Щоб запросити партнера, збережіть режим вагітності або планування у профілі.",
     loading: "Зачекайте...",
     shareLoadError: "Не вдалося отримати партнерські дані.",
     days: (value: number) => `${value} дн.`,
@@ -253,6 +261,10 @@ const womenHealthCopy = {
       "Zaproszenie utworzone, ale mail nie został dostarczony. Kod i link można przekazać ręcznie.",
     partnerCodeLabel: "Kod SN-...",
     partnerConnected: "Profile połączone",
+    partnerConnectionLabel: (number: number) => `Partner ${number}`,
+    disconnectPartner: "Odłącz dostęp",
+    partnerDisconnected: "Dostęp partnera został odłączony.",
+    partnerDisconnectError: "Nie udało się odłączyć dostępu. Spróbuj ponownie.",
     partnerEmpty: "Nie ma jeszcze danych partnera.",
     partnerBabyThisWeek: "Dziecko w tym tygodniu",
     babyVisualTitle: "Wizualny rozmiar dziecka",
@@ -267,6 +279,8 @@ const womenHealthCopy = {
     babySize: "Orientacyjny rozmiar",
     copy: "Kopiuj",
     copied: "Skopiowano",
+    copyFailed: "Nie udało się skopiować. Zaznacz i skopiuj kod lub link ręcznie.",
+    partnerContextRequired: "Aby zaprosić partnera, zapisz tryb ciąży lub planowania w profilu.",
     loading: "Chwila...",
     shareLoadError: "Nie udało się pobrać danych partnera.",
     days: (value: number) => `${value} dni`,
@@ -362,6 +376,10 @@ const womenHealthCopy = {
       "Invite created, but email delivery failed. You can still share the code or link manually.",
     partnerCodeLabel: "SN-... code",
     partnerConnected: "Profiles connected",
+    partnerConnectionLabel: (number: number) => `Partner ${number}`,
+    disconnectPartner: "Disconnect access",
+    partnerDisconnected: "Partner access disconnected.",
+    partnerDisconnectError: "Could not disconnect access. Try again.",
     partnerEmpty: "No partner data yet.",
     partnerBabyThisWeek: "Your baby this week",
     babyVisualTitle: "Baby size visual",
@@ -376,6 +394,8 @@ const womenHealthCopy = {
     babySize: "Estimated size",
     copy: "Copy",
     copied: "Copied",
+    copyFailed: "Could not copy. Select and copy the code or link manually.",
+    partnerContextRequired: "Save pregnancy or planning mode in your profile before inviting a partner.",
     loading: "Please wait...",
     shareLoadError: "Partner data could not be loaded.",
     days: (value: number) => `${value} days`,
@@ -1120,6 +1140,7 @@ const getTraitLabel = (language: AppLanguage, value: string) => {
 };
 
 const WomenHealthOverviewCard = () => {
+  const dispatch = useDispatch<AppDispatch>();
   const user = useSelector((state: RootState) => state.auth.user);
   const profile = useSelector((state: RootState) => state.profile);
   const womenHealth = useSelector((state: RootState) => state.profile.womenHealth);
@@ -1154,9 +1175,11 @@ const WomenHealthOverviewCard = () => {
   const isWomenHealthOwner =
     isWomenHealthVisibleForGender(user?.gender) ||
     hasWomenHealthContext(womenHealth);
-  const hasPartnerLink = partnerSharing.links.some(
-    (link) => link.role === "partner" && link.status === "active"
+  const hasPartnerLink = hasActivePregnancyPartnerLink(partnerSharing);
+  const activePartnerLinks = partnerSharing.links.filter(
+    (link) => link.status === "active" && link.permissions.includes("pregnancy_timeline")
   );
+  const canInvitePartner = womenHealth.mode === "pregnant" || womenHealth.mode === "trying_to_conceive";
   const normalizedPartnerEmail = partnerEmail.trim();
   const partnerEmailLooksValid =
     normalizedPartnerEmail.length === 0 ||
@@ -1211,7 +1234,11 @@ const WomenHealthOverviewCard = () => {
       }
     };
 
-    void renderQr();
+    void renderQr().catch(() => {
+      if (!cancelled) {
+        setInviteQrDataUrl(null);
+      }
+    });
 
     return () => {
       cancelled = true;
@@ -1225,6 +1252,7 @@ const WomenHealthOverviewCard = () => {
 
     try {
       const result = await createRemotePartnerInvite(partnerEmail);
+      setInviteQrDataUrl(null);
       setInvite(result);
       setPartnerStatus(
         result.email?.requested
@@ -1247,6 +1275,7 @@ const WomenHealthOverviewCard = () => {
 
     try {
       const result = await acceptRemotePartnerInvite(partnerCode);
+      applyPartnerConnectionResult(dispatch, result);
       setPartnerShares([result.share]);
       setPartnerStatus(copy.partnerConnected);
       setPartnerCode("");
@@ -1257,9 +1286,35 @@ const WomenHealthOverviewCard = () => {
     }
   };
 
+  const disconnectPartner = async (partnerUserId: string) => {
+    setPartnerLoading(true);
+    setPartnerError(null);
+    setPartnerStatus(null);
+    try {
+      const result = await disconnectRemotePartner(partnerUserId);
+      applyPartnerConnectionResult(dispatch, result);
+      setPartnerShares((shares) => shares.filter((share) => share.owner.id !== partnerUserId));
+      setInvite(null);
+      setPartnerStatus(copy.partnerDisconnected);
+    } catch {
+      setPartnerError(copy.partnerDisconnectError);
+    } finally {
+      setPartnerLoading(false);
+    }
+  };
+
   const copyText = async (value: string) => {
-    await navigator.clipboard?.writeText(value);
-    setPartnerStatus(copy.copied);
+    try {
+      if (!navigator.clipboard?.writeText) {
+        throw new Error("Clipboard is unavailable");
+      }
+      await navigator.clipboard.writeText(value);
+      setPartnerError(null);
+      setPartnerStatus(copy.copied);
+    } catch {
+      setPartnerStatus(null);
+      setPartnerError(copy.copyFailed);
+    }
   };
 
   const saveBabyPreview = async () => {
@@ -1370,7 +1425,7 @@ const WomenHealthOverviewCard = () => {
       accent: "#84cc16",
       onClick: () => scrollToWomenHealthSection("[data-women-health-partner-access='true']"),
     },
-  ];
+  ].filter((pattern) => isWomenHealthOwner || pattern.key === "partner");
 
   return (
     <Paper
@@ -1794,10 +1849,10 @@ const WomenHealthOverviewCard = () => {
           </Stack>
         )}
 
-        {isWomenHealthOwner && <Box
+        {isWomenHealthOwner && womenHealth.mode === "trying_to_conceive" && <Box
           sx={{
             display: { xs: "flex", md: "grid" },
-            gridTemplateColumns: { xs: "1fr", md: THREE_COLUMN_GRID },
+            gridTemplateColumns: { xs: "1fr", md: "repeat(2, minmax(0, 1fr))" },
             gap: 1.4,
             overflowX: { xs: "auto", md: "visible" },
             scrollSnapType: MOBILE_RAIL_SCROLL_SNAP,
@@ -1833,25 +1888,6 @@ const WomenHealthOverviewCard = () => {
               <Typography variant="caption" color="text.secondary">
                 {copy.ovulation}: {ovulationDay}
               </Typography>
-            </Stack>
-          </Paper>
-          <Paper variant="outlined" sx={{ p: { xs: 1.15, md: 1.6 }, borderRadius: 1 }}>
-            <Stack spacing={1}>
-              <Typography sx={{ fontWeight: 850 }}>{copy.pregnancyWeek}</Typography>
-              <Typography color="text.secondary">
-                {effectivePregnancyWeek
-                  ? `${effectivePregnancyWeek} / 40`
-                  : getModeLabel(copy, womenHealth.mode)}
-              </Typography>
-              <LinearProgress
-                variant="determinate"
-                value={pregnancyProgress}
-                sx={{
-                  height: 8,
-                  borderRadius: 999,
-                  "& .MuiLinearProgress-bar": { backgroundColor: "#14b8a6" },
-                }}
-              />
             </Stack>
           </Paper>
         </Box>}
@@ -2007,17 +2043,35 @@ const WomenHealthOverviewCard = () => {
               <Typography
                 color="text.secondary"
                 variant="body2"
-                sx={{ lineHeight: 1.55, display: MOBILE_DETAIL_DISPLAY }}
+                sx={{ lineHeight: 1.55 }}
               >
                 {copy.partnerHelp}
               </Typography>
             </Stack>
 
-            {partnerStatus && <Alert severity="success">{partnerStatus}</Alert>}
+            {partnerStatus && (
+              <Alert severity={partnerStatus === copy.partnerEmailDeliveryFailed ? "warning" : "success"}>
+                {partnerStatus}
+              </Alert>
+            )}
             {partnerError && <Alert severity="error">{partnerError}</Alert>}
+
+            {activePartnerLinks.map((link, index) => (
+              <Stack key={link.id} direction="row" spacing={1} alignItems="center" justifyContent="space-between">
+                <Typography variant="body2">
+                  {partnerShares.find((share) => share.owner.id === link.partnerUserId)?.owner.name
+                    ?? copy.partnerConnectionLabel(index + 1)}
+                </Typography>
+                <Button size="small" color="warning" disabled={partnerLoading}
+                  onClick={() => void disconnectPartner(link.partnerUserId)}>
+                  {copy.disconnectPartner}
+                </Button>
+              </Stack>
+            ))}
 
             {isWomenHealthOwner && (
               <Stack spacing={1.2}>
+                {!canInvitePartner && <Alert severity="info">{copy.partnerContextRequired}</Alert>}
                 <TextField
                   label={copy.partnerEmailLabel}
                   value={partnerEmail}
@@ -2030,7 +2084,7 @@ const WomenHealthOverviewCard = () => {
                 <Button
                   variant="contained"
                   onClick={createPartnerInvite}
-                  disabled={partnerLoading || !partnerEmailLooksValid}
+                  disabled={partnerLoading || !partnerEmailLooksValid || !canInvitePartner}
                   sx={FLEX_START_SX}
                 >
                   {partnerLoading ? copy.loading : copy.createPartnerInvite}
@@ -2057,11 +2111,11 @@ const WomenHealthOverviewCard = () => {
                         }}
                       />
                     )}
-                    <Stack spacing={0.8}>
+                    <Stack spacing={0.8} sx={{ minWidth: 0 }}>
                       <Typography sx={{ fontWeight: 850 }}>
                         {copy.partnerCode}: {invite.code}
                       </Typography>
-                      <Typography color="text.secondary" variant="body2">
+                      <Typography color="text.secondary" variant="body2" sx={{ overflowWrap: "anywhere" }}>
                         {copy.partnerLink}: {invite.inviteUrl}
                       </Typography>
                       <Stack direction="row" spacing={1} useFlexGap flexWrap="wrap">
@@ -2099,7 +2153,7 @@ const WomenHealthOverviewCard = () => {
               {partnerShares.length === 0 && hasPartnerLink && (
                 <Typography color="text.secondary">{copy.partnerEmpty}</Typography>
               )}
-              {partnerShares.map((share) => {
+              {(hasPartnerLink ? partnerShares : []).map((share) => {
                 const progress = share.timeline
                   ? clampPercent((share.timeline.totalDays / 280) * 100)
                   : share.pregnancy.pregnancyWeek

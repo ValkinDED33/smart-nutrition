@@ -23,6 +23,6 @@ describe("auth token URL contracts", () => {
       'const [token] = useState(() => searchParams.get("token")?.trim() ?? "");'
     );
     expect(source).toContain('clearSensitiveSearchParamsFromCurrentUrl(["token"]);');
-    expect(source).toContain("await verifyRegistration({ token });");
+    expect(source).toContain("verifyRegistration({ token })");
   });
 });

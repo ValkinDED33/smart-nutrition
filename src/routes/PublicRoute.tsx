@@ -8,12 +8,14 @@ import {
 } from "../features/auth/authSlice";
 import { SessionRestoreFallback } from "../shared/components/SessionRestoreFallback";
 import { clearAuthSessionHint } from "../shared/lib/authSessionHint";
+import { getPendingPartnerInvitePath } from "../shared/lib/clientPersistence";
 
 interface PublicRouteProps {
   children: ReactNode;
+  redirectAuthenticated?: boolean;
 }
 
-const PublicRoute = ({ children }: PublicRouteProps) => {
+const PublicRoute = ({ children, redirectAuthenticated = true }: PublicRouteProps) => {
   const dispatch = useDispatch<AppDispatch>();
   const navigate = useNavigate();
   const {
@@ -57,8 +59,8 @@ const PublicRoute = ({ children }: PublicRouteProps) => {
     );
   }
 
-  if (isInitialized && user) {
-    return <Navigate to="/dashboard" replace />;
+  if (isInitialized && user && redirectAuthenticated) {
+    return <Navigate to={getPendingPartnerInvitePath() ?? "/dashboard"} replace />;
   }
 
   return <>{children}</>;

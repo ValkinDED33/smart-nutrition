@@ -1,5 +1,5 @@
-import { lazy, Suspense, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { lazy, Suspense } from "react";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { useSelector } from "react-redux";
 import { Box, Stack } from "@mui/material";
 import {
@@ -17,6 +17,7 @@ import {
   type ProgressDomain,
 } from "../features/profile/ProgressOverviewCard";
 import { QuickWeightCheckInCard } from "../features/profile/QuickWeightCheckInCard";
+import { resolveProgressSection, type ProgressSection } from "../features/profile/progressOverviewModel";
 import { useLanguage } from "../shared/language";
 import {
   AIMasterBlueprintPanel,
@@ -158,7 +159,6 @@ const progressPageCopy = {
   },
 } as const;
 
-type ProgressSection = "weight" | "water" | "body" | "trends";
 type ProgressPageCopy =
   (typeof progressPageCopy)[keyof typeof progressPageCopy];
 
@@ -213,7 +213,15 @@ const ProgressPage = () => {
   const { appLanguage } = useLanguage();
   const navigate = useNavigate();
   const assistant = useSelector((state: RootState) => state.profile.assistant);
-  const [activeSection, setActiveSection] = useState<ProgressSection>("weight");
+  const [searchParams, setSearchParams] = useSearchParams();
+  const activeSection = resolveProgressSection(searchParams.get("section"));
+  const setActiveSection = (section: ProgressSection) => {
+    setSearchParams((previous) => {
+      const next = new URLSearchParams(previous);
+      next.set("section", section);
+      return next;
+    }, { replace: true });
+  };
   const copy = getProgressPageCopy(appLanguage);
   const assistantDisplayName = getAssistantDisplayName(
     assistant.name,
@@ -297,7 +305,7 @@ const ProgressPage = () => {
       <SectionTabs
         sections={sections}
         activeSection={activeSection}
-        onChange={(sectionId) => setActiveSection(sectionId as ProgressSection)}
+        onChange={(sectionId) => setActiveSection(resolveProgressSection(sectionId))}
         ariaLabel={copy.sectionsAriaLabel}
         stickyOnMobile
       />

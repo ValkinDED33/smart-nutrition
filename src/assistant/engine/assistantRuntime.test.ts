@@ -239,7 +239,35 @@ describe("assistantRuntime", () => {
     expect(message.mode).toBe("guided");
     expect(message.text).toContain("Diana");
     expect(message.text).toContain("540");
-    expect(message.text).toContain("Meals");
+    expect(message.text).not.toContain("Meals: area=");
+  });
+
+  it.each(["uk", "pl", "en"] as const)(
+    "keeps internal prompt and focus identifiers out of %s replies",
+    (language) => {
+      const context = createContext({ language });
+      const replies = [
+        buildAssistantWelcomeMessage(context),
+        buildGuidedAssistantReply({ question: "", quickQuestionId: "day_status", context }),
+      ];
+
+      for (const reply of replies) {
+        expect(reply.text).not.toMatch(
+          /context engine|Context engine|Screen context:|Kontekst ekranu:|Контекст екрана:|Duties:|Обов'язки:|Domyślna akcja:|Default action:|Дія за замовчуванням:|-> \/|log_first_meal|complete_day/
+        );
+        expect(reply.text).toContain("128");
+      }
+      expect(replies[0]!.text.length).toBeLessThan(700);
+    }
+  );
+
+  it("does not describe missing yesterday entries as zero actual intake", () => {
+    const context = createContext({ language: "en" });
+    context.dailyContext.yesterday = {
+      ...context.dailyContext.yesterday, entries: 0, calories: 0, protein: 0,
+    };
+
+    expect(buildAssistantWelcomeMessage(context).text).not.toContain("Yesterday");
   });
 
   it("answers protein questions from current context", () => {

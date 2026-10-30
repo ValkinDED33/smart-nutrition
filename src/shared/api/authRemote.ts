@@ -202,8 +202,13 @@ export interface PartnerPregnancyShare {
   } | null;
 }
 
-export interface PartnerAcceptResult {
+export interface PartnerConnectionResult {
   ok: boolean;
+  profile?: unknown;
+  meta?: AppSnapshotMeta | null;
+}
+
+export interface PartnerAcceptResult extends PartnerConnectionResult {
   share: PartnerPregnancyShare;
 }
 
@@ -1525,6 +1530,34 @@ export const createRemotePartnerInvite =
     return data;
   };
 
+const cachePartnerProfile = (data: PartnerConnectionResult) => {
+  if (!data.ok || !data.profile) {
+    return;
+  }
+  if (data.meta) {
+    writeCachedRemoteMeta(data.meta);
+  }
+  const cachedSnapshot = readCachedRemoteSnapshot();
+  if (cachedSnapshot) {
+    writeCachedRemoteSnapshot({
+      ...cachedSnapshot,
+      profile: data.profile,
+      updatedAt: data.meta?.updatedAt ?? cachedSnapshot.updatedAt,
+      profileUpdatedAt: data.meta?.profileUpdatedAt ?? cachedSnapshot.profileUpdatedAt,
+    });
+  }
+};
+
+export const disconnectRemotePartner = async (partnerUserId: string): Promise<PartnerConnectionResult> => {
+  const { data } = await requestRemote<PartnerConnectionResult>(
+    "/partner/disconnect",
+    { method: "POST", body: JSON.stringify({ partnerUserId }) },
+    { requireAuth: true }
+  );
+  cachePartnerProfile(data);
+  return data;
+};
+
 export const acceptRemotePartnerInvite = async (
   code: string
 ): Promise<PartnerAcceptResult> => {
@@ -1537,6 +1570,7 @@ export const acceptRemotePartnerInvite = async (
     { requireAuth: true }
   );
 
+  cachePartnerProfile(data);
   return data;
 };
 
@@ -1591,7 +1625,7 @@ export const remoteAuthProvider: AuthProvider = {
         timeoutMs: Math.min(timeoutMs, REMOTE_STARTUP_HEALTH_TIMEOUT_MS),
       }))
     ) {
-      return null;
+      throw new AuthApiError("REMOTE_API_UNAVAILABLE", REMOTE_API_UNAVAILABLE_MESSAGE);
     }
 
     try {

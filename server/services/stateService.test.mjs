@@ -4,7 +4,7 @@ import { createStateService } from "./stateService.mjs";
 const createStateRepositoryFixture = () => ({
   getSnapshotByUserId: vi.fn(),
   getSnapshotMetaByUserId: vi.fn(),
-  upsertSnapshot: vi.fn(),
+  upsertSnapshot: vi.fn(async (_userId, snapshot) => snapshot),
   getProfileStateByUserId: vi.fn(),
   upsertProfileState: vi.fn(),
   upsertUserProfileAndState: vi.fn(),
@@ -52,6 +52,34 @@ const createMealState = (entries = [], savedProducts = []) => ({
 });
 
 describe("stateService", () => {
+  it.each([
+    ["saveProfileState", "upsertProfileState"],
+    ["saveMealState", "upsertMealState"],
+    ["saveWaterState", "upsertWaterState"],
+    ["saveFridgeState", "upsertFridgeState"],
+    ["saveCommunityState", "upsertCommunityState"],
+    ["saveCompanionState", "upsertCompanionState"],
+  ])("requires a confirmed cloud record for %s", async (method, repositoryMethod) => {
+    const stateRepository = createStateRepositoryFixture();
+    const service = createStateService({ stateRepository });
+    for (const missing of [null, undefined, false, []]) {
+      stateRepository[repositoryMethod].mockResolvedValueOnce(missing);
+      await expect(service[method]({ id: "user-1" }, {}))
+        .rejects.toMatchObject({ code: "STATE_SYNC_UNAVAILABLE" });
+    }
+    const confirmed = { confirmed: true };
+    stateRepository[repositoryMethod].mockResolvedValueOnce(confirmed);
+    await expect(service[method]({ id: "user-1" }, {})).resolves.toBe(confirmed);
+  });
+
+  it("rejects an unconfirmed full snapshot write", async () => {
+    const stateRepository = createStateRepositoryFixture();
+    stateRepository.upsertSnapshot.mockResolvedValueOnce(null);
+    const service = createStateService({ stateRepository });
+    await expect(service.saveSnapshot({ id: "user-1" }, {
+      profile: {}, meal: {}, water: {}, fridge: {}, community: {}, companion: {},
+    })).rejects.toMatchObject({ code: "STATE_SYNC_UNAVAILABLE" });
+  });
   it("persists water, fridge, community, and companion when saving a full snapshot", async () => {
     const stateRepository = createStateRepositoryFixture();
     const service = createStateService({ stateRepository });

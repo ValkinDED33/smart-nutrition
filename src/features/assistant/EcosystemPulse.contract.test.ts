@@ -70,6 +70,6 @@ describe("EcosystemPulse contract", () => {
     const source = await readSource("src/App.tsx");
 
     expect(source).toContain('path="/water"');
-    expect(source).toContain('to="/progress"');
+    expect(source).toContain('to="/progress?section=water"');
   });
 });

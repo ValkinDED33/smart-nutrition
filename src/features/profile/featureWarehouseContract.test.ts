@@ -121,13 +121,13 @@ describe("profile feature warehouse contract", () => {
     expect(source).toContain('{ key: "analytics",');
     expect(source).toContain('{ key: "safety",');
     expect(source).toContain("applyCompanionShopSelectionInCloud");
-    expect(source).toContain('navigate("/coach")');
+    expect(source).toContain('navigate("/coach?section=chat")');
     expect(source).not.toContain("comingSoon");
     expect(source).not.toContain("futureItem");
     expect(source).not.toContain("Available later");
   });
 
-  it("keeps the companion shop mobile-safe instead of a fifty-card vertical curtain", () => {
+  it("bounds the companion collection on mobile and desktop instead of stretching its preview", () => {
     const source = readSource(COMPANION_SHOP_CARD_SOURCE_PATH);
 
     expect(source).toContain('data-companion-shop-mobile-collection-rail="true"');
@@ -135,8 +135,10 @@ describe("profile feature warehouse contract", () => {
     expect(source).toContain('p: { xs: 1, md: 3 }');
     expect(source).toContain('fontSize: { xs: 18, md: 24 }');
     expect(source).toContain('flexWrap={{ xs: "nowrap", sm: "wrap" }}');
-    expect(source).toContain('maxHeight: { xs: "min(54vh, 560px)", md: "none" }');
-    expect(source).toContain('overflowY: { xs: "auto", md: "visible" }');
+    expect(source).toContain('maxHeight: { xs: "min(54vh, 560px)", md: "min(64vh, 680px)" }');
+    expect(source).toContain('overflowY: "auto"');
+    expect(source).toContain('xs: "repeat(2, minmax(0, 1fr))"');
+    expect(source).toContain('lg: "190px minmax(0, 0.98fr) minmax(0, 1.02fr)"');
     expect(source).toContain('display: { xs: "flex", md: "grid" }');
     expect(source).toContain('minHeight: { xs: 320, sm: 430, lg: 620 }');
     expect(source).toContain('scrollSnapType: { xs: "x mandatory", md: "none" }');

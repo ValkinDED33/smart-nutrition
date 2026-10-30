@@ -382,10 +382,13 @@ describe("remote API base URL guards", () => {
     );
     vi.stubGlobal("fetch", fetchMock);
 
-    const sessionPromise = remoteAuthProvider.restoreSession({ timeoutMs: 6_000 });
+    setClientStorageItem(AUTH_SESSION_HINT_KEY, JSON.stringify({ savedAt: Date.now() }));
+    const sessionPromise = expect(remoteAuthProvider.restoreSession({ timeoutMs: 6_000 }))
+      .rejects.toMatchObject({ code: "REMOTE_API_UNAVAILABLE" });
     await vi.advanceTimersByTimeAsync(2_000);
 
-    await expect(sessionPromise).resolves.toBeNull();
+    await sessionPromise;
+    expect(getClientStorageItem(AUTH_SESSION_HINT_KEY)).not.toBeNull();
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 

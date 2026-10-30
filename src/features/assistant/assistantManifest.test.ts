@@ -120,6 +120,17 @@ describe("assistantManifest", () => {
     });
   });
 
+  it.each([
+    ["water", "/progress?section=water"],
+    ["telegram", "/profile#telegram-connect"],
+    ["reminders", "/reminders"],
+    ["chat", "/coach?section=chat"],
+    ["analytics", "/progress?section=trends"],
+    ["safety", "/profile#security"],
+  ])("opens the actual %s tool destination", (id, route) => {
+    expect(assistantWorkerTools.find((tool) => tool.id === id)?.route).toBe(route);
+  });
+
   it("adapts manifest areas to the legacy runtime screen contract", () => {
     expect(getAssistantScreenFromPath("/dashboard")).toBe("dashboard");
     expect(getAssistantScreenFromPath("/meals")).toBe("food");

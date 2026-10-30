@@ -1,4 +1,7 @@
 import { lazy, Suspense } from "react";
+import { useSelector } from "react-redux";
+import type { RootState } from "@app/store";
+import { hasWomenHealthContext, isWomenHealthVisibleForGender } from "@domain/profile/womenHealth";
 import { EcosystemPulse } from "@features/assistant/EcosystemPulse";
 import { buildLazyModuleRecoveryCopy, LazyModuleBoundary, LoadingSkeleton, PageShell } from "@shared/ui";
 import { useLanguage } from "@shared/language";
@@ -8,19 +11,25 @@ const WomenHealthOverviewCard = lazy(() =>
   import("../features/profile/WomenHealthOverviewCard")
 );
 
-const copyByLanguage: Record<AppLanguage, { title: string; subtitle: string }> = {
+const copyByLanguage: Record<AppLanguage, { title: string; subtitle: string; familyTitle: string; familySubtitle: string }> = {
   uk: {
     title: "Жiноче здоров'я",
     subtitle:
       "Цикл, вагiтнiсть, партнер, пiсля пологiв i родиннi сценарiї в одному центрi.",
+    familyTitle: "Сімейний доступ",
+    familySubtitle: "Підключення партнера і спільний календар вагітності.",
   },
   pl: {
     title: "Zdrowie kobiet",
     subtitle: "Cykl, ciaza, partner, polog i rodzinne scenariusze w jednym centrum.",
+    familyTitle: "Dostęp rodzinny",
+    familySubtitle: "Połączenie z partnerem i wspólny kalendarz ciąży.",
   },
   en: {
     title: "Women's health",
     subtitle: "Cycle, pregnancy, partner, postpartum, and family scenarios in one center.",
+    familyTitle: "Family access",
+    familySubtitle: "Partner connection and a shared pregnancy timeline.",
   },
 };
 
@@ -37,14 +46,18 @@ const getCopy = (language: AppLanguage) => {
 };
 
 const WomenHealthPage = () => {
+  const user = useSelector((state: RootState) => state.auth.user);
+  const womenHealth = useSelector((state: RootState) => state.profile.womenHealth);
   const { appLanguage } = useLanguage();
   const copy = getCopy(appLanguage);
-  const recoveryCopy = buildLazyModuleRecoveryCopy(appLanguage, copy.title);
+  const isOwner = isWomenHealthVisibleForGender(user?.gender) || hasWomenHealthContext(womenHealth);
+  const title = isOwner ? copy.title : copy.familyTitle;
+  const recoveryCopy = buildLazyModuleRecoveryCopy(appLanguage, title);
 
   return (
     <PageShell
-      title={copy.title}
-      subtitle={copy.subtitle}
+      title={title}
+      subtitle={isOwner ? copy.subtitle : copy.familySubtitle}
       assistantHint={<EcosystemPulse focus="profile" />}
       compact
     >

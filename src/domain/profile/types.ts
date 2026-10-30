@@ -250,6 +250,7 @@ export interface PartnerShareInvite {
   expiresAt: string;
   createdAt: string;
   acceptedAt: string | null;
+  acceptedByUserId?: string | null;
 }
 
 export interface PartnerShareLink {

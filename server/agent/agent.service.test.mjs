@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { createAssistantAgentService } from "./agent.service.mjs";
+import { createAgentTools } from "./agent.tools.mjs";
 
 const user = {
   id: "user-1",
@@ -33,6 +34,54 @@ const riceProduct = {
 };
 
 describe("createAssistantAgentService", () => {
+  it.each([null, { consumedMl: 500, lastLoggedOn: "2026-06-21" }])(
+    "does not claim hydration was logged for an unconfirmed save: %j", async (saved) => {
+      const agent = createAssistantAgentService({
+        stateService: {
+          getWaterState: vi.fn(async () => ({ consumedMl: 500, dailyWaterGoal: 2000, lastLoggedOn: "2026-06-21" })),
+          saveWaterState: vi.fn(async () => saved),
+        }, now: () => fixedNow,
+      });
+      const result = await agent.run({ user, message: "добавь 250 мл воды" });
+      expect(result.actions[0]).toMatchObject({
+        ok: false, code: "WATER_NOT_CONFIRMED", receipt: { confirmed: false, status: "failed" },
+      });
+    }
+  );
+
+  it("captures the water version before reading and carries it into the conditional save", async () => {
+    const stateService = {
+      getSnapshotMeta: vi.fn(async () => ({ updatedAt: "version-before-read" })),
+      getWaterState: vi.fn(async () => ({ consumedMl: 500, dailyWaterGoal: 2000, lastLoggedOn: "2026-06-21" })),
+      saveWaterState: vi.fn(async (_user, water) => water),
+    };
+    const tools = createAgentTools({ stateService, now: () => fixedNow });
+    await expect(tools.addWater(user, { amountMl: 250 })).resolves.toMatchObject({ ok: true });
+    expect(stateService.getSnapshotMeta.mock.invocationCallOrder[0])
+      .toBeLessThan(stateService.getWaterState.mock.invocationCallOrder[0]);
+    expect(stateService.saveWaterState).toHaveBeenCalledWith(user, expect.any(Object), {
+      source: "assistant-agent", baseVersion: "version-before-read",
+    });
+  });
+
+  it.each([
+    ["logWeight", { weightKg: 75 }],
+    ["logSymptom", { label: "tiredness", severity: 3 }],
+  ])("does not overwrite a concurrent profile change through %s", async (tool, input) => {
+    const stateService = {
+      getSnapshotMeta: vi.fn(async () => ({ updatedAt: "old-version" })),
+      getProfileState: vi.fn(async () => ({ weightHistory: [], womenHealth: {} })),
+      saveProfileState: vi.fn(async (_user, _profile, context) => {
+        expect(context.baseVersion).toBe("old-version");
+        throw Object.assign(new Error("concurrent update"), { code: "STATE_CONFLICT" });
+      }),
+    };
+    const tools = createAgentTools({ stateService, now: () => fixedNow });
+    await expect(tools[tool](user, input)).rejects.toMatchObject({ code: "STATE_CONFLICT" });
+    expect(stateService.getSnapshotMeta.mock.invocationCallOrder[0])
+      .toBeLessThan(stateService.getProfileState.mock.invocationCallOrder[0]);
+  });
+
   it("adds water through the state tool and updates memory", async () => {
     const stateService = {
       getWaterState: vi.fn(async () => ({
@@ -42,7 +91,7 @@ describe("createAssistantAgentService", () => {
         lastLoggedOn: "2026-06-21",
         history: [],
       })),
-      saveWaterState: vi.fn(async () => undefined),
+      saveWaterState: vi.fn(async (_user, water) => water),
     };
     const assistantMemoryRepository = {
       findByUserId: vi.fn(async () => ({ userId: user.id, habits: [] })),
@@ -107,7 +156,7 @@ describe("createAssistantAgentService", () => {
         lastLoggedOn: "2026-06-21",
         history: [],
       })),
-      saveWaterState: vi.fn(async () => undefined),
+      saveWaterState: vi.fn(async (_user, water) => water),
     };
     const agent = createAssistantAgentService({
       stateService,

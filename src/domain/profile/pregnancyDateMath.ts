@@ -42,10 +42,15 @@ export const parseDateInputValue = (value: string | null | undefined) => {
     Date.UTC(Number(year), Number(month) - 1, Number(day))
   );
 
-  return Number.isNaN(date.getTime()) ? null : date;
+  return Number.isNaN(date.getTime()) || toDateInputValue(date) !== value.trim()
+    ? null
+    : date;
 };
 
 export const normalizePregnancyDay = (value: unknown) => {
+  if (value === null || value === undefined || value === "") {
+    return null;
+  }
   const numberValue = Number(value);
 
   if (!Number.isFinite(numberValue)) {
@@ -100,6 +105,9 @@ export const getPregnancyTrimester = (week: number | null | undefined) => {
 };
 
 export const getPregnancyMonth = (totalDays: number | null | undefined) => {
+  if (totalDays === null || totalDays === undefined) {
+    return null;
+  }
   const daysValue = Number(totalDays);
 
   if (!Number.isFinite(daysValue) || daysValue < 0) {
