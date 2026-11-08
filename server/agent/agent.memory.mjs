@@ -1,6 +1,6 @@
 const toList = (value) => (Array.isArray(value) ? value : value ? [value] : []);
 
-const appendUnique = (items, value, limit = 8) => [
+const appendUnique = (items, value, limit = 16) => [
   ...new Set(
     [...toList(items), ...toList(value)]
       .map((item) => String(item ?? "").trim())

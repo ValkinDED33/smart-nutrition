@@ -20,8 +20,6 @@ import {
   TextField,
   Typography,
 } from "@mui/material";
-import { publishCommunityPost } from "../community/communitySlice";
-import { applyCommunityActionInCloud } from "../community/communityCloudSync";
 import { recipes } from "@domain/meal/recipes";
 import type {
   MealEntry,
@@ -88,7 +86,6 @@ const recipeActionCopy = {
     confirmedSave: "Рецепт збережено як шаблон.",
     confirmedApply: "Шаблон рецепта застосовано.",
     confirmedDelete: "Шаблон рецепта видалено.",
-    confirmedPublish: "Рецепт опубліковано в спільноті.",
     builderTitle: "Конструктор власного рецепта",
     builderBody:
       "Зберіть рецепт з інгредієнтів, перевірте розраховані нутрієнти, додайте його зараз або збережіть як шаблон.",
@@ -100,17 +97,13 @@ const recipeActionCopy = {
     quantityLabel: "Кількість",
     remove: "Видалити",
     reuse: "Використати знову",
-    publishRecipe: "Опублікувати рецепт",
     customRecipeDescription: "Власний рецепт, зібраний з ваших інгредієнтів.",
-    publishBody: (count: number, calories: string, kcalLabel: string) =>
-      `Рецепт із ${count} інгредієнтів та ${calories} ${kcalLabel}.`,
     addRecipeNow: "Додати рецепт зараз",
     saveAsReusableRecipe: "Зберегти як шаблон",
     failedAdd: "Не вдалося додати рецепт до щоденника.",
     failedSave: "Не вдалося зберегти рецепт.",
     failedApply: "Не вдалося застосувати рецепт.",
     failedDelete: "Не вдалося видалити рецепт.",
-    failedPublish: "Не вдалося опублікувати рецепт.",
     retry: "Спробувати ще раз",
   },
   pl: {
@@ -119,7 +112,6 @@ const recipeActionCopy = {
     confirmedSave: "Przepis zapisano jako szablon.",
     confirmedApply: "Szablon przepisu został zastosowany.",
     confirmedDelete: "Szablon przepisu został usunięty.",
-    confirmedPublish: "Przepis opublikowano w społeczności.",
     builderTitle: "Kreator własnego przepisu",
     builderBody:
       "Zbuduj przepis ze składników, sprawdź wyliczone wartości, dodaj go teraz albo zapisz jako szablon.",
@@ -131,17 +123,13 @@ const recipeActionCopy = {
     quantityLabel: "Ilość",
     remove: "Usuń",
     reuse: "Użyj ponownie",
-    publishRecipe: "Opublikuj przepis",
     customRecipeDescription: "Własny przepis zbudowany z Twoich składników.",
-    publishBody: (count: number, calories: string, kcalLabel: string) =>
-      `Przepis z ${count} składników i ${calories} ${kcalLabel}.`,
     addRecipeNow: "Dodaj przepis teraz",
     saveAsReusableRecipe: "Zapisz jako szablon",
     failedAdd: "Nie udało się dodać przepisu do dziennika.",
     failedSave: "Nie udało się zapisać przepisu.",
     failedApply: "Nie udało się zastosować przepisu.",
     failedDelete: "Nie udało się usunąć przepisu.",
-    failedPublish: "Nie udało się opublikować przepisu.",
     retry: "Spróbuj ponownie",
   },
   en: {
@@ -150,7 +138,6 @@ const recipeActionCopy = {
     confirmedSave: "Recipe saved as a reusable template.",
     confirmedApply: "Recipe template applied.",
     confirmedDelete: "Recipe template removed.",
-    confirmedPublish: "Recipe published to the community.",
     builderTitle: "Custom recipe builder",
     builderBody:
       "Build a reusable recipe from ingredients, check the calculated nutrients, add it now, or save it for later.",
@@ -161,17 +148,13 @@ const recipeActionCopy = {
     quantityLabel: "Quantity",
     remove: "Remove",
     reuse: "Reuse",
-    publishRecipe: "Publish recipe",
     customRecipeDescription: "Custom recipe built from your own ingredients.",
-    publishBody: (count: number, calories: string, kcalLabel: string) =>
-      `Recipe with ${count} ingredients and ${calories} ${kcalLabel}.`,
     addRecipeNow: "Add recipe now",
     saveAsReusableRecipe: "Save as reusable recipe",
     failedAdd: "Could not add recipe to your diary.",
     failedSave: "Could not save recipe.",
     failedApply: "Could not apply recipe.",
     failedDelete: "Could not remove recipe.",
-    failedPublish: "Could not publish recipe.",
     retry: "Try again",
   },
 } as const;
@@ -198,8 +181,6 @@ export const RecipeSection = ({ mealType }: Props) => {
   const { appLanguage, t } = useLanguage();
   const templates = useSelector(selectMealTemplates);
   const meal = useSelector((state: RootState) => state.meal);
-  const community = useSelector((state: RootState) => state.community);
-  const user = useSelector((state: RootState) => state.auth.user);
   const preferences = useSelector((state: RootState) => ({
     dietStyle: state.profile.dietStyle,
     allergies: state.profile.allergies,
@@ -237,7 +218,7 @@ export const RecipeSection = ({ mealType }: Props) => {
       repeat: copy.confirmedApply,
       saveTemplate: copy.confirmedSave,
       applyTemplate: copy.confirmedApply,
-      saveProduct: copy.confirmedPublish,
+      saveProduct: copy.confirmedSave,
     },
     failed: {
       add: copy.failedAdd,
@@ -246,7 +227,7 @@ export const RecipeSection = ({ mealType }: Props) => {
       repeat: copy.failedApply,
       saveTemplate: copy.failedSave,
       applyTemplate: copy.failedApply,
-      saveProduct: copy.failedPublish,
+      saveProduct: copy.failedSave,
     },
     retry: copy.retry,
   });
@@ -498,35 +479,6 @@ export const RecipeSection = ({ mealType }: Props) => {
       actionId: "recipe-builder-add-now",
       kind: "add",
       action: () => addMealEntriesToCloud(dispatch, meal, entries),
-    });
-  };
-
-  const handlePublishRecipe = async (recipe: Recipe) => {
-    if (!user) {
-      return;
-    }
-
-    const action = publishCommunityPost({
-      type: "recipe",
-      title: recipe.title,
-      body:
-        recipe.description ||
-        copy.publishBody(
-          recipe.ingredients.length,
-          recipe.calories.toFixed(0),
-          t(COMMON_KCAL_KEY),
-        ),
-      authorId: user.id,
-      authorName: user.name,
-      ingredients: recipe.ingredients.map((ingredient) =>
-        getProductDisplayName(ingredient.product, appLanguage),
-      ),
-    });
-
-    await runMealAction({
-      actionId: `recipe-publish-${recipe.id}`,
-      kind: "saveProduct",
-      action: () => applyCommunityActionInCloud(dispatch, community, action),
     });
   };
 
@@ -861,15 +813,6 @@ export const RecipeSection = ({ mealType }: Props) => {
                         )}
                       >
                         {copy.reuse}
-                      </Button>
-                      <Button
-                        size="small"
-                        onClick={() => void handlePublishRecipe(recipe)}
-                        disabled={
-                          !user || isSavingAction(`recipe-publish-${recipe.id}`)
-                        }
-                      >
-                        {copy.publishRecipe}
                       </Button>
                       <Button
                         size="small"

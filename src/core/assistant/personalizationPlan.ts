@@ -4,6 +4,15 @@ import type {
   AssistantOnboardingProfile,
 } from "@domain/profile/types";
 import type { AppLanguage } from "@shared/types/i18n";
+import type { DailyContext } from "@domain/meal/dailyContext";
+
+export interface AssistantNextStep {
+  id: "log_meal" | "photo_meal" | "protein" | "water" | "recipe" | "review" | "support" | "tomorrow";
+  label: string;
+  reason: string;
+  href: string;
+  learningHref: string;
+}
 
 export interface AssistantPersonalizationPlan {
   frictionLabel: string;
@@ -13,7 +22,67 @@ export interface AssistantPersonalizationPlan {
   notificationBody: string;
   recommendationHint: string;
   reportHint: string;
+  nextStep: AssistantNextStep | null;
 }
+
+const nextStepCopy = {
+  uk: {
+    log_meal: ["Записати прийом їжі", "Спочатку доповнимо записи дня, без висновків із неповних даних."],
+    photo_meal: ["Записати їжу з фото", "Для вашого графіка оберемо короткий шлях: фото, перевірка і підтвердження."],
+    protein: ["Обрати білковий продукт", "У записах дня білка поки менше цілі. Оберіть продукт, який вам підходить."],
+    water: ["Відкрити воду", "У сьогоднішніх записах вода ще нижче вашої цілі."],
+    recipe: ["Обрати простий рецепт", "Одна готова ідея замість складного плану харчування."],
+    review: ["Переглянути день", "Перевіримо записи без покарань і спроб компенсувати їжу."],
+    support: ["Обговорити день з помічником", "Ви обрали підтримку у складних ситуаціях. Оберемо спокійний крок, не суворіші обмеження."],
+    tomorrow: ["Обрати ідею на завтра", "Сьогодні вже є записи. Підготуємо просту ідею для наступного дня."],
+  },
+  pl: {
+    log_meal: ["Zapisz posiłek", "Najpierw uzupełnijmy dzień, bez wniosków z niepełnych danych."],
+    photo_meal: ["Zapisz posiłek ze zdjęcia", "Przy nieregularnym planie wybierzmy krótką drogę: zdjęcie, sprawdzenie i potwierdzenie."],
+    protein: ["Wybierz źródło białka", "W dzisiejszych wpisach białko jest poniżej celu. Wybierz odpowiedni produkt."],
+    water: ["Otwórz wodę", "Dzisiejsze zapisy wody są jeszcze poniżej Twojego celu."],
+    recipe: ["Wybierz prosty przepis", "Jeden gotowy pomysł zamiast skomplikowanego planu."],
+    review: ["Przejrzyj dzień", "Sprawdźmy wpisy bez karania i kompensowania jedzenia."],
+    support: ["Omów dzień z asystentem", "Wybrano wsparcie w trudnych sytuacjach. Wybierzmy spokojny krok, nie ostrzejsze ograniczenia."],
+    tomorrow: ["Wybierz pomysł na jutro", "Dzisiejsze wpisy już są. Przygotujmy prosty pomysł na następny dzień."],
+  },
+  en: {
+    log_meal: ["Log a meal", "Complete today's records first, without drawing conclusions from missing data."],
+    photo_meal: ["Log food from a photo", "For your uneven schedule, use a short path: photo, review, then confirm."],
+    protein: ["Choose a protein food", "Today's recorded protein is below your target. Choose a food that suits you."],
+    water: ["Open water tracker", "Today's recorded water is still below your target."],
+    recipe: ["Choose a simple recipe", "One ready idea instead of a complicated meal plan."],
+    review: ["Review today", "Check the records without punishment or compensating for food."],
+    support: ["Discuss the day with your assistant", "You chose support for difficult situations. Choose a calm next step, not stricter restrictions."],
+    tomorrow: ["Choose an idea for tomorrow", "Today already has records. Prepare a simple idea for the next day."],
+  },
+} as const;
+
+const RECIPE_IDEAS_ROUTE = "/recipes?section=recipes";
+const buildNextStep = (context: DailyContext, friction: AssistantDietFriction, language: AppLanguage, now: Date): AssistantNextStep => {
+  const mealQuery = new URLSearchParams({ section: "add", mode: "search", mealType: context.suggestedMealType });
+  let id: AssistantNextStep["id"] = "log_meal", href = `/meals?${mealQuery}`;
+  const supported = friction === "emotional_eating" || friction === "social_pressure";
+  if (context.today.entries <= 1) {
+    if (friction === "chaotic_schedule") { id = "photo_meal"; mealQuery.set("mode", "photo"); href = `/meals?${mealQuery}`; }
+    else if (friction === "low_energy" && context.today.entries > 0) { id = "recipe"; href = RECIPE_IDEAS_ROUTE; }
+  } else if (context.primaryFocus === "calories_high") {
+    id = supported ? "support" : "review"; href = supported ? "/coach?section=chat" : "/meals?section=day";
+  } else if (context.primaryFocus === "water") {
+    id = "water"; href = "/progress?section=water";
+  } else if (context.primaryFocus === "protein") {
+    id = "protein"; mealQuery.set("focus", "protein"); href = `/meals?${mealQuery}`;
+  } else if (context.primaryFocus === "steady" && now.getHours() >= 18) {
+    id = friction === "chaotic_schedule" || friction === "evening_snacking" ? "tomorrow" : "review";
+    href = id === "tomorrow" ? RECIPE_IDEAS_ROUTE : "/progress?section=trends";
+  } else if (supported && context.primaryFocus === "steady") {
+    id = "support"; href = "/coach?section=chat";
+  } else { id = "recipe"; href = RECIPE_IDEAS_ROUTE; }
+  const translated = language === "pl" ? nextStepCopy.pl : language === "en" ? nextStepCopy.en : nextStepCopy.uk;
+  const [label, reason] = Object.entries(translated).find(([key]) => key === id)?.[1] ?? translated.log_meal;
+  const topic = supported ? "stress" : friction === "evening_snacking" ? "sleep" : id === "water" || friction === "low_energy" ? "water" : "gut";
+  return { id, label, reason, href, learningHref: `/community?section=learning&topic=${topic}` };
+};
 
 const personalizationCopy = {
   uk: {
@@ -367,9 +436,11 @@ const getReportCopy = (
 
 export const buildAssistantPersonalizationPlan = (
   onboarding: AssistantOnboardingProfile,
-  language: AppLanguage
+  language: AppLanguage,
+  options?: { context: DailyContext; now?: Date },
 ): AssistantPersonalizationPlan => {
   const copy = getPersonalizationCopy(language);
+  const friction = onboarding.mainFriction !== "unknown" ? onboarding.mainFriction : onboarding.mainFrictions.find((item) => item !== "unknown") ?? "unknown";
   const frictionLabel =
     onboarding.mainFrictions.length > 0
       ? onboarding.mainFrictions.map((friction) => getFrictionCopy(copy, friction)).join(", ")
@@ -382,10 +453,25 @@ export const buildAssistantPersonalizationPlan = (
   return {
     frictionLabel,
     motivationLabel,
-    homeLine: getHomeCopy(copy, onboarding.mainFriction),
+    homeLine: getHomeCopy(copy, friction),
     actionHint: getActionCopy(copy, onboarding.motivationStyle),
     notificationBody: getNotificationCopy(copy, onboarding.motivationStyle),
-    recommendationHint: getRecommendationCopy(copy, onboarding.mainFriction),
-    reportHint: getReportCopy(copy, onboarding.mainFriction),
+    recommendationHint: getRecommendationCopy(copy, friction),
+    reportHint: getReportCopy(copy, friction),
+    nextStep: options ? buildNextStep(options.context, friction, language, options.now ?? new Date()) : null,
   };
+};
+
+export const formatAssistantMemoryToken = (value: string, language: AppLanguage): string => {
+  const copy = getPersonalizationCopy(language);
+  switch (value) {
+    case "emotional_eating": case "chaotic_schedule": case "evening_snacking": case "low_energy": case "social_pressure":
+      return getFrictionCopy(copy, value);
+    case "gentle": case "direct": case "energetic": return getMotivationCopy(copy, value);
+    case "cut": return language === "pl" ? "Redukcja masy" : language === "en" ? "Weight reduction" : "Зниження ваги";
+    case "maintain": return language === "pl" ? "Utrzymanie masy" : language === "en" ? "Weight maintenance" : "Підтримання ваги";
+    case "bulk": return language === "pl" ? "Budowa masy" : language === "en" ? "Weight gain" : "Набір ваги";
+    case "healthy": return language === "pl" ? "Zdrowe nawyki" : language === "en" ? "Healthy habits" : "Здорові звички";
+    default: return value;
+  }
 };

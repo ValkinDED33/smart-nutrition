@@ -91,6 +91,12 @@ describe("http response helpers", () => {
     });
   });
 
+  it("rejects oversized chunks without retaining or parsing the remaining body", async () => {
+    const request = Readable.from([Buffer.from("x".repeat(128)), Buffer.from("{}")]);
+    request.headers = { "content-type": "application/json" };
+    await expect(readJsonBody(request, 64)).rejects.toThrow("BODY_TOO_LARGE");
+  });
+
   it("rejects non-json request bodies before parsing", async () => {
     const request = Readable.from([Buffer.from("hello")]);
     request.headers = { "content-type": "text/plain" };

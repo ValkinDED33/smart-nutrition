@@ -1,29 +1,67 @@
+import { projectCompanionAppearance, publicCompanionState } from "../services/companionProgressPolicy.mjs";
+import { StateApiError } from "../lib/domain.mjs";
+
 export const createStateRepository = (storage) => {
+  const progress = storage.companionProgress;
+  const runProgress = async (operation) => {
+    try { return await operation(); } catch (error) {
+      if (error instanceof StateApiError) throw error;
+      throw new StateApiError("COMPANION_PROGRESS_UNAVAILABLE", "Companion progress is temporarily unavailable.");
+    }
+  };
+  const reconcileAfterSave = async (userId) => {
+    if (!progress) return;
+    try { await progress.reconcile(userId); } catch (error) {
+      console.warn("[companion] pending reconciliation", { code: String(error?.code ?? error?.name ?? "UNAVAILABLE").slice(0, 64) });
+    }
+  };
+  const save = async (userId, operation) => {
+    if (progress) await runProgress(() => progress.initialize(userId));
+    const result = await operation();
+    if (result != null) await reconcileAfterSave(userId);
+    return result;
+  };
+  const prepareProfile = async (userId, profile) => {
+    if (!progress) return profile;
+    const record = await runProgress(() => progress.initialize(userId));
+    return projectCompanionAppearance(profile, record);
+  };
   const repository = {
-  getSnapshotByUserId: (userId, user) => storage.getSnapshotByUserId(userId, user),
+  getSnapshotByUserId: async (userId, user) => {
+    if (progress) {
+      await runProgress(() => progress.initialize(userId));
+      await reconcileAfterSave(userId);
+    }
+    return storage.getSnapshotByUserId(userId, user);
+  },
   getSnapshotMetaByUserId: (userId) => storage.getSnapshotMetaByUserId(userId),
-  upsertSnapshot: (userId, snapshot, syncContext) =>
-    storage.upsertSnapshot(userId, snapshot, syncContext),
+  upsertSnapshot: async (userId, snapshot, syncContext) => {
+    const profile = await prepareProfile(userId, snapshot?.profile);
+    const record = progress ? await progress.find(userId) : null;
+    return save(userId, () => storage.upsertSnapshot(userId, { ...snapshot, profile, ...(record ? { companion: record.state } : {}) }, syncContext));
+  },
   getProfileStateByUserId: (userId, user) => storage.getProfileStateByUserId(userId, user),
-  upsertProfileState: (userId, profileState, syncContext) =>
-    storage.upsertProfileState(userId, profileState, syncContext),
+  upsertProfileState: async (userId, profileState, syncContext) =>
+    save(userId, async () => storage.upsertProfileState(userId, await prepareProfile(userId, profileState), syncContext)),
   getMealStateByUserId: (userId) => storage.getMealStateByUserId(userId),
   upsertMealState: (userId, mealState, syncContext) =>
-    storage.upsertMealState(userId, mealState, syncContext),
+    save(userId, () => storage.upsertMealState(userId, mealState, syncContext)),
   getWaterStateByUserId: (userId) => storage.getWaterStateByUserId(userId),
   upsertWaterState: (userId, waterState, syncContext) =>
-    storage.upsertWaterState(userId, waterState, syncContext),
+    save(userId, () => storage.upsertWaterState(userId, waterState, syncContext)),
   getFridgeStateByUserId: (userId) => storage.getFridgeStateByUserId(userId),
   upsertFridgeState: (userId, fridgeState, syncContext) =>
     storage.upsertFridgeState(userId, fridgeState, syncContext),
   getCommunityStateByUserId: (userId) => storage.getCommunityStateByUserId(userId),
   upsertCommunityState: (userId, communityState, syncContext) =>
     storage.upsertCommunityState(userId, communityState, syncContext),
-  getCompanionStateByUserId: (userId) => storage.getCompanionStateByUserId(userId),
+  getCompanionStateByUserId: async (userId) => progress
+    ? publicCompanionState(await runProgress(() => progress.reconcile(userId)), userId)
+    : storage.getCompanionStateByUserId(userId),
   upsertCompanionState: (userId, companionState, syncContext) =>
     storage.upsertCompanionState(userId, companionState, syncContext),
   addMealEntries: (userId, entries, syncContext) =>
-    storage.addMealEntries(userId, entries, syncContext),
+    save(userId, () => storage.addMealEntries(userId, entries, syncContext)),
   removeMealEntry: (userId, entryId, syncContext) =>
     storage.removeMealEntry(userId, entryId, syncContext),
   addMealTemplate: (userId, template, syncContext) =>
@@ -37,8 +75,14 @@ export const createStateRepository = (storage) => {
   };
 
   if (typeof storage.upsertUserProfileAndState === "function") {
-    repository.upsertUserProfileAndState = (userId, profileState, user, syncContext) =>
-      storage.upsertUserProfileAndState(userId, profileState, user, syncContext);
+    repository.upsertUserProfileAndState = async (userId, profileState, user, syncContext) =>
+    save(userId, async () => storage.upsertUserProfileAndState(userId, await prepareProfile(userId, profileState), user, syncContext));
+  }
+
+  if (progress) {
+    repository.reconcileCompanionProgress = (userId) => runProgress(() => progress.reconcile(userId));
+    repository.selectCompanionItem = (userId, itemId) => runProgress(() => progress.select(userId, itemId));
+    repository.exportCompanionProgress = (userId) => progress.exportForUser(userId);
   }
 
   return repository;

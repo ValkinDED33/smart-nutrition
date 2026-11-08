@@ -19,6 +19,7 @@ import type { MealEntry } from "@domain/meal/types";
 import type { Product } from "@domain/products/types";
 import type { MealState } from "./mealSlice";
 import { replaceMealState } from "./mealSlice";
+import { hydrateCanonicalCompanion } from "../companion/companionCloudSync";
 import {
   buildMealStateAfterApplyTemplate,
   buildMealStateAfterDeleteTemplate,
@@ -60,6 +61,7 @@ const assertCloudSaved = async (dispatch: AppDispatch, result: RemoteResult) => 
 
     throw new Error(getMealSyncErrorMessage(result));
   }
+  hydrateCanonicalCompanion(dispatch, result.companion);
 };
 
 const getConfirmedMealState = (

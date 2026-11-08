@@ -18,9 +18,9 @@ import {
   Plus,
   Search,
   ScanBarcode,
+  Scale,
   ShieldCheck,
   Sparkles,
-  Stethoscope,
   UserRound,
   UsersRound,
   Utensils,
@@ -44,7 +44,8 @@ import {
 } from "../features/meal/selectors";
 import { buildWaterStateAfterIncrement } from "../features/water/waterSaveModel";
 import { useWaterCloudAction } from "../features/water/useWaterCloudAction";
-import { selectDailyMacroTargets } from "../features/profile/selectors";
+import { selectDailyMacroTargets, selectLatestBloodPressure } from "../features/profile/selectors";
+import { formatDateTime } from "../shared/lib/date";
 import {
   hasWomenHealthContext,
   isWomenHealthVisibleForGender,
@@ -128,8 +129,7 @@ const homeCopy = {
     statusGood: "Тримаємо темп",
     todayPanel: "Сьогодні",
     remindersPanel: "Найближчі нагадування",
-    healthPanel: "Здоров'я",
-    healthStatus: "Дані з'являться після записів",
+    healthPanel: "Тиск і пульс",
     synced: "Синхронізовано",
     actionPrompt: "Що хочеш зробити сьогодні?",
     actionPromptHelper: "Напиши помічнику або обери швидку дію.",
@@ -137,13 +137,13 @@ const homeCopy = {
     plan: "План",
     report: "Звіт",
     nutrition: "Харчування",
-    activity: "Активність",
-    health: "Здоров'я",
+    weight: "Вага",
+    health: "Тиск і пульс",
     family: "Родина",
     tasks: "Завдання",
     reminders: "Нагадування",
     settings: "Налаштування",
-    analyses: "Аналізи",
+    trends: "Тренди",
     pressure: "Тиск",
     pulse: "Пульс",
     noHealthRecords: "Поки немає записів",
@@ -212,8 +212,7 @@ const homeCopy = {
     statusGood: "Dobre tempo",
     todayPanel: "Dzisiaj",
     remindersPanel: "Najbliższe przypomnienia",
-    healthPanel: "Zdrowie",
-    healthStatus: "Dane pojawią się po wpisach",
+    healthPanel: "Ciśnienie i puls",
     synced: "Zsynchronizowano",
     actionPrompt: "Co chcesz zrobić dzisiaj?",
     actionPromptHelper: "Napisz do asystenta albo wybierz szybką akcję.",
@@ -221,13 +220,13 @@ const homeCopy = {
     plan: "Plan",
     report: "Raport",
     nutrition: "Jedzenie",
-    activity: "Aktywność",
-    health: "Zdrowie",
+    weight: "Waga",
+    health: "Ciśnienie i puls",
     family: "Rodzina",
     tasks: "Zadania",
     reminders: "Przypomnienia",
     settings: "Ustawienia",
-    analyses: "Analizy",
+    trends: "Trendy",
     pressure: "Ciśnienie",
     pulse: "Puls",
     noHealthRecords: "Brak wpisów",
@@ -296,8 +295,7 @@ const homeCopy = {
     statusGood: "Good pace",
     todayPanel: "Today",
     remindersPanel: "Upcoming reminders",
-    healthPanel: "Health",
-    healthStatus: "Data appears after entries",
+    healthPanel: "Pressure and pulse",
     synced: "Synced",
     actionPrompt: "What do you want to do today?",
     actionPromptHelper: "Message the assistant or choose a quick action.",
@@ -305,13 +303,13 @@ const homeCopy = {
     plan: "Plan",
     report: "Report",
     nutrition: "Nutrition",
-    activity: "Activity",
-    health: "Health",
+    weight: "Weight",
+    health: "Pressure and pulse",
     family: "Family",
     tasks: "Tasks",
     reminders: "Reminders",
     settings: "Settings",
-    analyses: "Analyses",
+    trends: "Trends",
     pressure: "Pressure",
     pulse: "Pulse",
     noHealthRecords: "No entries yet",
@@ -417,6 +415,7 @@ const HomePage = () => {
   const items = useSelector(selectMealItems);
   const totals = useSelector(selectTodayMealTotalNutrients);
   const macroTargets = useSelector(selectDailyMacroTargets);
+  const latestBloodPressure = useSelector(selectLatestBloodPressure);
   const { appLanguage, t } = useLanguage();
   const { isDarkMode } = useAppColorMode();
   const [quickAddOpen, setQuickAddOpen] = useState(false);
@@ -445,9 +444,10 @@ const HomePage = () => {
         dailyCalories,
         macroTargets,
         waterConsumedMl: water.consumedMl,
+        waterLastLoggedOn: water.lastLoggedOn,
         waterTargetMl: water.dailyWaterGoal,
       }),
-    [dailyCalories, items, macroTargets, water.consumedMl, water.dailyWaterGoal]
+    [dailyCalories, items, macroTargets, water.consumedMl, water.dailyWaterGoal, water.lastLoggedOn]
   );
   const intelligence = useMemo(
     () =>
@@ -509,6 +509,11 @@ const HomePage = () => {
   const runAssistantAction = (action: AssistantHomeAction) => {
     if (action.kind === "water") {
       addWaterFromHome();
+      return;
+    }
+
+    if (action.href) {
+      navigate(action.href);
       return;
     }
 
@@ -675,9 +680,9 @@ const HomePage = () => {
     { label: copy.sections.today, icon: Sparkles, active: true, path: "/dashboard" },
     { label: copy.nutrition, icon: Utensils, path: MEALS_ROUTE },
     { label: copy.water, icon: Droplets, onClick: addWaterFromHome },
-    { label: copy.activity, icon: Activity, path: PROGRESS_ROUTE },
-    { label: copy.health, icon: HeartPulse, path: PROGRESS_ROUTE },
-    { label: copy.analyses, icon: Stethoscope, path: PROFILE_ROUTE },
+    { label: copy.weight, icon: Scale, path: "/progress?section=weight" },
+    { label: copy.health, icon: HeartPulse, path: "/progress?section=body" },
+    { label: copy.trends, icon: BarChart3, path: "/progress?section=trends" },
     ...(canSeeWomenHealthCenter
       ? [{ label: copy.womenHealth, icon: Baby, path: WOMEN_HEALTH_ROUTE }]
       : []),
@@ -975,35 +980,28 @@ const HomePage = () => {
                 <HeartPulse size={19} color="#34d399" />
                 <Box>
                   <Typography sx={{ fontWeight: 950 }}>{copy.healthPanel}</Typography>
-                  <Typography variant="caption" sx={{ color: "#34d399", fontWeight: 900 }}>
-                    {copy.healthStatus}
+                  <Typography variant="caption" sx={{ color: heroMutedColor }}>
+                    {latestBloodPressure ? formatDateTime(latestBloodPressure.recordedAt, appLanguage) : copy.noHealthRecords}
                   </Typography>
                 </Box>
               </Stack>
-              <Box
-                aria-hidden
-                sx={{
-                  height: 44,
-                  borderRadius: 1,
-                  background:
-                    "linear-gradient(135deg, transparent 0 20%, rgba(52,211,153,0.34) 20% 22%, transparent 22% 34%, rgba(52,211,153,0.5) 34% 36%, transparent 36% 52%, rgba(52,211,153,0.44) 52% 54%, transparent 54% 68%, rgba(52,211,153,0.58) 68% 70%, transparent 70%)",
-                  border: "1px solid rgba(52,211,153,0.14)",
-                }}
-              />
               <Stack direction="row" justifyContent="space-between">
                 <Box>
                   <Typography variant="caption" sx={{ color: heroMutedColor }}>
                     {copy.pulse}
                   </Typography>
-                  <Typography sx={{ fontWeight: 950 }}>{copy.noHealthRecords}</Typography>
+                  <Typography sx={{ fontWeight: 950 }}>{latestBloodPressure?.pulse ?? "-"}</Typography>
                 </Box>
                 <Box>
                   <Typography variant="caption" sx={{ color: heroMutedColor }}>
                     {copy.pressure}
                   </Typography>
-                  <Typography sx={{ fontWeight: 950 }}>{copy.noHealthRecords}</Typography>
+                  <Typography sx={{ fontWeight: 950 }}>{latestBloodPressure ? `${latestBloodPressure.systolic}/${latestBloodPressure.diastolic} mmHg` : "-"}</Typography>
                 </Box>
               </Stack>
+              <Button size="small" onClick={() => navigate("/progress?section=body")} sx={{ alignSelf: "flex-start" }}>
+                {copy.view}
+              </Button>
             </Stack>
           </Paper>
         </Box>

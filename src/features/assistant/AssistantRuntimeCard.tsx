@@ -325,6 +325,7 @@ export const AssistantRuntimeCard = () => {
         dailyCalories: profile.dailyCalories,
         macroTargets,
         waterConsumedMl: water.consumedMl,
+        waterLastLoggedOn: water.lastLoggedOn,
         waterTargetMl: water.dailyWaterGoal,
       }),
     [
@@ -333,6 +334,7 @@ export const AssistantRuntimeCard = () => {
       profile.dailyCalories,
       water.consumedMl,
       water.dailyWaterGoal,
+      water.lastLoggedOn,
     ]
   );
 

@@ -1,201 +1,108 @@
 import { promises as fs } from "node:fs";
 import path from "node:path";
 
-const DEFAULT_PERSONALITY = {
-  warmth: 0.9,
-  humor: 0.4,
-  strictness: 0.2,
-  motivation: 0.8,
+const record = (value) => Boolean(value && typeof value === "object" && !Array.isArray(value));
+const text = (value) => typeof value === "string" ? value.trim().slice(0, 500) : "";
+const list = (value) => [...new Set((Array.isArray(value) ? value : []).map(text).filter(Boolean))].slice(-16);
+const key = (value) => {
+  if (typeof value !== "string" || !/^[a-zA-Z0-9_-]{1,96}$/.test(value)) throw new Error("INVALID_MEMORY_OWNER");
+  return value;
+};
+const score = (value, fallback) => Number.isFinite(Number(value)) ? Math.min(Math.max(Number(value), 0), 1) : fallback;
+const normalize = (input = {}) => ({
+  userId: key(input.userId), enabled: input.enabled !== false,
+  assistantName: text(input.assistantName),
+  personality: { warmth: score(input.personality?.warmth, 0.9), humor: score(input.personality?.humor, 0.4),
+    strictness: score(input.personality?.strictness, 0.2), motivation: score(input.personality?.motivation, 0.8) },
+  communicationStyle: text(input.communicationStyle) || "supportive",
+  goals: list(input.goals), struggles: list(input.struggles), habits: list(input.habits),
+  motivationTriggers: list(input.motivationTriggers), recentProblems: list(input.recentProblems),
+  favoriteFoods: list(input.favoriteFoods), lastMood: text(input.lastMood) || null,
+  historyCutoffAt: typeof input.historyCutoffAt === "string" && Number.isFinite(Date.parse(input.historyCutoffAt)) ? input.historyCutoffAt : null,
+  updatedAt: typeof input.updatedAt === "string" && Number.isFinite(Date.parse(input.updatedAt)) ? input.updatedAt : new Date().toISOString(),
+});
+const merge = (previous, patch) => ({ ...previous, ...patch,
+  goals: list([...(previous?.goals ?? []), ...(patch.goals ?? [])]),
+  struggles: list([...(previous?.struggles ?? []), ...(patch.struggles ?? [])]),
+  habits: list([...(previous?.habits ?? []), ...(patch.habits ?? [])]),
+  motivationTriggers: list([...(previous?.motivationTriggers ?? []), ...(patch.motivationTriggers ?? [])]),
+  recentProblems: list([...(previous?.recentProblems ?? []), ...(patch.recentProblems ?? [])]),
+  favoriteFoods: list([...(previous?.favoriteFoods ?? []), ...(patch.favoriteFoods ?? [])]),
+});
+const conflict = () => {
+  const error = new Error("ASSISTANT_MEMORY_CONFLICT");
+  error.code = "ASSISTANT_MEMORY_CONFLICT";
+  throw error;
 };
 
-const DEFAULT_MEMORY = {
-  assistantName: "",
-  personality: DEFAULT_PERSONALITY,
-  communicationStyle: "supportive",
-  goals: [],
-  struggles: [],
-  habits: [],
-  motivationTriggers: [],
-  lastMood: null,
-  recentProblems: [],
-};
+export const createAssistantMemoryRepository = async ({ storage, dataDir, logger = console }) => {
+  const owner = storage?.assistantMemory;
+  if (!owner?.find || !owner?.mutate || !owner?.delete) throw new Error("CANONICAL_ASSISTANT_MEMORY_UNAVAILABLE");
+  const migration = { imported: 0, existing: 0, skipped: 0, sourcePresent: false, needsReview: false };
+  const findByUserId = async (userId) => {
+    const value = await owner.find(key(userId));
+    if (!value && migration.needsReview) throw new Error("ASSISTANT_MEMORY_MIGRATION_UNAVAILABLE");
+    return value;
+  };
+  const change = async (userId, mutate, expectedRevision) => {
+    const id = key(userId);
+    const result = await owner.mutate(id, (previous) => {
+      if (!previous && migration.needsReview) throw new Error("ASSISTANT_MEMORY_MIGRATION_UNAVAILABLE");
+      if (expectedRevision !== undefined && expectedRevision !== (previous?.revision ?? 0)) conflict();
+      const next = mutate(previous);
+      if (next === undefined) return undefined;
+      return normalize({ ...next, userId: id, updatedAt: new Date().toISOString() });
+    });
+    if (!result) throw new Error("ASSISTANT_MEMORY_OWNER_MISSING");
+    return result;
+  };
 
-const isRecord = (value) => Boolean(value) && typeof value === "object" && !Array.isArray(value);
-
-const toText = (value, fallback = "") => {
-  const nextValue = String(value ?? "").trim().replace(/\s+/g, " ");
-  return nextValue || fallback;
-};
-
-const toOptionalText = (value) => {
-  const nextValue = toText(value);
-  return nextValue || null;
-};
-
-const toLimitedList = (value, limit = 8) => {
-  const items = Array.isArray(value) ? value : value ? [value] : [];
-
-  return [
-    ...new Set(
-      items
-        .map((item) => toText(item))
-        .filter(Boolean)
-        .slice(0, limit)
-    ),
-  ];
-};
-
-const mergeLimitedLists = (...sources) =>
-  toLimitedList(sources.flatMap((source) => (Array.isArray(source) ? source : source ? [source] : [])));
-
-const toScore = (value, fallback) => {
-  const nextValue = Number(value);
-
-  if (!Number.isFinite(nextValue)) {
-    return fallback;
+  if (dataDir) {
+    let legacy;
+    try {
+      const raw = await fs.readFile(path.join(dataDir, "assistant-memory.json"), "utf8");
+      legacy = JSON.parse(raw);
+      if (!record(legacy)) throw new Error("INVALID_LEGACY_MEMORY");
+      migration.sourcePresent = true;
+    } catch (error) {
+      if (error?.code !== "ENOENT") {
+        migration.sourcePresent = true; migration.needsReview = true; legacy = null;
+      }
+    }
+    for (const [userId, value] of Object.entries(legacy ?? {})) {
+      if (!record(value) || !/^[a-zA-Z0-9_-]{1,96}$/.test(userId)) { migration.skipped++; continue; }
+      let existed = false;
+      let result;
+      try {
+        result = await owner.mutate(userId, (previous) => {
+          if (previous) { existed = true; return undefined; }
+          return normalize({ ...value, userId });
+        });
+      } catch {
+        migration.needsReview = true;
+        break;
+      }
+      if (!result) migration.skipped++;
+      else if (existed) migration.existing++;
+      else migration.imported++;
+    }
+    if (migration.sourcePresent) logger.info?.("[assistant-memory] canonical migration", migration);
+    if (migration.needsReview) logger.warn?.("[assistant-memory] migration requires review", { code: "ASSISTANT_MEMORY_MIGRATION_UNAVAILABLE" });
   }
 
-  return Math.min(Math.max(Number(nextValue.toFixed(2)), 0), 1);
-};
-
-const normalizeAssistantPersonality = (value = {}) => {
-  const record = isRecord(value) ? value : {};
-
   return {
-    warmth: toScore(record.warmth, DEFAULT_PERSONALITY.warmth),
-    humor: toScore(record.humor, DEFAULT_PERSONALITY.humor),
-    strictness: toScore(record.strictness, DEFAULT_PERSONALITY.strictness),
-    motivation: toScore(record.motivation, DEFAULT_PERSONALITY.motivation),
-  };
-};
-
-const normalizeAssistantMemory = (value = {}, fallback = DEFAULT_MEMORY) => {
-  const record = isRecord(value) ? value : {};
-
-  return {
-    userId: toText(record.userId, fallback.userId),
-    assistantName: toText(record.assistantName, fallback.assistantName),
-    personality: normalizeAssistantPersonality(
-      isRecord(record.personality) ? record.personality : fallback.personality
-    ),
-    communicationStyle: toText(record.communicationStyle, fallback.communicationStyle),
-    goals: toLimitedList(record.goals ?? fallback.goals),
-    struggles: toLimitedList(record.struggles ?? fallback.struggles),
-    habits: toLimitedList(record.habits ?? fallback.habits),
-    motivationTriggers: toLimitedList(
-      record.motivationTriggers ?? fallback.motivationTriggers
-    ),
-    lastMood: toOptionalText(record.lastMood ?? fallback.lastMood),
-    recentProblems: toLimitedList(record.recentProblems ?? fallback.recentProblems),
-    updatedAt: toOptionalText(record.updatedAt) ?? new Date().toISOString(),
-  };
-};
-
-export const createAssistantMemoryRepository = async ({ dataDir }) => {
-  const filePath = path.join(dataDir, "assistant-memory.json");
-
-  const readIndex = async () => {
-    try {
-      const raw = await fs.readFile(filePath, "utf8");
-      const parsed = JSON.parse(raw);
-      return isRecord(parsed) ? parsed : {};
-    } catch (error) {
-      if (error?.code === "ENOENT") {
-        return {};
-      }
-
-      throw error;
-    }
-  };
-
-  const writeIndex = async (index) => {
-    await fs.mkdir(path.dirname(filePath), { recursive: true });
-    await fs.writeFile(filePath, `${JSON.stringify(index, null, 2)}\n`, "utf8");
-  };
-
-  return {
-    findByUserId: async (userId) => {
-      const normalizedUserId = toText(userId);
-
-      if (!normalizedUserId) {
-        return null;
-      }
-
-      const index = await readIndex();
-      const record = index[normalizedUserId];
-
-      return record
-        ? normalizeAssistantMemory(record, { ...DEFAULT_MEMORY, userId: normalizedUserId })
-        : null;
+    findByUserId,
+    migration,
+    update: async (userId, mutate) => {
+      const result = await change(userId, (previous) => previous?.enabled === false ? undefined : mutate(previous));
+      return result.enabled === false ? null : result;
     },
-
-    upsert: async (memory) => {
-      const normalized = normalizeAssistantMemory(memory, {
-        ...DEFAULT_MEMORY,
-        userId: toText(memory?.userId),
-      });
-
-      if (!normalized.userId) {
-        return null;
-      }
-
-      const index = await readIndex();
-      const previous = index[normalized.userId]
-        ? normalizeAssistantMemory(index[normalized.userId], {
-            ...DEFAULT_MEMORY,
-            userId: normalized.userId,
-          })
-        : null;
-      const nextMemory = normalizeAssistantMemory(
-        {
-          ...previous,
-          ...normalized,
-          personality: {
-            ...(previous?.personality ?? DEFAULT_PERSONALITY),
-            ...normalized.personality,
-          },
-          goals: mergeLimitedLists(previous?.goals, normalized.goals),
-          struggles: mergeLimitedLists(previous?.struggles, normalized.struggles),
-          habits: mergeLimitedLists(previous?.habits, normalized.habits),
-          motivationTriggers: mergeLimitedLists(
-            previous?.motivationTriggers,
-            normalized.motivationTriggers
-          ),
-          recentProblems: mergeLimitedLists(
-            previous?.recentProblems,
-            normalized.recentProblems
-          ),
-          updatedAt: new Date().toISOString(),
-        },
-        {
-          ...DEFAULT_MEMORY,
-          userId: normalized.userId,
-        }
-      );
-
-      index[normalized.userId] = nextMemory;
-      await writeIndex(index);
-
-      return nextMemory;
+    upsert: async (input) => {
+      const result = await change(input.userId, (previous) => previous?.enabled === false ? undefined : merge(previous, input));
+      return result.enabled === false ? null : result;
     },
-
-    deleteByUserId: async (userId) => {
-      const normalizedUserId = toText(userId);
-
-      if (!normalizedUserId) {
-        return false;
-      }
-
-      const index = await readIndex();
-
-      if (!index[normalizedUserId]) {
-        return false;
-      }
-
-      delete index[normalizedUserId];
-      await writeIndex(index);
-
-      return true;
-    },
+    replace: (userId, input, expectedRevision) => change(userId, (previous) => ({ ...previous, ...input, historyCutoffAt: new Date().toISOString() }), expectedRevision),
+    forget: (userId, expectedRevision) => change(userId, () => ({ enabled: false, historyCutoffAt: new Date().toISOString() }), expectedRevision),
+    deleteByUserId: (userId) => owner.delete(key(userId)),
   };
 };

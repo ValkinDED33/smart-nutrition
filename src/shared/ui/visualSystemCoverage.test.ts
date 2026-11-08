@@ -29,7 +29,8 @@ describe("Smart Nutrition visual system coverage", () => {
     ]);
 
     expect(assistantPage).toContain('assistantHint={<EcosystemPulse focus="assistant" />}');
-    expect(communityPage).toContain('assistantHint={<EcosystemPulse focus="community" />}');
+    expect(communityPage).toContain("<PageShell title={copy.title} compact>");
+    expect(communityPage).toContain("<CommunityHubCard />");
     expect(foodPage).toContain('assistantHint={<EcosystemPulse focus="food" />}');
     expect(profilePage).toContain('assistantHint={<EcosystemPulse focus="profile" />}');
     expect(progressPage).toContain('assistantHint={<EcosystemPulse focus="progress" />}');
@@ -42,7 +43,9 @@ describe("Smart Nutrition visual system coverage", () => {
     const ecosystemPulseContract = [ecosystemPulse, assistantWorkerTools].join("\n");
 
     expect(ecosystemPulseContract).toContain("Telegram");
-    expect(ecosystemPulseContract).toContain("Health");
+    const tools = JSON.parse(assistantWorkerTools) as Array<{ id: string; route: string; title: { en: string } }>;
+    expect(tools.find((tool) => tool.id === "health")).toMatchObject({ route: "/progress?section=body", title: { en: "Pressure and pulse" } });
+    expect(tools.find((tool) => tool.id === "activity")).toMatchObject({ route: "/progress?section=weight", title: { en: "Weight and progress" } });
     expect(ecosystemPulseContract).toContain("Family");
     expect(companionPage).toContain('className="sn-companion-panel"');
     expect(companionPage).toContain("var(--sn-on-companion-muted)");
@@ -60,7 +63,6 @@ describe("Smart Nutrition visual system coverage", () => {
       readSource("../../features/profile/AccountDataCard.tsx"),
       readSource("../../features/profile/MotivationHubCard.tsx"),
       readSource("../../features/profile/CompanionShopCard.tsx"),
-      readSource("../../features/education/LearningHubCard.tsx"),
       readSource("../../features/platform/AdminCenterCard.tsx"),
     ]);
 
@@ -72,6 +74,11 @@ describe("Smart Nutrition visual system coverage", () => {
     expect(sources.join("\n")).not.toContain("rgba(255,255,255,0.94)");
     expect(sources.join("\n")).not.toContain("rgba(240,253,250,0.55)");
     expect(sources.join("\n")).not.toContain("rgba(254,242,242,0.72)");
+    const learning = await readSource("../../features/education/LearningHubCard.tsx");
+    expect(learning).toContain('color="text.secondary"');
+    expect(learning).toContain('data-learning-action-path="true"');
+    expect(learning).not.toContain("activeTopic.score");
+    expect(learning).not.toContain("LinearProgress");
   });
 
   it("keeps the application shell mobile-safe and token-driven", async () => {

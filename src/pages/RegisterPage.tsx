@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useForm, useWatch } from "react-hook-form";
 import { z } from "zod";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { useDispatch, useSelector } from "react-redux";
+import { useDispatch } from "react-redux";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import {
   Alert,
@@ -16,7 +16,7 @@ import {
   TextField,
   Typography,
 } from "@mui/material";
-import type { AppDispatch, RootState } from "../app/store";
+import type { AppDispatch } from "../app/store";
 import { setCredentials } from "../features/auth/authSlice";
 import {
   applyRemoteSnapshotWithSyncPolicy,
@@ -29,7 +29,6 @@ import { createCompanionRewardAnalyticsPayload } from "../features/companion";
 import { applyCompanionRewardInCloud } from "../features/companion/companionCloudSync";
 import { getProfileCloudActionCopy } from "../features/profile/profileCloudActionCopy";
 import { useProfileCloudAction } from "../features/profile/useProfileCloudAction";
-import { normalizeCompanionState } from "../features/companion/model/store";
 import {
   AuthApiError,
   checkRegistrationAvailability,
@@ -345,7 +344,6 @@ const isVerificationPending = (
 
 const RegisterPage = () => {
   const dispatch = useDispatch<AppDispatch>();
-  const companion = useSelector((state: RootState) => state.companion);
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const { t, appLanguage, languageLabels, setLanguage, resetOnboarding } = useLanguage();
@@ -562,19 +560,15 @@ const RegisterPage = () => {
 
     resetOnboarding();
 
-    const sessionCompanion =
-      snapshot && "companion" in snapshot
-        ? normalizeCompanionState(snapshot.companion)
-        : companion;
-
     try {
-      await applyCompanionRewardInCloud(
+      const receipt = await applyCompanionRewardInCloud(
         dispatch,
-        { companion: sessionCompanion },
+        { userId: user.id },
         "registration_completed"
       );
 
-      return createCompanionRewardAnalyticsPayload("registration_completed");
+      return receipt.awardedEvents.includes("registration_completed")
+        ? createCompanionRewardAnalyticsPayload("registration_completed") : {};
     } catch {
       return {};
     }

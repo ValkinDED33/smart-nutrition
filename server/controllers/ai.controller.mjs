@@ -26,6 +26,19 @@ const toPublicRuntimeStatus = (status) => ({
 });
 
 export const createAiController = ({ aiService, bodyLimitBytes }) => ({
+  getMemory: async ({ response, auth }) => {
+    response.setHeader("Cache-Control", "private, no-store");
+    sendJson(response, 200, await aiService.getMemory(auth.user));
+  },
+  replaceMemory: async ({ request, response, auth }) => {
+    response.setHeader("Cache-Control", "private, no-store");
+    sendJson(response, 200, await aiService.replaceMemory(auth.user,
+      await readJsonBody(request, Math.min(Number(bodyLimitBytes) || 65_536, 65_536))));
+  },
+  forgetMemory: async ({ request, response, auth }) => {
+    response.setHeader("Cache-Control", "private, no-store");
+    sendJson(response, 200, await aiService.forgetMemory(auth.user, await readJsonBody(request, 4096)));
+  },
   getRuntimeStatus: ({ response, auth }) => {
     const status = aiService.getRuntimeStatus();
     sendJson(

@@ -6,8 +6,6 @@ import {
   deleteRemoteMealProduct,
   deleteRemoteMealTemplate,
   isCloudSyncActive,
-  syncRemoteCommunityState,
-  syncRemoteCompanionState,
   syncRemoteFridgeState,
   type RemoteSyncResult,
   saveRemoteMealProduct,
@@ -24,22 +22,6 @@ import {
   markSyncStarted,
   markSyncSuccess,
 } from "../features/auth/authSlice";
-import {
-  addFriend,
-  commentCommunityPost,
-  likeCommunityPost,
-  likeProgressCard,
-  publishCommunityPost,
-  publishProgressCard,
-  reportCommunityContent,
-  reviewCommunityPost,
-  deleteCommunityCommentAsModerator,
-  deleteCommunityPostAsSpam,
-  mergeCommunityPosts,
-  sendCommunityMessage,
-  sendDirectMessage,
-  toggleFavoritePost,
-} from "../features/community/communitySlice";
 import {
   removeFridgeItem,
   updateFridgeItemQuantity,
@@ -89,13 +71,6 @@ import {
   syncWaterTargetFromWeight,
   type WaterState,
 } from "../features/water/waterSlice";
-import {
-  awardCompanionReward,
-  equipCompanionItem,
-  purchaseCompanionItem,
-  resetCompanionState,
-  unlockCompanionAchievement,
-} from "../features/companion/model/store";
 import { clearSyncOutbox, enqueueSyncOutbox } from "../shared/lib/syncOutbox";
 import type { CompanionState } from "../companion";
 import {
@@ -239,28 +214,6 @@ export const registerRemoteSyncListeners = () => {
 
   remoteSyncListenerMiddleware.startListening({
     matcher: isAnyOf(
-      awardCompanionReward,
-      unlockCompanionAchievement,
-      purchaseCompanionItem,
-      equipCompanionItem,
-      resetCompanionState
-    ),
-    effect: async (_, listenerApi) => {
-      const state = getStateSnapshot(listenerApi.getState());
-      writeCachedSnapshotFromState(state, state.auth.cloudMeta);
-
-      if (!isCloudSyncActive()) {
-        return;
-      }
-
-      await runCloudSync(listenerApi, (nextState) =>
-        syncRemoteCompanionState(nextState.companion)
-      );
-    },
-  });
-
-  remoteSyncListenerMiddleware.startListening({
-    matcher: isAnyOf(
       setDailyCalories,
       setMaintenanceCalories,
       setGoal,
@@ -319,32 +272,6 @@ export const registerRemoteSyncListeners = () => {
       }
 
       await runCloudSync(listenerApi, (state) => syncRemoteFridgeState(state.fridge));
-    },
-  });
-
-  remoteSyncListenerMiddleware.startListening({
-    matcher: isAnyOf(
-      addFriend,
-      sendCommunityMessage,
-      sendDirectMessage,
-      publishCommunityPost,
-      commentCommunityPost,
-      publishProgressCard,
-      reportCommunityContent,
-      reviewCommunityPost,
-      deleteCommunityCommentAsModerator,
-      deleteCommunityPostAsSpam,
-      mergeCommunityPosts,
-      toggleFavoritePost,
-      likeCommunityPost,
-      likeProgressCard
-    ),
-    effect: async (_, listenerApi) => {
-      if (!isCloudSyncActive()) {
-        return;
-      }
-
-      await runCloudSync(listenerApi, (state) => syncRemoteCommunityState(state.community));
     },
   });
 

@@ -4,6 +4,7 @@ import type { User } from "@domain/user/types";
 import {
   canUseRemoteBaseUrlInCurrentBrowser,
   checkRemoteBackendAvailability,
+  getRemoteBaseUrl,
   remoteAuthProvider,
   updateRemoteProfileWithState,
 } from "./authRemote";
@@ -20,6 +21,7 @@ import {
 
 const loopbackHostname = ["local", "host"].join("");
 const loopbackIpv4 = ["127", "0", "0", "1"].join(".");
+const LOCAL_DEV_ORIGIN = "http://localhost:5173";
 const loopbackApiUrl = (hostname: string) => `http://${hostname}:8787/api`;
 const VERCEL_PREVIEW_HOSTNAME = "smart-nutrition-topaz.vercel.app";
 const VERCEL_PREVIEW_ORIGIN = "https://smart-nutrition-topaz.vercel.app";
@@ -48,6 +50,12 @@ describe("remote API base URL guards", () => {
     removeClientStorageItem(AUTH_SESSION_HINT_KEY);
   });
 
+  it("shares the local same-origin proxy with auxiliary authenticated APIs", () => {
+    vi.stubEnv("VITE_SMART_NUTRITION_API_BASE_URL", "");
+    vi.stubGlobal("window", { location: { hostname: loopbackHostname, origin: LOCAL_DEV_ORIGIN } });
+    expect(getRemoteBaseUrl()).toBe("http://localhost:5173/api");
+  });
+
   it("rejects loopback API URLs from deployed browser origins", () => {
     vi.stubGlobal("window", {
       location: {
@@ -64,7 +72,7 @@ describe("remote API base URL guards", () => {
     vi.stubGlobal("window", {
       location: {
         hostname: loopbackHostname,
-        origin: "http://localhost:5173",
+        origin: LOCAL_DEV_ORIGIN,
       },
     });
 
@@ -75,7 +83,7 @@ describe("remote API base URL guards", () => {
     vi.stubGlobal("window", {
       location: {
         hostname: loopbackHostname,
-        origin: "http://localhost:5173",
+        origin: LOCAL_DEV_ORIGIN,
       },
     });
     const fetchMock = vi.fn().mockResolvedValue(
@@ -109,17 +117,6 @@ describe("remote API base URL guards", () => {
       .mockResolvedValueOnce(
         new Response(
           JSON.stringify({
-            ok: true,
-            mode: REMOTE_CLOUD_MODE,
-            auth: HTTP_ONLY_COOKIE_SESSION_AUTH,
-            storage: { engine: "mongodb" },
-          }),
-          { status: 200 }
-        )
-      )
-      .mockResolvedValueOnce(
-        new Response(
-          JSON.stringify({
             email: {
               checked: false,
               valid: false,
@@ -144,10 +141,7 @@ describe("remote API base URL guards", () => {
       name: { available: true },
     });
 
-    expect(fetchMock).toHaveBeenCalledWith(
-      "http://127.0.0.1:5173/api/health",
-      expect.any(Object)
-    );
+    expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(fetchMock).toHaveBeenCalledWith(
       "http://127.0.0.1:5173/api/auth/availability",
       expect.any(Object)

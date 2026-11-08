@@ -74,8 +74,17 @@ describe("Mongo state version contract", () => {
       ...mongoStorageSource.matchAll(/baseVersion: normalizedSyncContext\.baseVersion/g),
     ];
 
-    expect(writeCalls).toHaveLength(7);
+    expect(writeCalls).toHaveLength(5);
     expect(guardedCalls).toHaveLength(writeCalls.length);
+    const retiredWrite = mongoStorageSource.slice(mongoStorageSource.indexOf("upsertCommunityState:"), mongoStorageSource.indexOf("getCompanionStateByUserId:"));
+    expect(retiredWrite).toContain('throw new CommunityApiError("COMMUNITY_UPGRADE_REQUIRED", 409)');
+    expect(retiredWrite).not.toContain("writeSnapshot(");
+    expect(mongoStorageSource).not.toContain("community: snapshot.community");
+    const retiredCompanion = mongoStorageSource.slice(mongoStorageSource.indexOf("upsertCompanionState:"), mongoStorageSource.indexOf("addMealEntries:"));
+    expect(retiredCompanion).toContain('"COMPANION_UPGRADE_REQUIRED"');
+    expect(retiredCompanion).not.toContain("writeSnapshot(");
+    expect(mongoStorageSource).not.toContain("companion: snapshot.companion");
+    expect(mongoStorageSource).toContain("await communityModeration.eraseUserData(userId, async (session)");
   });
 
   it("does not write nullable Telegram connection fields into Mongo user documents", () => {

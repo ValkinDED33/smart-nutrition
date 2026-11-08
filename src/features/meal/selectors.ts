@@ -16,8 +16,7 @@ export const selectMealItems = (state: RootState) =>
 export const selectMealTemplates = (state: RootState) =>
   state.meal?.templates ?? EMPTY_TEMPLATES;
 
-export const selectTodayMealItems = createSelector([selectMealItems], (items) => {
-  const todayKey = getLocalDateKey(new Date());
+export const selectTodayMealItems = createSelector([selectMealItems, () => getLocalDateKey(new Date())], (items, todayKey) => {
   return items.filter((item) => getLocalDateKey(item.eatenAt) === todayKey);
 });
 

@@ -142,11 +142,25 @@ export const createAdminController = ({
   },
 
   listContentReports: async ({ response, auth, url }) => {
+    response.setHeader("Cache-Control", "no-store");
     sendJson(response, 200, {
-      items: await platformService.listContentReports(auth.user, {
+      ...await platformService.listContentReportsPage(auth.user, {
         limit: url.searchParams.get("limit") ?? undefined,
+        afterCommunity: url.searchParams.get("afterCommunity") ?? "",
+        status: url.searchParams.get("status") ?? "open",
+        expectedUserId: url.searchParams.get("expectedUserId") ?? undefined,
       }),
     });
+  },
+
+  getCommunityReport: async ({ response, auth, params, url }) => {
+    response.setHeader("Cache-Control", "no-store");
+    sendJson(response, 200, await platformService.getCommunityReport(auth.user, params.reportId, url.searchParams.get("expectedUserId") ?? undefined));
+  },
+  reviewCommunityReport: async ({ request, response, auth, params }) => {
+    const body = await readJsonBody(request, bodyLimitBytes);
+    response.setHeader("Cache-Control", "no-store");
+    sendJson(response, 200, await platformService.reviewCommunityReport(auth.user, params.reportId, body));
   },
 
   getAllUsersRaw: async ({ response, auth }) => {

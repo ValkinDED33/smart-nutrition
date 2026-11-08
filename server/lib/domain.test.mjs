@@ -45,30 +45,15 @@ describe("domain profile defaults", () => {
 });
 
 describe("domain community defaults", () => {
-  it("uses the selected profile language for initial community seed content", () => {
-    const polishCommunity = createInitialCommunityState("pl");
-
-    expect(polishCommunity.posts[0]).toMatchObject({
-      title: "Białkowe śniadanie w słoiku",
-      ingredients: ["jogurt grecki", "płatki owsiane", "banan", "chia"],
-    });
-    expect(polishCommunity.messages[0]?.text).toContain("Przygotowałam");
-    expect(polishCommunity.roomMessages[1]?.authorName).toBe("Coach Smart Nutrition");
-    expect(polishCommunity.progressCards[1]).toMatchObject({
-      metricLabel: "Rytm wody",
-      metricValue: "7 dni",
-    });
+  it.each([undefined, "uk", "pl", "en"])("does not invent contacts, messages or activity for a new account (%s)", (language) => {
+    expect(createInitialCommunityState(language)).toEqual({ friends: [], messages: [], roomMessages: [],
+      posts: [], comments: [], reports: [], progressCards: [], favoritePostIds: [], score: 0 });
   });
 
-  it("keeps Ukrainian startup community copy coherent by default", () => {
-    const community = createInitialCommunityState();
-    const visibleText = JSON.stringify(community);
-
-    expect(community.posts[0]?.title).toBe("Білковий сніданок у банці");
-    expect(community.progressCards[0]?.metricLabel).toBe("Вага");
-    expect(visibleText).not.toMatch(
-      /High-protein breakfast jar|How I broke|Plateau week|Собрала|Сегодня|Если вес|стаканы/
-    );
+  it("does not share mutable startup arrays between accounts", () => {
+    const first = createInitialCommunityState();
+    first.messages.push({ text: "Private account A" });
+    expect(createInitialCommunityState().messages).toEqual([]);
   });
 });
 

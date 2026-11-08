@@ -8,6 +8,7 @@ export type SafeNotificationResult = {
     | "permission-default"
     | "permission-denied"
     | "service-worker-unavailable"
+    | "cancelled"
     | "show-failed";
 };
 
@@ -99,8 +100,10 @@ const getReadyServiceWorkerRegistration =
 
 export const showSafeNotification = async (
   title: string,
-  options: NotificationOptions = {}
+  options: NotificationOptions = {},
+  isActive: () => boolean = () => true,
 ): Promise<SafeNotificationResult> => {
+  if (!isActive()) return { ok: false, reason: "cancelled" };
   const permission = getSafeNotificationPermission();
 
   if (permission === "unsupported") {
@@ -120,6 +123,8 @@ export const showSafeNotification = async (
   if (!registration) {
     return { ok: false, reason: "service-worker-unavailable" };
   }
+
+  if (!isActive()) return { ok: false, reason: "cancelled" };
 
   try {
     await registration.showNotification(title, options);

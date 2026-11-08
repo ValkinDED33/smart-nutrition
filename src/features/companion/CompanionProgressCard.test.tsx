@@ -11,11 +11,9 @@ describe("buildCompanionProgressCardModel", () => {
     expect(model.level).toBe(1);
     expect(model.xp).toBe(0);
     expect(model.coins).toBe(0);
-    expect(model.relationshipLevel).toBe(1);
     expect(model.progressPercent).toBe(0);
-    expect(model.evolutionStage).toBe("spark");
-    expect(model.bondPercent).toBe(10);
-    expect(model.nextRitual).toBe("complete_onboarding");
+    expect(model).not.toHaveProperty("bondPercent");
+    expect(model).not.toHaveProperty("nextRitual");
   });
 
   it("calculates progress to the next level", () => {
@@ -32,13 +30,9 @@ describe("buildCompanionProgressCardModel", () => {
     expect(model.xpToNextLevel).toBe(130);
     expect(model.progressPercent).toBe(13);
     expect(model.coins).toBe(7);
-    expect(model.relationshipLevel).toBe(3);
-    expect(model.evolutionStage).toBe("aware");
-    expect(model.bondPercent).toBe(30);
-    expect(model.nextRitual).toBe("complete_onboarding");
   });
 
-  it("derives trusted and deep evolution stages from real companion progress", () => {
+  it("does not present cosmetic progress as assistant trust or memory depth", () => {
     const trustedState = {
       ...createInitialCompanionState(COMPANION_CREATED_AT),
       xp: 900,
@@ -57,14 +51,8 @@ describe("buildCompanionProgressCardModel", () => {
       relationshipLevel: 8,
     };
 
-    expect(buildCompanionProgressCardModel(trustedState)).toMatchObject({
-      evolutionStage: "trusted",
-      nextRitual: "keep_rhythm",
-    });
-    expect(buildCompanionProgressCardModel(deepState)).toMatchObject({
-      evolutionStage: "deep",
-      bondPercent: 80,
-    });
+    expect(buildCompanionProgressCardModel(trustedState)).not.toHaveProperty("evolutionStage");
+    expect(buildCompanionProgressCardModel(deepState)).not.toHaveProperty("bondPercent");
   });
 
   it("returns the latest achievements first", () => {

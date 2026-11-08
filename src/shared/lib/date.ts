@@ -21,6 +21,13 @@ const getLocaleByLanguage = (language: AppLanguage) => {
 
 const pad = (value: number) => String(value).padStart(2, "0");
 
+export const formatDateTime = (value: string, language: AppLanguage) => {
+  const date = new Date(value);
+  return Number.isFinite(date.getTime())
+    ? date.toLocaleString(getLocaleByLanguage(language), { dateStyle: "medium", timeStyle: "short" })
+    : "";
+};
+
 export const getLocalDateKey = (value: Date | string | number) => {
   const date = value instanceof Date ? new Date(value.getTime()) : new Date(value);
 

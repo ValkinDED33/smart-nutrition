@@ -11,19 +11,12 @@ import { buildAssistantPersonalizationPlan } from "@core/assistant/personalizati
 import { getAssistantDisplayName } from "@features/assistant/assistantDisplayName";
 import type { AppLanguage } from "@shared/types/i18n";
 import type { Goal } from "@domain/user/types";
+import { getLocalDateKey } from "@shared/lib/date";
+import { calculateMealTotalNutrients } from "@features/meal/mealSlice";
+import { deliverHabitNotification, isHabitReminderDue, type HabitNotification } from "./habitReminderPolicy";
 import {
   getSafeNotificationPermission,
-  showSafeNotification,
 } from "@shared/lib/notifications";
-
-const notificationLog = new Set<string>();
-
-const formatLocalDayKey = (date: Date) => {
-  const year = date.getFullYear();
-  const month = String(date.getMonth() + 1).padStart(2, "0");
-  const day = String(date.getDate()).padStart(2, "0");
-  return `${year}-${month}-${day}`;
-};
 
 const isSameLocalDay = (value: string, currentDate: Date) => {
   const parsed = new Date(value);
@@ -33,25 +26,6 @@ const isSameLocalDay = (value: string, currentDate: Date) => {
     parsed.getMonth() === currentDate.getMonth() &&
     parsed.getDate() === currentDate.getDate()
   );
-};
-
-const parseTimeToMinutes = (value: string) => {
-  const [hours = 0, minutes = 0] = value.split(":").map(Number);
-
-  if (!Number.isFinite(hours) || !Number.isFinite(minutes)) {
-    return 0;
-  }
-
-  return hours * 60 + minutes;
-};
-
-const maybeSendNotification = (key: string, title: string, body: string) => {
-  if (notificationLog.has(key)) {
-    return;
-  }
-
-  notificationLog.add(key);
-  void showSafeNotification(title, { body, silent: true });
 };
 
 const mealNotificationCopy = {
@@ -395,9 +369,6 @@ const HabitReminderAgent = () => {
   const dispatch = useDispatch();
   const user = useSelector((state: RootState) => state.auth.user);
   const items = useSelector((state: RootState) => state.meal.items);
-  const totalCalories = useSelector(
-    (state: RootState) => state.meal.totalNutrients.calories
-  );
   const {
     dailyCalories,
     goal,
@@ -409,13 +380,20 @@ const HabitReminderAgent = () => {
     weightHistory,
     weeklyCheckIn,
     assistant,
+    womenHealth,
   } = useSelector((state: RootState) => state.profile);
   const water = useSelector((state: RootState) => state.water);
   const { appLanguage } = useLanguage();
 
   useEffect(() => {
-    dispatch(syncWaterDay());
-  }, [dispatch]);
+    const synchronizeDay = () => {
+      if (water.lastLoggedOn !== getLocalDateKey(new Date())) dispatch(syncWaterDay());
+    };
+    synchronizeDay();
+    const interval = window.setInterval(synchronizeDay, 60_000);
+    document.addEventListener("visibilitychange", synchronizeDay);
+    return () => { window.clearInterval(interval); document.removeEventListener("visibilitychange", synchronizeDay); };
+  }, [dispatch, water.lastLoggedOn]);
 
   useEffect(() => {
     if (
@@ -427,10 +405,18 @@ const HabitReminderAgent = () => {
       return;
     }
 
+    let active = true;
     const tick = () => {
+      if (!active || document.visibilityState === "hidden" || navigator.onLine === false) return;
       const now = new Date();
-      const todayKey = formatLocalDayKey(now);
+      const todayKey = getLocalDateKey(now);
       const nowMinutes = now.getHours() * 60 + now.getMinutes();
+      const todayItems = items.filter((item) => isSameLocalDay(item.eatenAt, now));
+      const totalCalories = calculateMealTotalNutrients(todayItems).calories;
+      const candidates: HabitNotification[] = [];
+      const maybeSendNotification = (key: string, title: string, body: string, href: string, priority: number) => {
+        candidates.push({ key, title, body, href, priority });
+      };
       const localizedMealCopy = getMealNotificationCopy(appLanguage);
       const coachCopy = getCoachNotificationCopy(appLanguage);
       const wellbeingCopy = getWellbeingNotificationCopy(appLanguage);
@@ -450,26 +436,26 @@ const HabitReminderAgent = () => {
       const waterConsumedToday =
         water.lastLoggedOn === todayKey ? water.consumedMl : 0;
 
-      if (nowMinutes >= 10 * 60) {
+      if (isHabitReminderDue(nowMinutes, "10:00", 60) && assistant.proactiveHintsEnabled) {
         maybeSendNotification(
           `${todayKey}-daily-motivation`,
           wellbeingCopy.dailyTitle(assistantDisplayName),
           withPersonalNotificationContext(
             personalization.notificationBody || wellbeingCopy.dailyBody,
             personalContext
-          )
+          ),
+          "/meals?section=add", 10
         );
       }
 
       if (mealRemindersEnabled) {
         (Object.keys(localizedMealCopy) as MealType[]).forEach((mealType) => {
           const reminderAt = getMealReminderTime(reminderTimes, mealType);
-          const reminderMinutes = parseTimeToMinutes(reminderAt);
           const hasLoggedMeal = items.some(
             (item) => item.mealType === mealType && isSameLocalDay(item.eatenAt, now)
           );
 
-          if (!hasLoggedMeal && nowMinutes >= reminderMinutes) {
+          if (!hasLoggedMeal && isHabitReminderDue(nowMinutes, reminderAt)) {
             const reminder = getMealReminderCopy(localizedMealCopy, mealType);
             maybeSendNotification(
               `${todayKey}-${mealType}`,
@@ -477,53 +463,61 @@ const HabitReminderAgent = () => {
               withPersonalNotificationContext(reminder.body, {
                 ...personalContext,
                 progressLine: "",
-              })
+              }),
+              `/meals?section=add&mealType=${mealType}`, 80
             );
           }
         });
       }
 
-      if (calorieAlertsEnabled && dailyCalories > 0 && nowMinutes >= 20 * 60) {
+      const canUseCalorieAlerts = user.age >= 18 && !["pregnant", "postpartum", "breastfeeding"].includes(womenHealth.mode);
+      if (calorieAlertsEnabled && canUseCalorieAlerts && todayItems.length >= 2 && dailyCalories > 0 && isHabitReminderDue(nowMinutes, "20:00")) {
         if (totalCalories < dailyCalories * 0.72) {
           maybeSendNotification(
             `${todayKey}-calories-low`,
             coachCopy.caloriesLowTitle,
-            withPersonalNotificationContext(coachCopy.caloriesLowBody, personalContext)
+            withPersonalNotificationContext(coachCopy.caloriesLowBody, personalContext),
+            "/meals?section=day", 40
           );
         } else if (totalCalories > dailyCalories * 1.12) {
           maybeSendNotification(
             `${todayKey}-calories-high`,
             coachCopy.caloriesHighTitle,
-            withPersonalNotificationContext(coachCopy.caloriesHighBody, personalContext)
+            withPersonalNotificationContext(coachCopy.caloriesHighBody, personalContext),
+            "/meals?section=day", 40
           );
         }
       }
 
       if (
-        nowMinutes >= 18 * 60 &&
+        isHabitReminderDue(nowMinutes, "18:00") &&
+        water.reminders.enabled &&
         water.dailyWaterGoal > 0 &&
         waterConsumedToday < water.dailyWaterGoal * 0.6
       ) {
         maybeSendNotification(
           `${todayKey}-water-low`,
           wellbeingCopy.waterTitle,
-          withPersonalNotificationContext(wellbeingCopy.waterBody, personalContext)
+          withPersonalNotificationContext(wellbeingCopy.waterBody, personalContext),
+          "/progress?section=water", 60
         );
       }
 
       if (
         weeklyCheckIn.enabled &&
-        nowMinutes >= 9 * 60 &&
+        canUseCalorieAlerts &&
+        isHabitReminderDue(nowMinutes, "09:00", 60) &&
         getDaysSince(weeklyCheckIn.lastRecordedAt) >= weeklyCheckIn.remindIntervalDays
       ) {
         maybeSendNotification(
           `${todayKey}-weekly-body-update`,
           wellbeingCopy.checkInTitle,
-          withPersonalNotificationContext(wellbeingCopy.checkInBody, personalContext)
+          withPersonalNotificationContext(wellbeingCopy.checkInBody, personalContext),
+          "/progress?section=weight", 50
         );
       }
 
-      if (nowMinutes >= 19 * 60 + 30) {
+      if (canUseCalorieAlerts && assistant.proactiveHintsEnabled && isHabitReminderDue(nowMinutes, "19:30")) {
         const analysis = generateNutritionCoachAnalysis({
           items,
           dailyCalories,
@@ -546,22 +540,26 @@ const HabitReminderAgent = () => {
             maybeSendNotification(
               `${todayKey}-assistant-evening-insight`,
               coachCopy.title(assistantDisplayName),
-              withPersonalNotificationContext(body, personalContext)
+              withPersonalNotificationContext(body, personalContext),
+              "/progress?section=trends", 30
             );
           }
         }
       }
+      void deliverHabitNotification({ userId: user.id, now, style: assistant.onboarding.motivationStyle, candidates, isActive: () => active }).catch(() => undefined);
     };
 
     tick();
     const intervalId = window.setInterval(tick, 60_000);
 
     return () => {
+      active = false;
       window.clearInterval(intervalId);
     };
   }, [
     assistant.name,
     assistant.onboarding,
+    assistant.proactiveHintsEnabled,
     calorieAlertsEnabled,
     dailyCalories,
     dietStyle,
@@ -571,12 +569,13 @@ const HabitReminderAgent = () => {
     mealRemindersEnabled,
     notificationsEnabled,
     reminderTimes,
-    totalCalories,
     user,
     water.consumedMl,
     water.dailyWaterGoal,
     water.history,
     water.lastLoggedOn,
+    water.reminders.enabled,
+    womenHealth.mode,
     weeklyCheckIn.enabled,
     weeklyCheckIn.lastRecordedAt,
     weeklyCheckIn.remindIntervalDays,

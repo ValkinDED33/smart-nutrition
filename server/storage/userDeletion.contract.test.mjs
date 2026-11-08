@@ -50,16 +50,20 @@ describe("user deletion storage contract", () => {
     const mongoSource = readStorageSource("mongo.mjs");
 
     [
-      "collections.users.deleteOne({ id: userId })",
-      "collections.sessions.deleteMany({ userId })",
-      "collections.passwordResetTokens.deleteMany({ userId })",
-      "collections.registrationVerificationTokens.deleteMany({ userId })",
-      "collections.states.deleteOne({ userId })",
-      "collections.profiles.deleteOne({ userId })",
-      "collections.meals.deleteOne({ userId })",
-      "collections.assistantMessages.deleteMany({ userId })",
-      "collections.aiRequests.deleteMany({ userId })",
-      "collections.catalogProducts.deleteMany({ ownerUserId: userId })",
+      "communityModeration.eraseUserData(userId, async (session) =>",
+      "const options = { session }",
+      "collections.users.deleteOne({ id: userId }, options)",
+      "collections.sessions.deleteMany({ userId }, options)",
+      'database.collection("assistant_memory").deleteOne({ userId }, options)',
+      "collections.passwordResetTokens.deleteMany({ userId }, options)",
+      "collections.registrationVerificationTokens.deleteMany({ userId }, options)",
+      "collections.states.deleteOne({ userId }, options)",
+      "collections.profiles.deleteOne({ userId }, options)",
+      "collections.meals.deleteOne({ userId }, options)",
+      "collections.assistantMessages.deleteMany({ userId }, options)",
+      "collections.aiRequests.deleteMany({ userId }, options)",
+      "collections.catalogProducts.deleteMany({ ownerUserId: userId }, options)",
+      "collections.catalogProductVersions.deleteMany(",
     ].forEach((requiredCleanup) => {
       expect(mongoSource).toContain(requiredCleanup);
     });

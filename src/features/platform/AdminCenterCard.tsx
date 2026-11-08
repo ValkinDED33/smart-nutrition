@@ -30,7 +30,6 @@ import type {
   AdminUserSummary,
   AuditLogEntry,
   CatalogProductItem,
-  ContentReportItem,
 } from "../../shared/types/platform";
 import type { UserRole } from "@domain/user/types";
 import {
@@ -47,7 +46,6 @@ import {
   getPlatformAccessOverview,
   listAdminUsers,
   listAuditLogs,
-  listContentReports,
   listModerationQueue,
   reviewCatalogSubmission,
   updateAdminUserBan,
@@ -58,6 +56,7 @@ import type { AppLanguage } from "../../shared/types/i18n";
 import type { AIMasterBlueprintPattern } from "../../shared/ui";
 import { getNutrientLabel } from "@domain/meal/nutrients";
 import { EcosystemPulse } from "@features/assistant/EcosystemPulse";
+import { AdminReportsPanel } from "./AdminReportsPanel";
 
 type AdminTab = "reports" | "queue" | "stats" | "users" | "audit" | "system";
 
@@ -535,7 +534,7 @@ const getAdminUserHealthCards = ({
   ];
 };
 
-export const AdminCenterCard = () => {
+const AdminCenterContent = () => {
   const currentUser = useSelector((state: RootState) => state.auth.user);
   const { appLanguage } = useLanguage();
   const copy = getAdminCopy(appLanguage);
@@ -546,7 +545,6 @@ export const AdminCenterCard = () => {
   const [queue, setQueue] = useState<CatalogProductItem[]>([]);
   const [users, setUsers] = useState<AdminUserSummary[]>([]);
   const [audit, setAudit] = useState<AuditLogEntry[]>([]);
-  const [reports, setReports] = useState<ContentReportItem[]>([]);
   const [roleDrafts, setRoleDrafts] = useState<Map<string, AssignableUserRole>>(
     () => new Map(),
   );
@@ -582,13 +580,6 @@ export const AdminCenterCard = () => {
           }
         }
 
-        if (nextAccess.permissions.reviewReports) {
-          const reportItems = await listContentReports();
-
-          if (active) {
-            setReports(reportItems);
-          }
-        }
 
         if (
           nextAccess.permissions.manageModerators ||
@@ -888,31 +879,14 @@ export const AdminCenterCard = () => {
         )}
 
         {activeTab === "reports" && access?.permissions.reviewReports && (
-          <Stack spacing={1.2}>
-            {reports.length === 0 ? (
-              <Alert severity="info">{copy.reportsEmpty}</Alert>
-            ) : (
-              reports.map((report) => (
-                <Paper
-                  key={report.id}
-                  variant="outlined"
-                  sx={{ p: 1.5, borderRadius: 1 }}
-                >
-                  <Stack spacing={0.5}>
-                    <Typography sx={{ fontWeight: 900 }}>
-                      {report.targetType} · {report.reporterName}
-                    </Typography>
-                    <Typography color="text.secondary">
-                      {report.reason}
-                    </Typography>
-                    <Typography color="text.secondary" variant="body2">
-                      {formatDateTime(report.createdAt, appLanguage)}
-                    </Typography>
-                  </Stack>
-                </Paper>
-              ))
-            )}
-          </Stack>
+          <AdminReportsPanel key={currentUser.id} ownerId={currentUser.id} language={appLanguage} onReviewed={() => {
+            void (async () => {
+              try {
+                if (access.permissions.manageSystem) setStats(await getAdminPlatformStats());
+                if (access.permissions.viewAuditLogs) setAudit(await listAuditLogs());
+              } catch { setError(backendUnavailableMessage); }
+            })();
+          }} />
         )}
 
         {activeTab === "queue" && access?.permissions.reviewCatalog && (
@@ -1482,4 +1456,9 @@ export const AdminCenterCard = () => {
       </Stack>
     </Paper>
   );
+};
+
+export const AdminCenterCard = () => {
+  const user = useSelector((state: RootState) => state.auth.user);
+  return user && canAccessAdminCenter(user.role) ? <AdminCenterContent key={`${user.id}:${user.role}`} /> : null;
 };

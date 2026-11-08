@@ -52,13 +52,22 @@ const createMealState = (entries = [], savedProducts = []) => ({
 });
 
 describe("stateService", () => {
+  it("accepts only an item identifier for canonical appearance actions", async () => {
+    const selectCompanionItem = vi.fn(async () => ({ confirmed: true }));
+    const service = createStateService({ stateRepository: { ...createStateRepositoryFixture(), reconcileCompanionProgress: vi.fn(), selectCompanionItem } });
+    for (const body of [null, [], {}, { itemId: "robot-classic", price: 0 }, { itemId: "robot-classic", coins: 999 }, { itemId: "../other" }]) {
+      await expect(service.selectCompanionItem({ id: "A" }, body)).rejects.toMatchObject({ code: "INVALID_COMPANION_ACTION" });
+    }
+    expect(selectCompanionItem).not.toHaveBeenCalled();
+    await service.selectCompanionItem({ id: "A" }, { itemId: "robot-classic" });
+    expect(selectCompanionItem).toHaveBeenCalledWith("A", "robot-classic");
+  });
   it.each([
     ["saveProfileState", "upsertProfileState"],
     ["saveMealState", "upsertMealState"],
     ["saveWaterState", "upsertWaterState"],
     ["saveFridgeState", "upsertFridgeState"],
     ["saveCommunityState", "upsertCommunityState"],
-    ["saveCompanionState", "upsertCompanionState"],
   ])("requires a confirmed cloud record for %s", async (method, repositoryMethod) => {
     const stateRepository = createStateRepositoryFixture();
     const service = createStateService({ stateRepository });
@@ -136,7 +145,7 @@ describe("stateService", () => {
 
     await expect(service.saveProfileState(user, null)).rejects.toThrow(/Profile state/);
     await expect(service.saveMealState(user, [])).rejects.toThrow(/Meal state/);
-    await expect(service.saveCompanionState(user, null)).rejects.toThrow(/Companion state/);
+    await expect(service.saveCompanionState(user, null)).rejects.toMatchObject({ code: "COMPANION_UPGRADE_REQUIRED" });
     expect(stateRepository.upsertProfileState).not.toHaveBeenCalled();
     expect(stateRepository.upsertMealState).not.toHaveBeenCalled();
     expect(stateRepository.upsertCompanionState).not.toHaveBeenCalled();

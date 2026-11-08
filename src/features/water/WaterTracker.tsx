@@ -256,7 +256,7 @@ const WATER_MOBILE_FIELD_RAIL_SX = {
 const WaterTracker = () => {
   const dispatch = useDispatch<AppDispatch>();
   const water = useSelector((state: RootState) => state.water);
-  const companion = useSelector((state: RootState) => state.companion);
+  const authUserId = useSelector((state: RootState) => state.auth.user?.id);
   const latestWeightHistoryWeight = useSelector(
     (state: RootState) => state.profile.weightHistory.at(-1)?.weight,
   );
@@ -539,12 +539,12 @@ const WaterTracker = () => {
     let companionRewardPayload = {};
 
     try {
-      await applyCompanionRewardInCloud(
+      const receipt = await applyCompanionRewardInCloud(
         dispatch,
-        { companion },
+        { userId: authUserId ?? "" },
         "water_logged",
       );
-      companionRewardPayload =
+      if (receipt.awardedEvents.includes("water_logged")) companionRewardPayload =
         createCompanionRewardAnalyticsPayload("water_logged");
     } catch {
       setSaveError(copy.rewardSyncWarning);

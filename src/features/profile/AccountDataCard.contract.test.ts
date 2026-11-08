@@ -37,12 +37,22 @@ describe("AccountDataCard production UX contracts", () => {
 
   it("keeps operational account details away from regular profile settings", () => {
     expect(source).toContain("canAccessAdminCenter(user?.role)");
-    expect(source).toContain("if (!canSeeOperationalDetails)");
+    expect(source).toContain("if (!canSeeOperationalDetails || !ownerId)");
+    expect(source).toContain("getRemoteAccountBackups(ownerId, controller.signal)");
     expect(source).toContain("return undefined;");
     expect(source).toContain("const backupsLoading = canSeeOperationalDetails && backups === null");
     expect(source).toContain("{canSeeOperationalDetails && (");
     expect(source).toContain("runtimeLabels.provider");
     expect(source).toContain("{copy.backupsTitle}");
+  });
+
+  it("discards private account state and pending operations on identity changes", () => {
+    expect(source).toContain("<AccountDataContent key={`${user.id}:${user.role}`} />");
+    expect(source).toContain("request.abort()");
+    expect(source).toContain("deleteAccount(user.email, user.id, controller.signal)");
+    expect(source).toContain("logoutEverywhere(user.id, controller.signal)");
+    expect(source).toContain("exportRemoteAccountData(user.id, controller.signal)");
+    expect(source).toContain("copy.backupRefresh");
   });
 
   it("shows Telegram connect entrypoint in the first profile section for existing users", () => {

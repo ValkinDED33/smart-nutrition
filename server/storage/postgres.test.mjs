@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   POSTGRES_SCHEMA_MIGRATIONS,
   POSTGRES_SCHEMA_VERSION,
@@ -9,10 +9,9 @@ const createMigrationPool = (existingChecksums = new Map()) => {
   const appliedMigrations = new Map(existingChecksums);
   const calls = [];
 
-  return {
-    appliedMigrations,
-    calls,
-    query: async (sql, params = []) => {
+  const client = {
+    release: vi.fn(),
+    query: vi.fn(async (sql, params = []) => {
       calls.push({ sql, params });
 
       if (sql.includes("SELECT checksum FROM schema_migrations")) {
@@ -25,8 +24,10 @@ const createMigrationPool = (existingChecksums = new Map()) => {
       }
 
       return { rows: [] };
-    },
+    }),
   };
+  return { appliedMigrations, calls, client, connect: vi.fn(async () => client),
+    query: vi.fn(async () => { throw new Error("Unpinned migration query"); }) };
 };
 
 describe("PostgreSQL schema migrations", () => {
@@ -43,6 +44,11 @@ describe("PostgreSQL schema migrations", () => {
     ).toBe(true);
     expect(pool.calls.some((call) => call.sql.includes("SELECT pg_advisory_lock"))).toBe(true);
     expect(pool.calls.some((call) => call.sql.includes("SELECT pg_advisory_unlock"))).toBe(true);
+    expect(pool.connect).toHaveBeenCalledOnce();
+    expect(pool.query).not.toHaveBeenCalled();
+    expect(pool.client.release).toHaveBeenCalledWith(undefined);
+    expect(pool.calls.findIndex((call) => call.sql.includes("pg_advisory_lock"))).toBeLessThan(
+      pool.calls.findIndex((call) => call.sql.includes("CREATE TABLE")));
     expect(pool.calls.filter((call) => call.sql === "BEGIN")).toHaveLength(
       POSTGRES_SCHEMA_MIGRATIONS.length
     );
@@ -64,5 +70,32 @@ describe("PostgreSQL schema migrations", () => {
     expect(pool.calls.some((call) => call.sql.includes("SELECT pg_advisory_lock"))).toBe(true);
     expect(pool.calls.some((call) => call.sql.includes("SELECT pg_advisory_unlock"))).toBe(true);
     expect(pool.calls.some((call) => call.sql === "BEGIN")).toBe(false);
+    expect(pool.client.release).toHaveBeenCalledWith(expect.any(Error));
+  });
+
+  it("rolls back a failed migration on its locked connection and always releases it", async () => {
+    const pool = createMigrationPool();
+    const run = pool.client.query.getMockImplementation();
+    pool.client.query.mockImplementation(async (sql, params) => {
+      if (sql === POSTGRES_SCHEMA_MIGRATIONS[0].sql) throw new Error("DDL failure");
+      return run(sql, params);
+    });
+    await expect(runPostgresMigrations(pool)).rejects.toThrow("DDL failure");
+    expect(pool.client.query).toHaveBeenCalledWith("ROLLBACK");
+    expect(pool.client.query).not.toHaveBeenCalledWith("COMMIT");
+    expect(pool.appliedMigrations.size).toBe(0);
+    expect(pool.calls.at(-1).sql).toContain("pg_advisory_unlock");
+    expect(pool.client.release).toHaveBeenCalledWith(expect.any(Error));
+  });
+
+  it("discards a connection whose session advisory lock cannot be released", async () => {
+    const pool = createMigrationPool();
+    const run = pool.client.query.getMockImplementation();
+    pool.client.query.mockImplementation(async (sql, params) => {
+      if (sql.includes("pg_advisory_unlock")) throw new Error("Unlock failed");
+      return run(sql, params);
+    });
+    await expect(runPostgresMigrations(pool)).rejects.toThrow("Unlock failed");
+    expect(pool.client.release).toHaveBeenCalledWith(expect.any(Error));
   });
 });

@@ -1,6 +1,9 @@
 const AI_PATH = "/api/ai";
 
 export const createAiRoutes = ({ aiController }) => [
+  { method: "GET", pathname: "/api/assistant/memory", handler: aiController.getMemory },
+  { method: "PATCH", pathname: "/api/assistant/memory", handler: aiController.replaceMemory },
+  { method: "DELETE", pathname: "/api/assistant/memory", handler: aiController.forgetMemory },
   {
     method: "GET",
     pathname: `${AI_PATH}/status`,

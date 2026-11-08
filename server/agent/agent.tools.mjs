@@ -1,4 +1,5 @@
 import crypto from "node:crypto";
+import { normalizeAssistantOnboardingContext } from "../services/ai/assistantProfileContext.mjs";
 import {
   calculateMealTotalNutrients,
   createInitialWaterState,
@@ -339,16 +340,17 @@ const calculateReportWater = (waterState, window) => {
     (sum, entry) => sum + Math.max(Math.round(Number(entry?.consumedMl ?? 0) || 0), 0),
     0
   );
-  const totalTargetMl = history.reduce(
+  const recordedHistory = history.filter((entry) => Number(entry?.consumedMl ?? 0) > 0);
+  const totalTargetMl = recordedHistory.reduce(
     (sum, entry) => sum + Math.max(Math.round(Number(entry?.targetMl ?? fallbackTargetMl) || 0), 0),
     0
   );
 
   return {
-    daysLogged: history.filter((entry) => Number(entry?.consumedMl ?? 0) > 0).length,
+    daysLogged: recordedHistory.length,
     totalConsumedMl,
-    averageConsumedMl: Math.round(totalConsumedMl / window.days),
-    averageTargetMl: Math.round((totalTargetMl || fallbackTargetMl * window.days) / window.days),
+    averageConsumedMl: Math.round(totalConsumedMl / Math.max(recordedHistory.length, 1)),
+    averageTargetMl: Math.round(totalTargetMl / Math.max(recordedHistory.length, 1)) || fallbackTargetMl,
     goalHitDays: history.filter(
       (entry) => Number(entry?.targetMl ?? fallbackTargetMl) > 0 &&
         Number(entry?.consumedMl ?? 0) >= Number(entry?.targetMl ?? fallbackTargetMl)
@@ -356,29 +358,22 @@ const calculateReportWater = (waterState, window) => {
   };
 };
 
-const buildReportFocus = ({ mealCount, water, weight, symptoms }) => {
+const buildReportFocus = ({ loggedMealDays, water, weight, symptoms, profile }) => {
   const focus = [];
-
-  if (mealCount === 0) {
-    focus.push("add real meal entries so progress is measurable");
-  }
-
-  if (Number(water?.averageConsumedMl ?? 0) < Number(water?.averageTargetMl ?? 0) * 0.75) {
-    focus.push("raise hydration gradually instead of catching up at night");
-  }
-
-  if (weight?.deltaKg !== null && Math.abs(Number(weight.deltaKg)) >= 2) {
-    focus.push("review weight trend gently and avoid aggressive corrections");
-  }
-
   if (Array.isArray(symptoms) && symptoms.length > 0) {
-    focus.push("keep symptoms as care context and contact a clinician for severe or worsening signs");
+    focus.push("care");
   }
-
-  if (focus.length === 0) {
-    focus.push("keep the current rhythm and adjust one small habit at a time");
+  if (loggedMealDays < 4) focus.push("logging");
+  if (loggedMealDays >= 4) {
+    const onboarding = normalizeAssistantOnboardingContext(profile?.assistant?.onboarding);
+    const friction = onboarding.mainFriction !== "unknown" ? onboarding.mainFriction : onboarding.mainFrictions.find((item) => item !== "unknown");
+    if (friction === "emotional_eating" || friction === "social_pressure") focus.push("support");
+    else if (friction === "chaotic_schedule" || friction === "evening_snacking") focus.push("schedule");
+    else if (friction === "low_energy") focus.push("energy");
   }
-
+  if (Number(water?.daysLogged ?? 0) < 4 || Number(water?.averageConsumedMl ?? 0) < Number(water?.averageTargetMl ?? 0) * 0.75) focus.push("hydration");
+  if (weight?.deltaKg !== null && Math.abs(Number(weight.deltaKg)) >= 2) focus.push("weight_review");
+  if (focus.length === 0) focus.push("steady");
   return focus.slice(0, 3);
 };
 
@@ -1406,11 +1401,12 @@ export const createAgentTools = ({
     const firstWeight = Number(weightEntries[0]?.weight);
     const lastWeight = Number(weightEntries.at(-1)?.weight);
     const hasWeightTrend =
-      Number.isFinite(firstWeight) && firstWeight > 0 &&
+      weightEntries.length >= 2 && Number.isFinite(firstWeight) && firstWeight > 0 &&
       Number.isFinite(lastWeight) && lastWeight > 0;
     const symptoms = getReportSymptomEntries(summary.profile, window);
     const activeReminders = getActiveReminders(reminders, user);
-    const averageCalories = Math.round(Number(nutrients.calories ?? 0) / window.days);
+    const loggedMealDays = new Set(mealEntries.map((entry) => createDateKey(new Date(entry.eatenAt)))).size;
+    const averageCalories = Math.round(Number(nutrients.calories ?? 0) / Math.max(loggedMealDays, 1));
     const dailyCalories = Number(summary.profile?.dailyCalories ?? 0) || 0;
     const weight = {
       entries: weightEntries.length,
@@ -1418,6 +1414,11 @@ export const createAgentTools = ({
       lastKg: hasWeightTrend ? lastWeight : null,
       deltaKg: hasWeightTrend ? Math.round((lastWeight - firstWeight) * 10) / 10 : null,
     };
+    const coachingFocus = buildReportFocus({ loggedMealDays, water, weight, symptoms, profile: summary.profile });
+    const targetRoute = coachingFocus[0] === "logging" ? "/meals?section=add"
+      : coachingFocus[0] === "hydration" ? "/progress?section=water"
+        : coachingFocus[0] === "support" || coachingFocus[0] === "care" ? "/coach?section=chat"
+          : coachingFocus[0] === "schedule" || coachingFocus[0] === "energy" ? "/recipes?section=recipes" : "/progress?section=trends";
 
     return {
       ok: true,
@@ -1427,6 +1428,7 @@ export const createAgentTools = ({
       endDate: window.endDate,
       days: window.days,
       mealCount: mealEntries.length,
+      loggedMealDays,
       nutrients,
       averageCalories,
       dailyCalories,
@@ -1436,12 +1438,8 @@ export const createAgentTools = ({
       recentSymptoms: symptoms,
       activeReminders,
       womenHealthMode: summary.profile?.womenHealth?.mode ?? "none",
-      coachingFocus: buildReportFocus({
-        mealCount: mealEntries.length,
-        water,
-        weight,
-        symptoms,
-      }),
+      coachingFocus,
+      targetRoute,
     };
   };
 

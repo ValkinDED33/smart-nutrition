@@ -109,6 +109,8 @@ export const normalizeCompanionState = (value: unknown): CompanionState => {
   const ownedItemIds = normalizeIdList(value.ownedItemIds);
 
   return {
+    serverUserId: typeof value.serverUserId === "string" ? value.serverUserId : undefined,
+    serverRevision: typeof value.serverRevision === "number" && Number.isSafeInteger(value.serverRevision) && value.serverRevision > 0 ? value.serverRevision : undefined,
     level,
     xp,
     coins: normalizeNumber(value.coins, fallback.coins),
@@ -138,6 +140,7 @@ const companionSlice = createSlice({
   initialState,
   reducers: {
     awardCompanionReward(state, action: PayloadAction<CompanionRewardEvent>) {
+      if (state.serverUserId) return state;
       return applyCompanionReward(state, action.payload);
     },
 
@@ -145,14 +148,17 @@ const companionSlice = createSlice({
       state,
       action: PayloadAction<CompanionAchievement>
     ) {
+      if (state.serverUserId) return state;
       return unlockAchievement(state, action.payload);
     },
 
     purchaseCompanionItem(state, action: PayloadAction<string>) {
+      if (state.serverUserId) return state;
       return purchaseCompanionCatalogItem(state, action.payload);
     },
 
     equipCompanionItem(state, action: PayloadAction<string>) {
+      if (state.serverUserId) return state;
       return equipCompanionCatalogItem(state, action.payload);
     },
 
@@ -160,8 +166,12 @@ const companionSlice = createSlice({
       return createInitialCompanionState();
     },
 
-    hydrateCompanionState(_, action: PayloadAction<unknown>) {
-      return normalizeCompanionState(action.payload);
+    hydrateCompanionState(state, action: PayloadAction<unknown>) {
+      const next = normalizeCompanionState(action.payload);
+      if (state.serverUserId && !next.serverUserId) return state;
+      if (state.serverUserId && next.serverUserId === state.serverUserId && state.serverRevision &&
+          (!next.serverRevision || next.serverRevision < state.serverRevision)) return state;
+      return next;
     },
   },
 });

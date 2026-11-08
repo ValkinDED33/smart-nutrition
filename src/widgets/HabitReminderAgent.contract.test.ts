@@ -5,6 +5,14 @@ import { describe, expect, it } from "vitest";
 const source = readFileSync(resolve("src/widgets/HabitReminderAgent.tsx"), "utf8");
 
 describe("HabitReminderAgent contracts", () => {
+  it("uses only today's entries, obeys short due windows and keeps canonical reminders separate", () => {
+    expect(source).toContain("calculateMealTotalNutrients(todayItems)");
+    expect(source).not.toContain("state.meal.totalNutrients.calories");
+    expect(source).toContain("isHabitReminderDue(nowMinutes, reminderAt)");
+    expect(source).toContain("deliverHabitNotification({ userId: user.id");
+    expect(source).toContain("todayItems.length >= 2");
+    expect(source).toContain('"pregnant", "postpartum", "breastfeeding"');
+  });
   it("keeps Ukrainian and Polish reminder copy in native product language", () => {
     expect(source).toContain("Нагадування про сніданок");
     expect(source).toContain("Щотижневе оновлення вже на часі");

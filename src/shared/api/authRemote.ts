@@ -50,6 +50,8 @@ export interface RemoteSyncResult {
   profile?: unknown;
   meal?: unknown;
   community?: unknown;
+  companion?: unknown;
+  companionSync?: "confirmed" | "pending";
 }
 
 const REMOTE_API_UNAVAILABLE_MESSAGE =
@@ -219,8 +221,11 @@ export interface PartnerPregnancySharesResult {
 interface RemoteMutationResponse {
   ok: true;
   meta: AppSnapshotMeta | null;
+  profile?: unknown;
   meal?: unknown;
   community?: unknown;
+  companion?: unknown;
+  companionSync?: "confirmed" | "pending";
 }
 
 interface RemoteProfileAndStateResponse extends RemoteMutationResponse {
@@ -229,10 +234,11 @@ interface RemoteProfileAndStateResponse extends RemoteMutationResponse {
 }
 
 interface RemoteBackupListResponse {
+  userId: string;
   items: AccountBackupSummary[];
 }
 
-class RemoteRequestError extends Error {
+export class RemoteRequestError extends Error {
   code: string;
   status: number;
   meta: AppSnapshotMeta | null;
@@ -443,7 +449,7 @@ const getStoredRemoteBaseUrl = () => {
 };
 
 const getPreferredRemoteBaseUrl = () =>
-  getConfiguredRemoteBaseUrl() ?? getStoredRemoteBaseUrl();
+  getConfiguredRemoteBaseUrl() ?? getStoredRemoteBaseUrl() ?? getSameOriginDevProxyBaseUrl();
 
 export const purgeLegacyBrowserAuthStorage = () => {
   LEGACY_BROWSER_AUTH_KEYS.forEach((key) => {
@@ -943,7 +949,7 @@ export const checkRemoteBackendAvailability = async (force = false) =>
 
 export const isRemoteAuthMode = () => remoteSessionActive;
 
-export const getRemoteBaseUrl = () => getStoredRemoteBaseUrl();
+export const getRemoteBaseUrl = getPreferredRemoteBaseUrl;
 
 export const fetchRemoteAppState = async ({
   preferCache = false,
@@ -1087,6 +1093,9 @@ const getRemoteMutationResult = async (
       meta: data.meta,
       meal: data.meal,
       community: data.community,
+      companion: data.companion,
+      companionSync: data.companionSync,
+      ...(data.profile ? { profile: data.profile } : {}),
     };
   } catch (error) {
     return toRemoteSyncResult(error);
@@ -1156,6 +1165,8 @@ export const updateRemoteProfileWithState = async (
       ok: true,
       user: data.user,
       profile: data.profile,
+      companion: data.companion,
+      companionSync: data.companionSync,
       meta: data.meta,
     };
   } catch (error) {
@@ -1232,24 +1243,6 @@ export const pushRemoteCommunityState = async (
   return getRemoteMutationResult("/community-state", {
     method: "PUT",
     body: JSON.stringify(community),
-  });
-};
-
-export const pushRemoteCompanionState = async (
-  companion: unknown
-): Promise<RemoteSyncResult> => {
-  if (!isRemoteAuthMode()) {
-    return {
-      ok: false,
-      code: "SYNC_DISABLED",
-      message: CLOUD_SYNC_DISABLED_MESSAGE,
-      meta: null,
-    };
-  }
-
-  return getRemoteMutationResult("/companion-state", {
-    method: "PUT",
-    body: JSON.stringify(companion),
   });
 };
 
@@ -1445,41 +1438,45 @@ export const analyzeRemoteMealPhoto = async (
 };
 
 export const fetchRemoteAccountExport =
-  async (): Promise<AccountExportPayload> => {
+  async (expectedUserId: string, signal?: AbortSignal): Promise<AccountExportPayload> => {
     const { data } = await requestRemote<AccountExportPayload>(
-      "/account/export",
-      { method: "GET" },
+      `/account/export?${new URLSearchParams({ expectedUserId })}`,
+      { method: "GET", cache: "no-store", signal },
       { requireAuth: true }
     );
 
-    if (data.snapshot) {
-      writeCachedRemoteSnapshot(data.snapshot);
-    }
+    if (data.user?.id !== expectedUserId) throw new AuthApiError("REMOTE_API_UNAVAILABLE", REMOTE_API_UNAVAILABLE_MESSAGE);
 
     return data;
   };
 
-export const listRemoteAccountBackups = async (): Promise<
+export const listRemoteAccountBackups = async (expectedUserId: string, signal?: AbortSignal): Promise<
   AccountBackupSummary[]
 > => {
   const { data } = await requestRemote<RemoteBackupListResponse>(
-    "/account/backups",
-    { method: "GET" },
+    `/account/backups?${new URLSearchParams({ expectedUserId })}`,
+    { method: "GET", cache: "no-store", signal },
     { requireAuth: true }
   );
 
-  return Array.isArray(data.items) ? data.items : [];
+  if (data.userId !== expectedUserId || !Array.isArray(data.items)) {
+    throw new AuthApiError("REMOTE_API_UNAVAILABLE", REMOTE_API_UNAVAILABLE_MESSAGE);
+  }
+  return data.items;
 };
 
 export const fetchRemoteAccountBackup = async (
-  backupId: string
+  backupId: string, expectedUserId: string, signal?: AbortSignal
 ): Promise<AccountBackupPayload> => {
   const { data } = await requestRemote<AccountBackupPayload>(
-    `/account/backups/${encodeURIComponent(backupId)}`,
-    { method: "GET" },
+    `/account/backups/${encodeURIComponent(backupId)}?${new URLSearchParams({ expectedUserId })}`,
+    { method: "GET", cache: "no-store", signal },
     { requireAuth: true }
   );
 
+  if (data.userId !== expectedUserId || data.id !== backupId) {
+    throw new AuthApiError("REMOTE_API_UNAVAILABLE", REMOTE_API_UNAVAILABLE_MESSAGE);
+  }
   return data;
 };
 
@@ -1676,19 +1673,16 @@ export const remoteAuthProvider: AuthProvider = {
     clearRemoteSession();
   },
 
-  logoutEverywhere: async () => {
-    if (getPreferredRemoteBaseUrl()) {
-      await requestRemote(
-        "/auth/logout-all",
-        { method: "POST" },
-        { requireAuth: true }
-      ).catch((error) => {
-        const authError = toAuthApiError(error);
-        throw authError ?? error;
-      });
-    }
-
-    clearRemoteSession();
+  logoutEverywhere: async (expectedUserId: string, signal?: AbortSignal) => {
+    await requestRemote(
+      `/auth/logout-all/${encodeURIComponent(expectedUserId)}`,
+      { method: "POST", signal },
+      { requireAuth: true }
+    ).catch((error) => {
+      const authError = toAuthApiError(error);
+      throw authError ?? error;
+    });
+    if (!signal?.aborted) clearRemoteSession();
   },
 
   updateStoredProfile: async (user: User) => {
@@ -1821,19 +1815,19 @@ export const remoteAuthProvider: AuthProvider = {
     return data;
   },
 
-  deleteAccount: async (_email: string) => {
+  deleteAccount: async (_email: string, expectedUserId: string, signal?: AbortSignal) => {
     void _email;
 
     await requestRemote(
-      "/account",
-      { method: "DELETE" },
+      `/account/${encodeURIComponent(expectedUserId)}`,
+      { method: "DELETE", signal },
       { requireAuth: true }
     ).catch((error) => {
       const authError = toAuthApiError(error);
       throw authError ?? error;
     });
 
-    clearRemoteSession();
+    if (!signal?.aborted) clearRemoteSession();
   },
 
   getRuntimeInfo: () => remoteRuntimeInfo,

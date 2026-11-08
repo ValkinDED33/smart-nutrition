@@ -14,6 +14,7 @@ export const createPlatformRepository = (storage) => ({
     null,
   createAuditLog: (entry) => storage.createAuditLog(entry),
   listAuditLogs: (limit) => storage.listAuditLogs(limit),
+  listContentReportLogs: (limit) => storage.listContentReportLogs(limit),
   countCatalogProductsByOwnerSince: (userId, sinceIso) =>
     storage.countCatalogProductsByOwnerSince(userId, sinceIso),
   findCatalogProductById: (productId) => storage.findCatalogProductById(productId),

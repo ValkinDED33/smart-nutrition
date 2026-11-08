@@ -4,7 +4,7 @@ import { buildAssistantPersonalizationPlan } from "@core/assistant/personalizati
 import type { AssistantOnboardingProfile } from "@domain/profile/types";
 
 type AssistantHomePhase = "morning" | "day" | "evening";
-type AssistantHomeActionKind = "meal_search" | "meal_photo" | "meal_scan" | "water" | "recipes" | "progress";
+type AssistantHomeActionKind = "meal_search" | "meal_photo" | "meal_scan" | "water" | "recipes" | "progress" | "assistant";
 type AssistantHomeCopy = (typeof copy)[keyof typeof copy];
 type AssistantHomeActionKey = keyof (typeof copy)["en"]["actions"];
 type MealActionKey = "breakfast" | "lunch" | "dinner";
@@ -14,6 +14,7 @@ export interface AssistantHomeAction {
   label: string;
   helper: string;
   searchQuery?: string;
+  href?: string;
 }
 
 export interface AssistantHomeIntelligence {
@@ -234,7 +235,7 @@ export const buildAssistantHomeIntelligence = ({
   const focus = context.primaryFocus;
   const focusMessage = getFocusMessage(text, focus);
   const personalization = onboarding
-    ? buildAssistantPersonalizationPlan(onboarding, language)
+    ? buildAssistantPersonalizationPlan(onboarding, language, { context, now })
     : null;
   let primaryAction: AssistantHomeAction;
 
@@ -249,6 +250,13 @@ export const buildAssistantHomeIntelligence = ({
   } else {
     primaryAction = action(language, "meal_search", getMealActionKeyByPhase(phase));
   }
+  const nextStep = personalization?.nextStep;
+  if (nextStep) {
+    const kind: AssistantHomeActionKind = nextStep.id === "water" ? "water" : nextStep.id === "photo_meal" ? "meal_photo"
+      : nextStep.id === "support" ? "assistant" : nextStep.id === "review" ? "progress"
+        : nextStep.id === "recipe" || nextStep.id === "tomorrow" ? "recipes" : "meal_search";
+    primaryAction = { kind, label: nextStep.label, helper: nextStep.reason, href: nextStep.href };
+  }
 
   const secondaryActions = [
     primaryAction.kind !== "meal_photo" ? action(language, "meal_photo", "photo") : null,
@@ -259,11 +267,11 @@ export const buildAssistantHomeIntelligence = ({
   return {
     phase,
     headline: getPhaseLabel(text, phase),
-    message: personalization
+    message: nextStep ? `${nextStep.reason} ${personalization?.actionHint ?? ""}` : personalization
       ? `${focusMessage} ${personalization.actionHint}`
       : focusMessage,
     personalizationLine: personalization?.homeLine ?? "",
-    primaryAction: personalization
+    primaryAction: personalization && !nextStep
       ? {
           ...primaryAction,
           helper: `${primaryAction.helper} ${personalization.recommendationHint}`,

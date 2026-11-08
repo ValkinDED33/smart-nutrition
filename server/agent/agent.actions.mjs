@@ -3,6 +3,47 @@ const formatNumber = (value, digits = 0) => {
   return Number.isFinite(numberValue) ? numberValue.toFixed(digits) : "0";
 };
 
+const getReportNarrative = (result, language) => {
+  const copy = language === "en" ? {
+    logging: "Start with one accurate diary entry; missing days are not a failed plan",
+    hydration: "Check your water records and choose a comfortable next step",
+    weight_review: "Review the recorded trend without aggressive corrections",
+    care: "Keep symptoms as care context; contact a clinician for severe or worsening signs",
+    support: "Choose support rather than stricter food restrictions",
+    schedule: "Choose one simple meal idea for tomorrow",
+    energy: "Choose the simplest meal or hydration step",
+    steady: "Keep one useful habit without adding pressure",
+    coverage: `Records: food ${result.loggedMealDays} / ${result.days} days, water ${result.water?.daysLogged ?? 0} / ${result.days}. Averages use recorded days only.`,
+    foodEmpty: "Food: no recorded days; intake is unknown, not zero.",
+    waterEmpty: "Water: no recorded days; intake is unknown.",
+  } : language === "pl" ? {
+    logging: "Zacznij od jednego dokładnego wpisu; brakujące dni nie oznaczają nieudanego planu",
+    hydration: "Sprawdź zapisy wody i wybierz wygodny następny krok",
+    weight_review: "Przejrzyj zapisany trend bez gwałtownych korekt",
+    care: "Zachowaj objawy jako kontekst; przy silnych lub nasilających się objawach skontaktuj się z lekarzem",
+    support: "Wybierz wsparcie zamiast ostrzejszych ograniczeń jedzenia",
+    schedule: "Wybierz jeden prosty pomysł na posiłek na jutro",
+    energy: "Wybierz najprostszy krok z posiłkiem lub wodą",
+    steady: "Zachowaj jeden przydatny nawyk bez dodatkowej presji",
+    coverage: `Zapisy: jedzenie ${result.loggedMealDays} / ${result.days} dni, woda ${result.water?.daysLogged ?? 0} / ${result.days}. Średnie dotyczą tylko zapisanych dni.`,
+    foodEmpty: "Jedzenie: brak zapisanych dni; spożycie jest nieznane, nie zerowe.",
+    waterEmpty: "Woda: brak zapisanych dni; spożycie jest nieznane.",
+  } : {
+    logging: "Почніть з одного точного запису; пропущені дні не означають невдалий план",
+    hydration: "Перевірте записи води й оберіть комфортний наступний крок",
+    weight_review: "Перегляньте записаний тренд без різких корекцій",
+    care: "Зберігайте симптоми як контекст; за сильних або гірших симптомів зверніться до лікаря",
+    support: "Оберіть підтримку замість суворіших харчових обмежень",
+    schedule: "Оберіть одну просту ідею прийому їжі на завтра",
+    energy: "Оберіть найпростіший крок з їжею або водою",
+    steady: "Збережіть одну корисну звичку без додаткового тиску",
+    coverage: `Записи: їжа ${result.loggedMealDays} / ${result.days} днів, вода ${result.water?.daysLogged ?? 0} / ${result.days}. Середні лише за записаними днями.`,
+    foodEmpty: "Їжа: немає записаних днів; споживання невідоме, а не нульове.",
+    waterEmpty: "Вода: немає записаних днів; споживання невідоме.",
+  };
+  return { ...copy, focus: Object.entries(copy).find(([key]) => key === result.coachingFocus?.[0])?.[1] ?? copy.steady };
+};
+
 const formatPercent = (current, target) => {
   const currentNumber = Number(current) || 0;
   const targetNumber = Number(target) || 0;
@@ -1220,14 +1261,13 @@ export const buildAgentReply = ({ intent, toolResult, language = "uk" }) => {
       ? toolResult.activeReminders
       : [];
     const weightDelta = Number(weight.deltaKg);
-    const focus = Array.isArray(toolResult.coachingFocus)
-      ? toolResult.coachingFocus[0]
-      : null;
+    const narrative = getReportNarrative(toolResult, normalizeLanguage(language));
 
     return [
       text.reportTitle(toolResult.period),
       text.reportRange(toolResult.startDate, toolResult.endDate),
-      text.reportFood(
+      Number.isInteger(toolResult.loggedMealDays) ? narrative.coverage : null,
+      toolResult.loggedMealDays === 0 ? narrative.foodEmpty : text.reportFood(
         toolResult.mealCount,
         formatNumber(toolResult.averageCalories),
         formatNumber(toolResult.dailyCalories),
@@ -1239,7 +1279,7 @@ export const buildAgentReply = ({ intent, toolResult, language = "uk" }) => {
         formatNumber(nutrients.carbs, 1),
         formatNumber(nutrients.fiber, 1)
       ),
-      text.reportWater(
+      water.daysLogged === 0 ? narrative.waterEmpty : text.reportWater(
         formatNumber(water.averageConsumedMl),
         formatNumber(water.averageTargetMl),
         formatNumber(water.goalHitDays)
@@ -1253,7 +1293,7 @@ export const buildAgentReply = ({ intent, toolResult, language = "uk" }) => {
         : text.reportWeightMissing,
       symptoms ? text.reportSymptoms(symptoms) : text.reportNoSymptoms,
       text.reportReminders(reminders.length),
-      focus ? text.reportNext(focus) : null,
+      text.reportNext(narrative.focus),
     ]
       .filter(Boolean)
       .join("\n");

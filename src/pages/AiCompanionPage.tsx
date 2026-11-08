@@ -69,6 +69,8 @@ import {
 } from "@features/assistant/assistantManifest";
 import { CompanionShopEntryCard } from "@features/profile/CompanionShopEntryCard";
 
+const AssistantMemoryPanel = lazy(() => import("@features/assistant/AssistantMemoryPanel").then((module) => ({ default: module.AssistantMemoryPanel })));
+
 const AssistantRuntimeCard = lazy(() =>
   import("../features/assistant/AssistantRuntimeCard").then((module) => ({
     default: module.AssistantRuntimeCard,
@@ -160,8 +162,9 @@ const aiCopy = {
       route: "Готую маршрут",
       sync: "Тримаю зв'язок",
     },
-    workerSyncReady: "Cloud і Telegram готові",
-    workerSyncLimited: "Cloud тимчасово обмежений",
+    workerSyncReady: "AI налаштовано",
+    workerSyncLimited: "AI не налаштовано",
+    workerSyncChecking: "Перевіряю помічника",
     workerToolbeltTitle: "Робочий пояс",
     caloriesMetric: "Калорії",
     proteinMetric: "Білок",
@@ -300,8 +303,9 @@ const aiCopy = {
       route: "Układam trasę",
       sync: "Trzymam łączność",
     },
-    workerSyncReady: "Cloud i Telegram gotowe",
-    workerSyncLimited: "Cloud czasowo ograniczony",
+    workerSyncReady: "AI skonfigurowane",
+    workerSyncLimited: "AI nieskonfigurowane",
+    workerSyncChecking: "Sprawdzam asystenta",
     workerToolbeltTitle: "Pas narzędzi",
     caloriesMetric: "Kalorie",
     proteinMetric: "Białko",
@@ -440,8 +444,9 @@ const aiCopy = {
       route: "Preparing the route",
       sync: "Keeping contact",
     },
-    workerSyncReady: "Cloud and Telegram ready",
-    workerSyncLimited: "Cloud temporarily limited",
+    workerSyncReady: "AI configured",
+    workerSyncLimited: "AI not configured",
+    workerSyncChecking: "Checking assistant",
     workerToolbeltTitle: "Toolbelt",
     caloriesMetric: "Calories",
     proteinMetric: "Protein",
@@ -815,20 +820,6 @@ const AiCompanionPage = () => {
         ]
       : []),
   ].slice(0, 3);
-  const memoryGroups = [
-    {
-      label: copy.memoryGoals,
-      items: assistantCore.memory.goals,
-    },
-    {
-      label: copy.memoryStruggles,
-      items: assistantCore.memory.struggles,
-    },
-    {
-      label: copy.memoryTriggers,
-      items: assistantCore.memory.motivationTriggers,
-    },
-  ];
   const sections = [
     { id: "companion", label: getSectionLabel(copy, "companion") },
     { id: "chat", label: getSectionLabel(copy, "chat") },
@@ -1377,11 +1368,11 @@ const AiCompanionPage = () => {
                       <Chip
                         data-ai-worker-live-sync="true"
                         label={
-                          runtimeStatus?.configured
-                            ? copy.workerSyncReady
-                            : copy.workerSyncLimited
+                          runtimeStatus
+                            ? runtimeStatus.configured ? copy.workerSyncReady : copy.workerSyncLimited
+                            : copy.workerSyncChecking
                         }
-                        color={runtimeStatus?.configured ? "success" : "warning"}
+                        color={runtimeStatus ? runtimeStatus.configured ? "success" : "warning" : "default"}
                         variant="outlined"
                         sx={{
                           color: COMPANION_ON_COLOR,
@@ -1716,46 +1707,7 @@ const AiCompanionPage = () => {
       ) : null}
 
       {activeSection === "memory" ? (
-      <Paper
-        className="sn-premium-panel"
-        elevation={0}
-        sx={{
-          p: { xs: 2, md: 3 },
-          borderRadius: 1,
-          border: PREMIUM_PANEL_BORDER,
-        }}
-      >
-        <Stack spacing={2}>
-          <Stack spacing={0.7}>
-            <Typography component="h2" variant="h6" sx={{ fontWeight: 800 }}>
-              {copy.coreTitle}
-            </Typography>
-            <Typography color="text.secondary">{copy.coreSubtitle}</Typography>
-          </Stack>
-          <Box
-            sx={{
-              display: "grid",
-              gridTemplateColumns: { xs: "1fr", md: THREE_COLUMN_GRID },
-              gap: 1.5,
-            }}
-          >
-            {memoryGroups.map((group) => (
-              <Stack key={group.label} spacing={1}>
-                <Typography sx={{ fontWeight: 900 }}>{group.label}</Typography>
-                <Stack direction="row" spacing={1} useFlexGap flexWrap="wrap">
-                  {group.items.length > 0 ? (
-                    group.items.map((item) => (
-                      <Chip key={item} label={item} variant="outlined" />
-                    ))
-                  ) : (
-                    <Typography color="text.secondary">{copy.emptyMemory}</Typography>
-                  )}
-                </Stack>
-              </Stack>
-            ))}
-          </Box>
-        </Stack>
-      </Paper>
+        <Suspense fallback={<LoadingSkeleton />}><AssistantMemoryPanel /></Suspense>
       ) : null}
 
       {activeSection === "settings" ? (

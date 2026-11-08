@@ -1,4 +1,12 @@
 import { sendJson, sendNoContent } from "../lib/http.mjs";
+import { AuthApiError } from "../lib/domain.mjs";
+
+const requireExpectedAccount = (auth, url, required = false, params = undefined) => {
+  const expected = params?.expectedUserId ?? url?.searchParams.get("expectedUserId");
+  if ((required && !expected) || (expected && expected !== auth.user.id)) {
+    throw new AuthApiError("FORBIDDEN", "Account changed. Reopen this action.");
+  }
+};
 
 const matchPath = (pattern) => (pathname) => {
   const match = pathname.match(pattern);
@@ -29,6 +37,11 @@ export const createAccountRoutes = ({ accountController } = {}) =>
           handler: accountController.deleteAccount,
         },
         {
+          method: "DELETE",
+          match: matchPath(/^\/api\/account\/(?<expectedUserId>[^/]+)$/),
+          handler: accountController.deleteAccount,
+        },
+        {
           method: "GET",
           pathname: "/api/account/export",
           handler: accountController.exportAccount,
@@ -46,24 +59,31 @@ export const createAccountRoutes = ({ accountController } = {}) =>
       ]
     : [];
 
-export const createAccountController = ({ authService, clearAuthCookies }) => ({
-  deleteAccount: async ({ response, auth }) => {
+export const createAccountController = ({ authService }) => ({
+  deleteAccount: async ({ response, auth, url, params }) => {
+    requireExpectedAccount(auth, url, true, params);
     await authService.deleteAccount(auth.user);
-    clearAuthCookies(response);
     sendNoContent(response);
   },
 
-  exportAccount: async ({ response, auth }) => {
+  exportAccount: async ({ response, auth, url }) => {
+    requireExpectedAccount(auth, url);
+    response.setHeader("Cache-Control", "no-store");
     sendJson(response, 200, await authService.exportAccountData(auth.user));
   },
 
-  listBackups: async ({ response, auth }) => {
+  listBackups: async ({ response, auth, url }) => {
+    requireExpectedAccount(auth, url);
+    response.setHeader("Cache-Control", "no-store");
     sendJson(response, 200, {
+      userId: auth.user.id,
       items: await authService.listAccountBackups(auth.user),
     });
   },
 
-  downloadBackup: async ({ response, auth, params }) => {
+  downloadBackup: async ({ response, auth, params, url }) => {
+    requireExpectedAccount(auth, url);
+    response.setHeader("Cache-Control", "no-store");
     const backupId = decodeURIComponent(params.backupId);
     const backupPayload = await authService.readAccountBackup(auth.user, backupId);
 
@@ -71,6 +91,6 @@ export const createAccountController = ({ authService, clearAuthCookies }) => ({
       "Content-Disposition",
       `attachment; filename="${toAttachmentFilename(backupId)}"`
     );
-    sendJson(response, 200, backupPayload);
+    sendJson(response, 200, { ...backupPayload, userId: auth.user.id });
   },
 });

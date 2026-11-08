@@ -7,6 +7,8 @@ class MemoryResponse {
   headers = {};
   body = "";
 
+  setHeader(name, value) { this.headers[name] = value; }
+
   writeHead(statusCode, headers = {}) {
     this.statusCode = statusCode;
     this.headers = { ...this.headers, ...headers };
@@ -72,6 +74,40 @@ const createController = (stateService) =>
   });
 
 describe("state controller meal mutation contracts", () => {
+  it("guards reward actions against a changed cookie-session owner", async () => {
+    const stateService = { reconcileCompanionProgress: vi.fn() };
+    await expect(createController(stateService).reconcileCompanionProgress({
+      params: { expectedUserId: "A" }, auth: { user: { id: "B" } }, response: new MemoryResponse(), request: createJsonRequest({}),
+    })).rejects.toMatchObject({ code: "FORBIDDEN" });
+    expect(stateService.reconcileCompanionProgress).not.toHaveBeenCalled();
+  });
+
+  it("refuses browser claims rather than forwarding XP, coins or reward events", async () => {
+    const stateService = { reconcileCompanionProgress: vi.fn() };
+    await expect(createController(stateService).reconcileCompanionProgress({
+      params: { expectedUserId: "A" }, auth: { user: { id: "A" } }, response: new MemoryResponse(), request: createJsonRequest({ event: "meal_added", coins: 999 }),
+    })).rejects.toMatchObject({ code: "INVALID_COMPANION_ACTION" });
+    expect(stateService.reconcileCompanionProgress).not.toHaveBeenCalled();
+  });
+
+  it("returns a private owner/version-bound progress receipt", async () => {
+    const stateService = { reconcileCompanionProgress: vi.fn(async () => ({ state: { xp: 10, coins: 2, ownedItemIds: [], equippedItemIds: [] },
+      appearanceKind: null, revision: 2, awardedEvents: ["meal_added"], changed: true })), getSnapshotMeta: vi.fn(async () => null) };
+    const response = new MemoryResponse();
+    await createController(stateService).reconcileCompanionProgress({ params: { expectedUserId: "A" }, auth: { user: { id: "A" } }, response, request: createJsonRequest({}) });
+    expect(response.headers["Cache-Control"]).toBe("no-store");
+    expect(JSON.parse(response.body)).toMatchObject({ userId: "A", revision: 2, companion: { serverUserId: "A", serverRevision: 2, coins: 2 }, awardedEvents: ["meal_added"] });
+  });
+
+  it("keeps a confirmed meal response successful when optional progress cannot be confirmed", async () => {
+    const stateService = { ...createStateService(createMealState()), getCompanionState: vi.fn(async () => { throw new Error("private failure"); }) };
+    const response = new MemoryResponse();
+    await createController(stateService).addMealEntries({ request: createJsonRequest({ entries: [{}] }), response, auth: { user: { id: "A" } } });
+    expect(response.statusCode).toBe(201);
+    expect(JSON.parse(response.body)).toMatchObject({ ok: true, companionSync: "pending", meal: createMealState() });
+    expect(response.body).not.toContain("private failure");
+  });
+
   it("returns the canonical backend meal state after adding meal entries", async () => {
     const mealState = createMealState();
     const stateService = createStateService(mealState);
@@ -88,6 +124,7 @@ describe("state controller meal mutation contracts", () => {
     expect(response.statusCode).toBe(201);
     expect(JSON.parse(response.body)).toEqual({
       ok: true,
+      companionSync: "pending",
       meal: mealState,
       meta: {
         updatedAt: "2026-07-10T10:00:00.000Z",
@@ -117,6 +154,7 @@ describe("state controller meal mutation contracts", () => {
     expect(response.statusCode).toBe(200);
     expect(JSON.parse(response.body)).toEqual({
       ok: true,
+      companionSync: "pending",
       meal: mealState,
       meta: {
         updatedAt: "2026-07-10T10:00:00.000Z",
@@ -150,6 +188,7 @@ describe("state controller meal mutation contracts", () => {
     expect(response.statusCode).toBe(200);
     expect(JSON.parse(response.body)).toEqual({
       ok: true,
+      companionSync: "pending",
       community: communityState,
       meta: {
         updatedAt: "2026-07-10T10:00:00.000Z",

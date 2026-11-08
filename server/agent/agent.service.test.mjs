@@ -34,6 +34,41 @@ const riceProduct = {
 };
 
 describe("createAssistantAgentService", () => {
+  it("uses saved support style and friction for replies and real next-action choices", async () => {
+    const run = async (mainFriction, motivationStyle) => {
+      const agent = createAssistantAgentService({ stateService: {
+        getProfileState: async () => ({ assistant: { onboarding: { mainFriction, motivationStyle, completedAt: "2026-11-05" } } }),
+        getWaterState: async () => ({ consumedMl: 500, dailyWaterGoal: 2000, lastLoggedOn: "2026-06-21" }),
+        saveWaterState: async (_user, value) => value,
+      }, now: () => fixedNow });
+      return agent.run({ user, message: "добавь 250 мл воды", context: { language: "en", onboarding: { mainFriction: "unknown", motivationStyle: "energetic" } } });
+    };
+    const gentle = await run("emotional_eating", "gentle");
+    const direct = await run("chaotic_schedule", "direct");
+    const energetic = await run("low_energy", "energetic");
+    expect(gentle.text).toContain("One step at a time.");
+    expect(direct.text).not.toContain("One step at a time.");
+    expect(gentle.followUpQuestionIds[0]).toBe("motivation_focus");
+    expect(direct.followUpQuestionIds[0]).toBe("next_meal");
+    expect(energetic.text).toContain("Let's keep moving.");
+    expect(energetic.followUpQuestionIds[0]).toBe("coach_focus");
+    expect(gentle.actions[0].receipt.confirmed).toBe(true);
+    expect(direct.actions[0].receipt.confirmed).toBe(true);
+    expect(energetic.actions[0].receipt.confirmed).toBe(true);
+  });
+  it("does not expose a private profile exception or execute an action without canonical context", async () => {
+    const logger = { warn: vi.fn() };
+    const saveWaterState = vi.fn();
+    const agent = createAssistantAgentService({ stateService: {
+      getProfileState: async () => { throw new Error("private-profile-database-details"); },
+      saveWaterState,
+    }, logger });
+    const result = await agent.run({ user, message: "добавь 250 мл воды", context: { language: "en" } });
+    expect(result.actions[0]).toMatchObject({ ok: false, code: "ASSISTANT_CONTEXT_UNAVAILABLE", receipt: { confirmed: false } });
+    expect(JSON.stringify(result)).not.toContain("private-profile-database-details");
+    expect(JSON.stringify(logger.warn.mock.calls)).not.toContain("private-profile-database-details");
+    expect(saveWaterState).not.toHaveBeenCalled();
+  });
   it.each([null, { consumedMl: 500, lastLoggedOn: "2026-06-21" }])(
     "does not claim hydration was logged for an unconfirmed save: %j", async (saved) => {
       const agent = createAssistantAgentService({
@@ -387,6 +422,7 @@ describe("createAssistantAgentService", () => {
     const stateService = {
       getProfileState: vi
         .fn()
+        .mockResolvedValueOnce(currentProfileState)
         .mockResolvedValueOnce(currentProfileState)
         .mockResolvedValueOnce(confirmedProfileState),
       saveProfileState: vi.fn(async () => undefined),

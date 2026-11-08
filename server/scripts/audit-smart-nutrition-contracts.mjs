@@ -46,9 +46,12 @@ const companionCloudSyncSource = readSource(
   "src/features/companion/companionCloudSync.ts"
 );
 const cloudSyncErrorsSource = readSource("src/shared/lib/cloudSyncErrors.ts");
-const communityCloudSyncSource = readSource(
-  "src/features/community/communityCloudSync.ts"
-);
+const communityApiSource = readSource("src/shared/api/community.ts");
+const communityDirectCopySource = readSource("src/features/community/communityDirectCopy.ts");
+const communityServiceSource = readSource("server/services/communityService.mjs");
+const platformServiceSource = readSource("server/services/platformService.mjs");
+const adminReportsPanelSource = readSource("src/features/platform/AdminReportsPanel.tsx");
+const communityConversationSource = readSource("src/features/community/CommunityConversation.tsx");
 const stateControllerSource = readSource("server/controllers/state.controller.mjs");
 const stateServiceSource = readSource("server/services/stateService.mjs");
 const authServiceSource = readSource("server/services/authService.mjs");
@@ -98,6 +101,7 @@ const landingPageSource = readSource("src/pages/LandingPage.tsx");
 const communitySliceSource = readSource("src/features/community/communitySlice.ts");
 const authCookiesSource = readSource("server/runtime/authCookies.mjs");
 const authRoutesSource = readSource("server/routes/auth.routes.mjs");
+const accountRoutesSource = readSource("server/routes/account.routes.mjs");
 const healthRoutesSource = readSource("server/routes/health.routes.mjs");
 const profileCloudActionSource = readSource("src/features/profile/useProfileCloudAction.ts");
 const profileStoreSource = readSource("src/features/profile/model/store.ts");
@@ -425,9 +429,8 @@ const localizedPersonalizationSources = [
 
 addCheck(
   "personalization surfaces keep native profile direction language",
-  localizedPersonalizationSources.includes("Ваш напрям із стартового профілю") &&
-    localizedPersonalizationSources.includes("Twój kierunek z profilu startowego") &&
-    localizedPersonalizationSources.includes("Your starting profile direction") &&
+  communityHubCardSource.includes("communityApi.requestFriend") &&
+    !communityHubCardSource.includes("applyCommunityActionInCloud") &&
     localizedPersonalizationSources.includes("головний напрям звичок") &&
     localizedPersonalizationSources.includes("główny kierunek nawyków") &&
     localizedPersonalizationSources.includes("Особистий напрям") &&
@@ -660,15 +663,44 @@ addCheck(
 );
 
 addCheck(
-  "community cloud mutations require canonical backend community state",
-  stateControllerSource.includes("sendSavedMeta(response, auth.user, { community })") &&
-    authRemoteSource.includes("community?: unknown") &&
-    authRemoteSource.includes("data.community") &&
-    authRemoteSource.includes("communityUpdatedAt") &&
-    communityCloudSyncSource.includes("MISSING_CANONICAL_COMMUNITY_ERROR") &&
-    communityCloudSyncSource.includes("if (!result.community)") &&
-    communityCloudSyncSource.includes("dispatch(replaceCommunityState(confirmedCommunity))"),
-  "Community actions must not dispatch locally computed state as success; backend must return canonical community state and frontend must reject missing canonical payloads."
+  "community messages use shared server entities, not private snapshot mutations",
+  communityApiSource.includes("requestRemote<T>") &&
+    communityApiSource.includes("requireAuth: true") &&
+    communityApiSource.includes("clientMessageId: string") &&
+    communityServiceSource.includes("requireCanSend(context.pair, info.actorId)") &&
+    communityServiceSource.includes("context.duplicateMessage") &&
+    communityServiceSource.includes("if (!message?.id)") &&
+    communityConversationSource.includes("send.mutate(pending)") &&
+    !communityHubCardSource.includes("sendDirectMessage") &&
+    !syncListenersSource.includes("syncRemoteCommunityState"),
+  "Real community delivery must persist a shared message for an accepted pair, retry the same idempotency key, and never enter the personal snapshot outbox."
+);
+
+addCheck(
+  "community reports reach the existing protected moderation screen",
+  adminCenterCardSource.includes("<AdminReportsPanel") &&
+    adminReportsPanelSource.includes("reviewCommunityReport(detail.id") &&
+    adminReportsPanelSource.includes("getCommunityReport(id, ownerId, controller.signal)") &&
+    platformServiceSource.includes("communityModeration.moderateReport(reportId, currentUser.id") &&
+    platformServiceSource.includes("assertModerationAccess(actor)") &&
+    platformServiceSource.includes('"community.report_evidence_viewed"') &&
+    platformServiceSource.includes('throw new PlatformApiError("REPORT_CONFLICT"') &&
+    platformApiSource.includes("report.status !== payload.decision"),
+  "Durable reports must be actionable from the existing admin inbox, with canonical role checks, scoped audited evidence, competing-review refusal and confirmed receipts."
+);
+
+addCheck(
+  "community legacy writes cannot be restored by switching the feature flag off",
+  ["sqlite", "postgres", "mongo"].every((provider) => {
+    const source = readSource(`server/storage/${provider}.mjs`);
+    const start = source.indexOf("upsertCommunityState:");
+    const end = source.indexOf("getCompanionStateByUserId:", start);
+    const retired = source.slice(start, end);
+    return start > 0 && end > start && retired.includes('throw new CommunityApiError("COMMUNITY_UPGRADE_REQUIRED", 409)') &&
+      !retired.includes("communityV2Enabled") && !retired.includes("writeSnapshot(") && !retired.includes("withCurrentSnapshot(");
+  }) && !mongoStorageSource.includes("community: snapshot.community") &&
+    postgresStorageSource.includes("community_json = snapshots.community_json"),
+  "The retired private community write API stays read-only regardless of the discovery flag; unrelated snapshot saves cannot overwrite archived conversations."
 );
 
 const reminderContractInput = [{ id: "contract-reminder" }];
@@ -1239,20 +1271,14 @@ addCheck(
 );
 
 addCheck(
-  "new-user community seed follows the selected profile language",
+  "new-user community starts empty without fabricated activity",
   authServiceSource.includes("languagePreference: readEnumValue") &&
     authServiceSource.includes("createInitialCommunityState(user.languagePreference)") &&
-    domainSource.includes("const communitySeeds") &&
-    domainSource.includes("createInitialCommunityState = (languagePreference = \"uk\")") &&
-    domainSource.includes("communitySeeds[normalizeAppLanguage(languagePreference)]") &&
-    domainSource.includes("Białkowe śniadanie w słoiku") &&
-    domainSource.includes("Білковий сніданок у банці") &&
-    communitySliceSource.includes("Білковий сніданок у банці") &&
-    communitySliceSource.includes("Коуч Smart Nutrition") &&
-    !/High-protein breakfast jar|How I broke a hydration slump|Собрала белковый|Сегодня делаю|Если вес стоит|стаканы наконец/.test(
-      communitySliceSource
-    ),
-  "The first community experience must use the selected profile language from registration; frontend fallback defaults must not show mixed English/Russian seed content before cloud restore."
+    domainSource.includes("createInitialCommunityState = () => ({") &&
+    domainSource.includes("friends: [], messages: [], roomMessages: [], posts: [], comments: [], reports: []") &&
+    communitySliceSource.includes("friends: [], messages: [], roomMessages: [], posts: [], comments: [], reports: []") &&
+    !domainSource.includes("const communitySeeds") && !communitySliceSource.includes("friend-anna"),
+  "New accounts must not receive invented contacts, conversations, public posts, scores or progress. Legacy archive data remains private and read-only."
 );
 
 addCheck(
@@ -1314,20 +1340,13 @@ addCheck(
     !resetPasswordPageSource.includes("setServerError(error.message)") &&
     forgotPasswordPageSource.includes('t("auth.forgotGenericError")') &&
     !forgotPasswordPageSource.includes(": error.message") &&
-    communityHubCardSource.includes("saveFailed") &&
-    communityHubCardSource.includes("message: copy.saveFailed") &&
-    communityHubCardSource.includes("Спільнота Smart Nutrition") &&
-    communityHubCardSource.includes("Społeczność Smart Nutrition") &&
-    communityHubCardSource.includes("Оновлення стрічки") &&
-    communityHubCardSource.includes("synchronizacji w chmurze") &&
-    communityHubCardSource.includes('like: "Підтримати"') &&
-    communityHubCardSource.includes('like: "Wesprzyj"') &&
-    !/локальний статус community|lokalny status community|local community status/.test(
-      communityHubCardSource
-    ) &&
-    !communityHubCardSource.includes("getCommunityErrorMessage") &&
-    !communityHubCardSource.includes("error instanceof Error && error.message") &&
-    !communityHubCardSource.includes("Could not save community changes. Please try again."),
+    communityHubCardSource.includes("communityErrorCopy") &&
+    communityDirectCopySource.includes("labels.saveFailed") &&
+    communityDirectCopySource.includes('title: "Спільнота"') &&
+    communityDirectCopySource.includes('title: "Społeczność"') &&
+    communityDirectCopySource.includes('send: "Надіслати"') &&
+    communityDirectCopySource.includes('send: "Wyślij"') &&
+    !communityDirectCopySource.includes("error.message"),
   "Auth recovery and community action failures must render localized product-language retry copy instead of raw backend/API exception text; regular community controls must not leak English or implementation-status wording into localized UI."
 );
 
@@ -2175,14 +2194,14 @@ addCheck(
     waterCloudSyncSource.includes("resolveCloudSyncFailureMessage") &&
     fridgeCloudSyncSource.includes("resolveCloudSyncFailureMessage") &&
     companionCloudSyncSource.includes("resolveCloudSyncFailureMessage") &&
-    communityCloudSyncSource.includes("resolveCloudSyncFailureMessage") &&
+    communityHubCardSource.includes("communityErrorCopy") &&
     syncListenersSource.includes("resolveCloudSyncFailureMessage") &&
     !mealCloudSyncSource.includes("result.message || result.code") &&
     !profileCloudSyncSource.includes("result.message ??") &&
     !waterCloudSyncSource.includes("result.message ??") &&
     !fridgeCloudSyncSource.includes("result.message || result.code") &&
     !companionCloudSyncSource.includes("result.message ??") &&
-    !communityCloudSyncSource.includes("result.message || result.code") &&
+    !communityDirectCopySource.includes("error.message") &&
     !syncListenersSource.includes("result.message ??") &&
     !authRemoteSource.includes("Backend unavailable. Please reconnect.") &&
     authRemoteSource.includes(
@@ -2314,12 +2333,13 @@ addCheck(
   recipeSectionSource.includes("{copy.builderTitle}") &&
     recipeSectionSource.includes("label={copy.recipeNameLabel}") &&
     recipeSectionSource.includes("label={copy.ingredientSearchLabel}") &&
-    recipeSectionSource.includes("{copy.publishRecipe}") &&
+    recipeSectionSource.includes("{copy.saveAsReusableRecipe}") &&
+    !recipeSectionSource.includes("applyCommunityActionInCloud") &&
     !recipeSectionSource.includes(">Custom recipe builder<") &&
     !recipeSectionSource.includes('label="Recipe name"') &&
     !recipeSectionSource.includes('label="Search ingredient"') &&
     !recipeSectionSource.includes(">Publish recipe<"),
-  "Recipe builder labels, helper text, custom descriptions, and publish actions must stay in the active language copy layer instead of leaking hard-coded English into localized food UI."
+  "Recipe builder actions must stay localized; private templates must not pretend to be publicly published through a per-user community snapshot."
 );
 
 addCheck(
@@ -2347,14 +2367,40 @@ addCheck(
 addCheck(
   "regular account settings hide operational backup and runtime details",
   accountDataCardSource.includes("canAccessAdminCenter(user?.role)") &&
-    accountDataCardSource.includes("if (!canSeeOperationalDetails)") &&
+    accountDataCardSource.includes("if (!canSeeOperationalDetails || !ownerId)") &&
     accountDataCardSource.includes("return undefined;") &&
     accountDataCardSource.includes("const backupsLoading = canSeeOperationalDetails && backups === null") &&
-    accountDataCardSource.includes("getRemoteAccountBackups()") &&
+    accountDataCardSource.includes("getRemoteAccountBackups(ownerId, controller.signal)") &&
     accountDataCardSource.includes("{canSeeOperationalDetails && (") &&
     accountDataCardSource.includes("runtimeLabels.provider") &&
     accountDataCardSource.includes("copy.backupsTitle"),
   "Regular users must not see or fetch operational backup/runtime details in account settings; those details belong to admin, moderator, helper, or owner diagnostics."
+);
+
+addCheck(
+  "destructive account actions refuse changed identities and older unscoped backends",
+  accountRoutesSource.includes("params?.expectedUserId") &&
+    accountRoutesSource.includes("requireExpectedAccount(auth, url, true, params)") &&
+    authRoutesSource.includes('params?.expectedUserId ?? url?.searchParams.get("expectedUserId")') &&
+    authRemoteSource.includes('`/account/${encodeURIComponent(expectedUserId)}`') &&
+    authRemoteSource.includes('`/auth/logout-all/${encodeURIComponent(expectedUserId)}`') &&
+    accountDataCardSource.includes("deleteAccount(user.email, user.id, controller.signal)") &&
+    accountDataCardSource.includes("logoutEverywhere(user.id, controller.signal)") &&
+    accountDataCardSource.includes("exportRemoteAccountData(user.id, controller.signal)"),
+  "Deletion and mass logout bind the original account, abort abandoned UI operations and use owner-scoped paths without a destructive fallback to older backends."
+);
+
+addCheck(
+  "database startup and account deletion retain canonical transaction ownership",
+  postgresStorageSource.includes("const client = await pool.connect();") &&
+    postgresStorageSource.includes("withPostgresMigrationLock(client, async () =>") &&
+    postgresStorageSource.includes("bootstrapPostgresMigrationTables(client)") &&
+    postgresStorageSource.includes("await applyPostgresMigration(client, migration)") &&
+    postgresStorageSource.includes("client.release(failure)") &&
+    mongoStorageSource.includes("communityModeration.eraseUserData(userId, async (session) =>") &&
+    mongoStorageSource.includes('database.collection("assistant_memory").deleteOne({ userId }, options)') &&
+    mongoStorageSource.includes("collections.sessions.deleteMany({ userId }, options)"),
+  "PostgreSQL migration locks and SQL transactions must use one checked-out connection; Mongo user cleanup and canonical memory deletion must share the community majority transaction."
 );
 
 addCheck(
@@ -2427,9 +2473,11 @@ addCheck(
   mealBuilderPageSource.includes("const directCaptureModule = inputMode === \"barcode\"") &&
     mealBuilderPageSource.includes('data-meal-builder-direct-capture="barcode"') &&
     mealBuilderPageSource.includes('data-meal-builder-direct-capture="photo"') &&
-    /const openScanner = \(\) => \{[\s\S]*?nextParams\.set\("mode", "barcode"\);[\s\S]*?setActiveSection\("scan"\);[\s\S]*?\};/.test(
-      mealBuilderPageSource
-    ) &&
+    mealBuilderPageSource.includes('handleInputModeChange("barcode")') &&
+    mealBuilderPageSource.includes('nextParams.set("section", mode === "barcode" ? "scan" : "add")') &&
+    mealBuilderPageSource.includes('isDirectMealCapture(activeSection, inputMode)') &&
+    mealBuilderPageSource.includes('isDirectCaptureMode ? directCaptureModule : null') &&
+    foodCommandCenterModelSource.includes('resolveMealWorkspaceSection') &&
     /if \(target === "photo"\) \{[\s\S]*?handleInputModeChange\("photo"\);[\s\S]*?return;[\s\S]*?\}/.test(
       mealBuilderPageSource
     ),
@@ -2628,11 +2676,11 @@ const localizedAssistantExperienceSources = [
 addCheck(
   "assistant growth and settings keep localized helper language",
     localizedAssistantExperienceSources.includes("Розвиток помічника") &&
-    localizedAssistantExperienceSources.includes("помічник отримав перший справжній контекст") &&
+    localizedAssistantExperienceSources.includes("Пам’ять і відповіді профілю") &&
     localizedAssistantExperienceSources.includes("Образ помічника") &&
     localizedAssistantExperienceSources.includes("зв'язок з помічником") &&
     localizedAssistantExperienceSources.includes("Rozwój asystenta") &&
-    localizedAssistantExperienceSources.includes("asystent dostał pierwszy prawdziwy kontekst") &&
+    localizedAssistantExperienceSources.includes("Pamięć i odpowiedzi profilu") &&
     localizedAssistantExperienceSources.includes("Wygląd asystenta") &&
     localizedAssistantExperienceSources.includes("więź z asystentem") &&
     localizedAssistantExperienceSources.includes("Assistant appearance") &&
@@ -2640,6 +2688,27 @@ addCheck(
       localizedAssistantExperienceSources
     ),
   "Assistant growth, profile customization, and ecosystem pulse copy must use native localized helper language and product-led appearance copy instead of mixed companion/onboarding/plumbing jargon."
+);
+
+addCheck(
+  "cosmetic progress does not claim assistant trust or memory depth",
+  !/bondPercent|evolutionStage|nextRitual/.test(companionProgressCardSource) &&
+    companionProgressCardSource.includes("buildAssistantPersonalizationPlan") &&
+    companionProgressCardSource.includes("onboarding.completedAt") &&
+    companionProgressCardSource.includes('to="/coach?section=memory"'),
+  "The next action must follow saved onboarding and daily context, not XP-derived trust or assumed questionnaire completion."
+);
+
+addCheck(
+  "companion money and appearance use scoped canonical receipts",
+  companionCloudSyncSource.includes("companionApi.select(state.userId, item.id)") &&
+    companionCloudSyncSource.includes("assertOwner") &&
+    companionCloudSyncSource.includes("serverRevision") &&
+    !companionCloudSyncSource.includes("pushRemoteCompanionState") &&
+    !companionCloudSyncSource.includes("clearSyncOutbox") &&
+    !authRemoteSource.includes("export const pushRemoteCompanionState") &&
+    stateServiceSource.includes("COMPANION_UPGRADE_REQUIRED"),
+  "Browser-authored balances must not return through a legacy writer or clear unrelated pending actions."
 );
 
 const localizedAssistantCoachSources = [

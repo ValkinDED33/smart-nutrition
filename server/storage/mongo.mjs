@@ -1,4 +1,8 @@
 import { MongoClient } from "mongodb";
+import { createMongoCommunityRepository } from "./communityMongo.mjs";
+import { createMongoAssistantMemoryStorage } from "./assistantMemoryMongo.mjs";
+import { createMongoCompanionProgress } from "./companionProgressMongo.mjs";
+import { projectCompanionAppearance, publicCompanionState } from "../services/companionProgressPolicy.mjs";
 import { promises as fs } from "node:fs";
 import {
   mkdirSync,
@@ -21,6 +25,7 @@ import {
   normalizeCompanionState,
   normalizeWomenHealthState,
   StateApiError,
+  CommunityApiError,
 } from "../lib/domain.mjs";
 
 const isRecord = (value) => Boolean(value) && typeof value === "object" && !Array.isArray(value);
@@ -652,64 +657,84 @@ export const createMongoStorage = async (config) => {
     assistantMessages: database.collection("assistant_messages"),
     aiRequests: database.collection("aiRequests"),
   };
+  let communityModeration, community, assistantMemory, companionProgress;
+  try {
+    await Promise.all([
+      collections.users.createIndex({ id: 1 }, { unique: true }),
+      collections.users.createIndex({ email: 1 }, { unique: true }),
+      collections.users.createIndex({ role: 1 }),
+      collections.users.createIndex(
+        { telegramChatId: 1 },
+        { unique: true, sparse: true }
+      ),
+      collections.sessions.createIndex({ token: 1 }, { unique: true }),
+      collections.sessions.createIndex({ userId: 1 }),
+      collections.sessions.createIndex({ expiresAt: 1 }),
+      collections.states.createIndex({ userId: 1 }, { unique: true }),
+      collections.profiles.createIndex({ userId: 1 }, { unique: true }),
+      collections.meals.createIndex({ userId: 1 }, { unique: true }),
+      collections.passwordResetTokens.createIndex({ tokenHash: 1 }, { unique: true }),
+      collections.passwordResetTokens.createIndex({ userId: 1, expiresAt: 1 }),
+      collections.registrationVerificationTokens.createIndex({ codeHash: 1 }, { unique: true }),
+      collections.registrationVerificationTokens.createIndex({ userId: 1, expiresAt: 1 }),
+      collections.loginAttempts.createIndex({ email: 1 }, { unique: true }),
+      collections.auditLogs.createIndex({ createdAt: -1 }),
+      collections.catalogProducts.createIndex({ id: 1 }, { unique: true }),
+      collections.catalogProducts.createIndex({ ownerUserId: 1, updatedAt: -1 }),
+      collections.catalogProducts.createIndex({ status: 1, updatedAt: -1 }),
+      collections.catalogProducts.createIndex({ barcode: 1 }),
+      collections.catalogProductVersions.createIndex({ productId: 1, version: -1 }),
+      collections.assistantMessages.createIndex({ id: 1 }, { unique: true }),
+      collections.assistantMessages.createIndex({ userId: 1, createdAt: -1 }),
+      collections.aiRequests.createIndex({ id: 1 }, { unique: true }),
+      collections.aiRequests.createIndex({ userId: 1, createdAt: -1 }),
+      collections.aiRequests.createIndex({ route: 1, createdAt: -1 }),
+    ]);
+    communityModeration = await createMongoCommunityRepository({ client, database });
+    community = config.communityV2Enabled ? communityModeration : undefined;
+    assistantMemory = await createMongoAssistantMemoryStorage({ client, database });
+    companionProgress = await createMongoCompanionProgress({ client, database, readSource: async (userId, session) => {
+      const options = { session };
+      const user = mapUserDoc(await collections.users.findOne({ id: userId }, options));
+      if (!user) return null;
+      const profileDoc = await collections.profiles.findOne({ userId }, options);
+      const mealDoc = await collections.meals.findOne({ userId }, options);
+      const stateDoc = await collections.states.findOne({ userId }, options);
+      return { user, legacyCompanion: stateDoc?.companion ?? null, snapshot: {
+        profile: normalizeProfileState(profileDoc?.state, user), meal: normalizeMealState(mealDoc?.state),
+        water: normalizeWaterState(stateDoc?.water), companion: stateDoc?.companion ?? null,
+      }, sessions: await collections.sessions.find({ userId }, { session, projection: { createdAt: 1 } }).toArray() };
+    }, onChanged: (userId, now, session) => collections.states.updateOne({ userId }, { $set: { updatedAt: now } }, { session }) });
 
-  await Promise.all([
-    collections.users.createIndex({ id: 1 }, { unique: true }),
-    collections.users.createIndex({ email: 1 }, { unique: true }),
-    collections.users.createIndex({ role: 1 }),
-    collections.users.createIndex(
-      { telegramChatId: 1 },
-      { unique: true, sparse: true }
-    ),
-    collections.sessions.createIndex({ token: 1 }, { unique: true }),
-    collections.sessions.createIndex({ userId: 1 }),
-    collections.sessions.createIndex({ expiresAt: 1 }),
-    collections.states.createIndex({ userId: 1 }, { unique: true }),
-    collections.profiles.createIndex({ userId: 1 }, { unique: true }),
-    collections.meals.createIndex({ userId: 1 }, { unique: true }),
-    collections.passwordResetTokens.createIndex({ tokenHash: 1 }, { unique: true }),
-    collections.passwordResetTokens.createIndex({ userId: 1, expiresAt: 1 }),
-    collections.registrationVerificationTokens.createIndex({ codeHash: 1 }, { unique: true }),
-    collections.registrationVerificationTokens.createIndex({ userId: 1, expiresAt: 1 }),
-    collections.loginAttempts.createIndex({ email: 1 }, { unique: true }),
-    collections.auditLogs.createIndex({ createdAt: -1 }),
-    collections.catalogProducts.createIndex({ id: 1 }, { unique: true }),
-    collections.catalogProducts.createIndex({ ownerUserId: 1, updatedAt: -1 }),
-    collections.catalogProducts.createIndex({ status: 1, updatedAt: -1 }),
-    collections.catalogProducts.createIndex({ barcode: 1 }),
-    collections.catalogProductVersions.createIndex({ productId: 1, version: -1 }),
-    collections.assistantMessages.createIndex({ id: 1 }, { unique: true }),
-    collections.assistantMessages.createIndex({ userId: 1, createdAt: -1 }),
-    collections.aiRequests.createIndex({ id: 1 }, { unique: true }),
-    collections.aiRequests.createIndex({ userId: 1, createdAt: -1 }),
-    collections.aiRequests.createIndex({ route: 1, createdAt: -1 }),
-  ]);
+    const userRoleBackfillOps = (await collections.users.find({}).toArray())
+      .map((doc) => {
+        const appRole = toAppUserRole(doc.appRole ?? doc.role);
+        const role = toMongoUserRole(appRole);
 
-  const userRoleBackfillOps = (await collections.users.find({}).toArray())
-    .map((doc) => {
-      const appRole = toAppUserRole(doc.appRole ?? doc.role);
-      const role = toMongoUserRole(appRole);
+        if (doc.role === role && doc.appRole === appRole) {
+          return null;
+        }
 
-      if (doc.role === role && doc.appRole === appRole) {
-        return null;
-      }
-
-      return {
-        updateOne: {
-          filter: { _id: doc._id },
-          update: {
-            $set: {
-              role,
-              appRole,
+        return {
+          updateOne: {
+            filter: { _id: doc._id },
+            update: {
+              $set: {
+                role,
+                appRole,
+              },
             },
           },
-        },
-      };
-    })
-    .filter(Boolean);
+        };
+      })
+      .filter(Boolean);
 
-  if (userRoleBackfillOps.length > 0) {
-    await collections.users.bulkWrite(userRoleBackfillOps);
+    if (userRoleBackfillOps.length > 0) {
+      await collections.users.bulkWrite(userRoleBackfillOps);
+    }
+  } catch (error) {
+    await client.close();
+    throw error;
   }
 
   const backupWriteTracker = new Map();
@@ -899,14 +924,15 @@ export const createMongoStorage = async (config) => {
       collections.states.findOne({ userId }),
       getSnapshotMeta(userId),
     ]);
+    const progress = await companionProgress.find(userId);
 
     return {
-      profile: normalizeProfileState(profileDoc?.state, resolvedUser),
+      profile: projectCompanionAppearance(normalizeProfileState(profileDoc?.state, resolvedUser), progress),
       meal: normalizeMealState(mealDoc?.state),
       water: normalizeWaterState(stateDoc?.water),
       fridge: normalizeFridgeState(stateDoc?.fridge),
       community: normalizeCommunityState(stateDoc?.community),
-      companion: normalizeCompanionState(stateDoc?.companion),
+      companion: publicCompanionState(progress, userId, normalizeProfileState(profileDoc?.state, resolvedUser)) ?? normalizeCompanionState(stateDoc?.companion),
       updatedAt: meta.updatedAt,
       profileUpdatedAt: meta.profileUpdatedAt,
       mealUpdatedAt: meta.mealUpdatedAt,
@@ -949,8 +975,6 @@ export const createMongoStorage = async (config) => {
               userId,
               water: snapshot.water,
               fridge: snapshot.fridge,
-              community: snapshot.community,
-              companion: snapshot.companion,
               updatedAt: now,
               profileUpdatedAt,
               mealUpdatedAt,
@@ -979,8 +1003,6 @@ export const createMongoStorage = async (config) => {
             userId,
             water: snapshot.water,
             fridge: snapshot.fridge,
-            community: snapshot.community,
-            companion: snapshot.companion,
             updatedAt: now,
             profileUpdatedAt,
             mealUpdatedAt,
@@ -1153,6 +1175,11 @@ export const createMongoStorage = async (config) => {
       },
     }),
 
+    community,
+    communityModeration,
+    assistantMemory,
+    companionProgress,
+
     close: () => client.close(),
 
     cleanupExpiredSessions: async (now = Date.now()) => {
@@ -1281,7 +1308,7 @@ export const createMongoStorage = async (config) => {
       const currentSnapshot = await buildSnapshot(userId, nextUser);
       const nextSnapshot = {
         ...currentSnapshot,
-        profile: normalizedProfile,
+        profile: projectCompanionAppearance(normalizedProfile, await companionProgress.find(userId)),
       };
       const writeProfileAndUserDocuments = async (session) => {
         await session.withTransaction(async () => {
@@ -1396,7 +1423,7 @@ export const createMongoStorage = async (config) => {
 
       return {
         user: await getResolvedUser(userId),
-        profile: normalizedProfile,
+        profile: projectCompanionAppearance(normalizedProfile, await companionProgress.find(userId)),
       };
     },
 
@@ -1559,21 +1586,26 @@ export const createMongoStorage = async (config) => {
     },
 
     deleteUser: async (userId) => {
-      const user = await getResolvedUser(userId);
-
-      await Promise.all([
-        collections.users.deleteOne({ id: userId }),
-        collections.sessions.deleteMany({ userId }),
-        collections.passwordResetTokens.deleteMany({ userId }),
-        collections.registrationVerificationTokens.deleteMany({ userId }),
-        collections.states.deleteOne({ userId }),
-        collections.profiles.deleteOne({ userId }),
-        collections.meals.deleteOne({ userId }),
-        collections.assistantMessages.deleteMany({ userId }),
-        collections.aiRequests.deleteMany({ userId }),
-        collections.catalogProducts.deleteMany({ ownerUserId: userId }),
-        user?.email ? collections.loginAttempts.deleteOne({ email: user.email }) : Promise.resolve(),
-      ]);
+      await communityModeration.eraseUserData(userId, async (session) => {
+        const options = { session };
+        const user = await collections.users.findOne({ id: userId }, options);
+        await collections.users.deleteOne({ id: userId }, options);
+        await collections.sessions.deleteMany({ userId }, options);
+        await database.collection("assistant_memory").deleteOne({ userId }, options);
+        await database.collection("companion_progress").deleteOne({ userId }, options);
+        await database.collection("companion_reward_receipts").deleteMany({ userId }, options);
+        await collections.passwordResetTokens.deleteMany({ userId }, options);
+        await collections.registrationVerificationTokens.deleteMany({ userId }, options);
+        await collections.states.deleteOne({ userId }, options);
+        await collections.profiles.deleteOne({ userId }, options);
+        await collections.meals.deleteOne({ userId }, options);
+        await collections.assistantMessages.deleteMany({ userId }, options);
+        await collections.aiRequests.deleteMany({ userId }, options);
+        const products = await collections.catalogProducts.find({ ownerUserId: userId }, { session, projection: { id: 1 } }).toArray();
+        if (products.length) await collections.catalogProductVersions.deleteMany({ productId: { $in: products.map((product) => product.id) } }, options);
+        await collections.catalogProducts.deleteMany({ ownerUserId: userId }, options);
+        if (user?.email) await collections.loginAttempts.deleteOne({ email: user.email }, options);
+      });
       removeUserBackups(userId);
     },
 
@@ -1626,6 +1658,10 @@ export const createMongoStorage = async (config) => {
       )
         .map(mapAuditLogDoc)
         .filter(Boolean),
+
+    listContentReportLogs: async (limit = 200) => (await collections.auditLogs
+      .find({ action: "content.report_created" }).sort({ createdAt: -1 }).limit(limit).toArray()
+    ).map(mapAuditLogDoc).filter(Boolean),
 
     countCatalogProductsByOwnerSince: async (userId, sinceIso) =>
       collections.catalogProducts.countDocuments({
@@ -1822,6 +1858,8 @@ export const createMongoStorage = async (config) => {
       const normalizedSyncContext = await assertNoStateConflict(userId, syncContext);
       const normalizedSnapshot = normalizeSnapshotForUser(snapshot, resolvedUser);
 
+      normalizedSnapshot.community = (await buildSnapshot(userId, resolvedUser)).community;
+
       await writeSnapshot(userId, normalizedSnapshot, {
         updatedAt,
         profileUpdatedAt: updatedAt,
@@ -1831,7 +1869,7 @@ export const createMongoStorage = async (config) => {
         baseVersion: normalizedSyncContext.baseVersion,
       });
       writeBackupSnapshot(userId, normalizedSnapshot, "snapshot", updatedAt);
-      return normalizedSnapshot;
+      return buildSnapshot(userId, resolvedUser);
     },
 
     getProfileStateByUserId: async (userId, user = null) => {
@@ -1841,10 +1879,10 @@ export const createMongoStorage = async (config) => {
         return null;
       }
 
-      return normalizeProfileState(
+      return projectCompanionAppearance(normalizeProfileState(
         (await collections.profiles.findOne({ userId }))?.state,
         resolvedUser
-      );
+      ), await companionProgress.find(userId));
     },
 
     upsertProfileState: async (userId, profileState, syncContext = undefined) => {
@@ -1870,7 +1908,7 @@ export const createMongoStorage = async (config) => {
         baseVersion: normalizedSyncContext.baseVersion,
       });
       writeBackupSnapshot(userId, nextSnapshot, "profile-state", updatedAt);
-      return normalizedProfile;
+      return projectCompanionAppearance(normalizedProfile, await companionProgress.find(userId));
     },
 
     getMealStateByUserId: async (userId) =>
@@ -1946,57 +1984,15 @@ export const createMongoStorage = async (config) => {
     getCommunityStateByUserId: async (userId) =>
       normalizeCommunityState((await collections.states.findOne({ userId }))?.community),
 
-    upsertCommunityState: async (userId, communityState, syncContext = undefined) => {
-      const resolvedUser = await getResolvedUser(userId);
-
-      if (!resolvedUser) {
-        return null;
-      }
-
-      const normalizedSyncContext = await assertNoStateConflict(userId, syncContext);
-      const normalizedCommunity = normalizeCommunityState(communityState);
-      const updatedAt = new Date().toISOString();
-      const currentSnapshot = await buildSnapshot(userId, resolvedUser);
-      const nextSnapshot = {
-        ...currentSnapshot,
-        community: normalizedCommunity,
-      };
-
-      await writeSnapshot(userId, nextSnapshot, {
-        updatedAt,
-        deviceId: normalizedSyncContext.deviceId,
-        baseVersion: normalizedSyncContext.baseVersion,
-      });
-      writeBackupSnapshot(userId, nextSnapshot, "community-state", updatedAt);
-      return normalizedCommunity;
+    upsertCommunityState: async () => {
+      throw new CommunityApiError("COMMUNITY_UPGRADE_REQUIRED", 409);
     },
 
     getCompanionStateByUserId: async (userId) =>
-      normalizeCompanionState((await collections.states.findOne({ userId }))?.companion),
+      publicCompanionState(await companionProgress.find(userId), userId) ?? normalizeCompanionState((await collections.states.findOne({ userId }))?.companion),
 
-    upsertCompanionState: async (userId, companionState, syncContext = undefined) => {
-      const resolvedUser = await getResolvedUser(userId);
-
-      if (!resolvedUser) {
-        return null;
-      }
-
-      const normalizedSyncContext = await assertNoStateConflict(userId, syncContext);
-      const normalizedCompanion = normalizeCompanionState(companionState);
-      const updatedAt = new Date().toISOString();
-      const currentSnapshot = await buildSnapshot(userId, resolvedUser);
-      const nextSnapshot = {
-        ...currentSnapshot,
-        companion: normalizedCompanion,
-      };
-
-      await writeSnapshot(userId, nextSnapshot, {
-        updatedAt,
-        deviceId: normalizedSyncContext.deviceId,
-        baseVersion: normalizedSyncContext.baseVersion,
-      });
-      writeBackupSnapshot(userId, nextSnapshot, "companion-state", updatedAt);
-      return normalizedCompanion;
+    upsertCompanionState: async () => {
+      throw new StateApiError("COMPANION_UPGRADE_REQUIRED", "Refresh the application to update your companion.");
     },
 
     addMealEntries: async (userId, entries, syncContext = undefined) => {
@@ -2321,7 +2317,8 @@ export const createMongoStorage = async (config) => {
         aiRequestsTotal,
         productsTotal,
         productsPending,
-        reportsOpen: 0,
+        reportsOpen: await database.collection("community_reports").countDocuments({ status: "open" }) +
+          await collections.auditLogs.countDocuments({ action: "content.report_created" }),
         suspiciousAccounts,
         photoAnalysesTotal: 0,
       };

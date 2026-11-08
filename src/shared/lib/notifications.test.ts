@@ -23,6 +23,19 @@ afterEach(() => {
 });
 
 describe("safe notification runtime", () => {
+  it("cancels a pending notification when its account/settings owner becomes inactive", async () => {
+    stubNotificationApi("granted");
+    let finishReady: (registration: { showNotification: ReturnType<typeof vi.fn> }) => void = () => undefined;
+    const ready = new Promise((resolve) => { finishReady = resolve; });
+    const showNotification = vi.fn();
+    let active = true;
+    vi.stubGlobal("navigator", { serviceWorker: { ready } });
+    const pending = showSafeNotification("Old account", {}, () => active);
+    active = false;
+    finishReady({ showNotification });
+    await expect(pending).resolves.toEqual({ ok: false, reason: "cancelled" });
+    expect(showNotification).not.toHaveBeenCalled();
+  });
   it("reports unsupported when the runtime has no Notification API", () => {
     vi.stubGlobal("window", {});
 

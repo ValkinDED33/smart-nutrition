@@ -1,6 +1,7 @@
 import { AssistantApiError, createId } from "../../lib/domain.mjs";
 import { callAiProvider } from "./providers/index.mjs";
 import { normalizeText } from "./ai.shared.mjs";
+import { assistantProfileMemoryView, loadCanonicalAssistantProfile, normalizeAssistantOnboardingContext, personalizedAssistantFollowUps, withCanonicalAssistantProfile } from "./assistantProfileContext.mjs";
 
 const assistantFollowUps = {
   day_status: ["protein_help", "water_help"],
@@ -576,16 +577,13 @@ const createContextualAssistantMemory = ({ currentUser, context, storedMemory })
     userId: currentUser.id,
     assistantName: context.assistantName,
     personality: normalizeAssistantPersonality(
-      storedMemory?.personality ?? incomingMemory.personality,
+      context.assistantPersonality,
       context.assistantPersonality
     ),
-    communicationStyle:
-      normalizeText(storedMemory?.communicationStyle, {
-        maxLength: 40,
-        fallback: context.communicationStyle,
-      }) || context.communicationStyle,
-    goals: toUniqueList(storedMemory?.goals, incomingMemory.goals, context.goal),
-    struggles: toUniqueList(storedMemory?.struggles, incomingMemory.struggles),
+    communicationStyle: context.communicationStyle,
+    goals: toUniqueList(context.goal, context.onboarding?.primaryGoalNote, context.onboarding?.goalSelections,
+      storedMemory?.goals?.filter((goal) => !["cut", "maintain", "bulk"].includes(goal) || goal === context.goal), incomingMemory.goals),
+    struggles: toUniqueList(context.onboarding?.mainFrictions?.filter((item) => item !== "unknown"), context.onboarding?.supportNote, storedMemory?.struggles, incomingMemory.struggles),
     habits: toUniqueList(
       storedMemory?.habits,
       incomingMemory.habits,
@@ -593,6 +591,7 @@ const createContextualAssistantMemory = ({ currentUser, context, storedMemory })
       context.waterConsumedMl > 0 ? "tracks_water" : null
     ),
     motivationTriggers: toUniqueList(
+      context.onboarding?.motivationStyles,
       storedMemory?.motivationTriggers,
       incomingMemory.motivationTriggers,
       context.motivation.level > 1 ? "progress_points" : null
@@ -607,6 +606,7 @@ const createContextualAssistantMemory = ({ currentUser, context, storedMemory })
       incomingMemory.recentProblems,
       recentProblems
     ),
+    favoriteFoods: toUniqueList(storedMemory?.favoriteFoods),
   };
 };
 
@@ -740,6 +740,7 @@ const normalizeContext = (payload, currentUser) => {
       ),
     },
     memory: normalizeIncomingAssistantMemory(record.memory, assistantPersonality),
+    onboarding: normalizeAssistantOnboardingContext(record.onboarding),
     promptContext: normalizePromptContext(record.promptContext, currentPath),
   };
 };
@@ -870,6 +871,7 @@ export const createAiService = ({
   aiRepository,
   assistantMemoryRepository = null,
   assistantAgent = null,
+  stateService = null,
   config,
 }) => {
   const configuredProviders = buildConfiguredProviderList(config);
@@ -1015,26 +1017,31 @@ export const createAiService = ({
   };
 
   const resolveAssistantMemory = async (currentUser, context) => {
-    let storedMemory = null;
-
     try {
-      storedMemory =
+      const storedMemory =
         (await assistantMemoryRepository?.findByUserId?.(currentUser.id)) ?? null;
+      return { ...createContextualAssistantMemory({ currentUser, context, storedMemory: storedMemory?.enabled === false ? null : storedMemory }),
+        historyCutoffAt: storedMemory?.historyCutoffAt ?? null };
     } catch {
-      storedMemory = null;
+      throw new AssistantApiError("ASSISTANT_MEMORY_UNAVAILABLE", "Saved assistant memory is unavailable.");
     }
+  };
 
-    const nextMemory = createContextualAssistantMemory({
-      currentUser,
-      context,
-      storedMemory,
-    });
-
+  const loadProfile = (user) => loadCanonicalAssistantProfile(stateService, user);
+  const memoryOperation = async (run) => {
     try {
-      return (await assistantMemoryRepository?.upsert?.(nextMemory)) ?? nextMemory;
-    } catch {
-      return nextMemory;
+      if (!assistantMemoryRepository) throw new Error("MEMORY_NOT_CONFIGURED");
+      return await run();
+    } catch (error) {
+      if (error instanceof AssistantApiError) throw error;
+      if (error?.code === "ASSISTANT_MEMORY_CONFLICT") throw new AssistantApiError(error.code, "Assistant memory changed. Refresh before editing.");
+      throw new AssistantApiError("ASSISTANT_MEMORY_UNAVAILABLE", "Saved assistant memory is unavailable.");
     }
+  };
+  const revisionFor = (input, user) => {
+    if (input?.expectedUserId !== undefined && input.expectedUserId !== user.id) throw new AssistantApiError("ASSISTANT_MEMORY_CONFLICT", "The protected account changed. Reopen memory before editing.");
+    if (!Number.isSafeInteger(input?.revision) || input.revision < 0) throw new AssistantApiError("INVALID_ASSISTANT_MEMORY", "A current memory revision is required.");
+    return input.revision;
   };
 
   const rejectAiRequest = async ({
@@ -1315,6 +1322,24 @@ export const createAiService = ({
   };
 
   return {
+    getMemory: (user) => memoryOperation(async () => ({
+      memory: await assistantMemoryRepository.findByUserId(user.id) ?? { userId: user.id, enabled: true, revision: 0, goals: [], struggles: [], habits: [], motivationTriggers: [], favoriteFoods: [], recentProblems: [], lastMood: null, updatedAt: null },
+      profileContext: assistantProfileMemoryView(await loadProfile(user)),
+    })),
+    replaceMemory: (user, input) => memoryOperation(async () => {
+      const revision = revisionFor(input, user), patch = {};
+      for (const field of ["goals", "struggles", "habits", "motivationTriggers", "favoriteFoods"]) {
+        if (input[field] === undefined) continue;
+        if (!Array.isArray(input[field]) || input[field].length > 16 || input[field].some((value) => typeof value !== "string" || value.length > 500 || value.includes("\u0000"))) throw new AssistantApiError("INVALID_ASSISTANT_MEMORY", "Check the memory entries.");
+        patch[field] = input[field];
+      }
+      if (input.enabled !== undefined) {
+        if (typeof input.enabled !== "boolean") throw new AssistantApiError("INVALID_ASSISTANT_MEMORY", "Check the memory setting.");
+        patch.enabled = input.enabled;
+      }
+      return { memory: await assistantMemoryRepository.replace(user.id, patch, revision) };
+    }),
+    forgetMemory: (user, input) => memoryOperation(async () => ({ memory: await assistantMemoryRepository.forget(user.id, revisionFor(input, user)) })),
     getConversationHistory: async (currentUser, limit = undefined) =>
       aiRepository.listConversationMessages(currentUser.id, getHistoryLimit(limit)),
 
@@ -1325,6 +1350,10 @@ export const createAiService = ({
     getRuntimeStatus,
 
     askQuestion: async (currentUser, payload) => {
+      const startedAtMs = Date.now();
+      // A pending reply must stay before a later memory edit/forget boundary.
+      const userMessageCreatedAt = new Date(startedAtMs - 1).toISOString();
+      const assistantMessageCreatedAt = new Date(startedAtMs).toISOString();
       const question = normalizeText(payload?.question, { maxLength: 800 });
 
       if (!question) {
@@ -1335,19 +1364,18 @@ export const createAiService = ({
       }
 
       const quickQuestionId = normalizeQuickQuestionId(payload?.quickQuestionId);
-      const context = normalizeContext(payload?.context, currentUser);
+      const canonicalProfile = await loadProfile(currentUser);
+      const context = normalizeContext(withCanonicalAssistantProfile(payload?.context, canonicalProfile, currentUser), currentUser);
 
       const agentResult = await assistantAgent?.run?.({
         user: currentUser,
         message: question,
         quickQuestionId,
         context,
+        canonicalProfile,
       });
 
       if (agentResult?.handled) {
-        const userMessageCreatedAt = new Date().toISOString();
-        const assistantMessageCreatedAt = new Date(Date.now() + 1).toISOString();
-
         await aiRepository.insertConversationMessage({
           id: createId("assistant-msg"),
           userId: currentUser.id,
@@ -1405,10 +1433,11 @@ export const createAiService = ({
       }
 
       context.memory = await resolveAssistantMemory(currentUser, context);
-      const history = await aiRepository.listConversationMessages(
+      const storedHistory = await aiRepository.listConversationMessages(
         currentUser.id,
         config.assistantMemoryMessageLimit
       );
+      const history = context.memory.historyCutoffAt ? storedHistory.filter((message) => Date.parse(message.createdAt) > Date.parse(context.memory.historyCutoffAt)) : storedHistory;
       const promptTokens = estimatePromptTokens({
         question,
         quickQuestionId,
@@ -1442,9 +1471,6 @@ export const createAiService = ({
       }
 
       const completionTokens = estimateTokens(aiReply.text);
-      const userMessageCreatedAt = new Date().toISOString();
-      const assistantMessageCreatedAt = new Date(Date.now() + 1).toISOString();
-
       await aiRepository.insertConversationMessage({
         id: createId("assistant-msg"),
         userId: currentUser.id,
@@ -1475,9 +1501,9 @@ export const createAiService = ({
         mode: "remote-cloud",
         providerId: aiReply.provider.id,
         providerLabel: aiReply.provider.label,
-        followUpQuestionIds: quickQuestionId
+        followUpQuestionIds: personalizedAssistantFollowUps(quickQuestionId
           ? assistantFollowUps[quickQuestionId]
-          : ["day_status", "protein_help", "water_help"],
+          : ["day_status", "protein_help", "water_help"], context.onboarding),
       };
     },
   };

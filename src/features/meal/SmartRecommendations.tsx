@@ -1,4 +1,6 @@
-import { useMemo } from "react";
+import { useEffect, useMemo } from "react";
+import { Link } from "react-router-dom";
+import { ArrowUpRight, BookOpen } from "lucide-react";
 import { useDispatch, useSelector } from "react-redux";
 import { useQueries } from "@tanstack/react-query";
 import {
@@ -29,6 +31,8 @@ import { buildDailyContext } from "@domain/meal/dailyContext";
 import { buildAssistantPersonalizationPlan } from "@core/assistant/personalizationPlan";
 import { searchProducts } from "../../shared/api/products";
 import { useMealActionFeedback } from "./useMealActionFeedback";
+import { trackRuntimeEvent } from "@integration/runtime/analyticsEvent";
+import { getFridgeRecipeSuggestions } from "../fridge/fridgeRecipeModel";
 
 const EGGS_QUERY = "eggs";
 const GREEK_YOGURT_QUERY = "greek yogurt";
@@ -44,6 +48,8 @@ const MOBILE_RECOMMENDATION_RAIL = {
 
 const recommendationCopy = {
   uk: {
+    fridgeAction: "Рецепти з мого холодильника",
+    fridgeReason: "Є рецепти зі збереженими інгредієнтами, що відповідають вашим харчовим уподобанням.",
     priority: "Пріоритет",
     onTrack: "У нормі",
     insight: "Підказка",
@@ -100,6 +106,8 @@ const recommendationCopy = {
     retry: "Спробувати ще раз",
   },
   pl: {
+    fridgeAction: "Przepisy z mojej lodówki",
+    fridgeReason: "Są przepisy z zapisanymi składnikami zgodne z Twoimi preferencjami żywieniowymi.",
     priority: "Priorytet",
     onTrack: "W normie",
     insight: "Wskazówka",
@@ -156,6 +164,8 @@ const recommendationCopy = {
     retry: "Spróbuj ponownie",
   },
   en: {
+    fridgeAction: "Recipes from my fridge",
+    fridgeReason: "Some recipes use your saved ingredients and match your food preferences.",
     priority: "Priority",
     onTrack: "On track",
     insight: "Insight",
@@ -353,6 +363,7 @@ export const SmartRecommendations = () => {
   const meal = useSelector((state: RootState) => state.meal);
   const profile = useSelector((state: RootState) => state.profile);
   const water = useSelector((state: RootState) => state.water);
+  const fridgeItems = useSelector((state: RootState) => state.fridge.items);
   const items = useSelector(selectMealItems);
   const { appLanguage, t } = useLanguage();
   const copy = getRecommendationCopy(appLanguage);
@@ -409,6 +420,7 @@ export const SmartRecommendations = () => {
         dailyCalories: profile.dailyCalories,
         macroTargets,
         waterConsumedMl: water.consumedMl,
+        waterLastLoggedOn: water.lastLoggedOn,
         waterTargetMl: water.dailyWaterGoal,
       }),
     [
@@ -416,12 +428,26 @@ export const SmartRecommendations = () => {
       macroTargets,
       profile.dailyCalories,
       water.consumedMl,
+      water.lastLoggedOn,
       water.dailyWaterGoal,
     ],
   );
   const todayKey = getLocalDateKey(new Date());
   const todayTotals = dailyContext.today;
-  const suggestedMealLabel = t(`mealType.${dailyContext.suggestedMealType}`);
+  const personalization = buildAssistantPersonalizationPlan(profile.assistant.onboarding, appLanguage, { context: dailyContext });
+  const nextStep = personalization.nextStep;
+  useEffect(() => { trackRuntimeEvent("feature_opened", { feature: "recommendations" }); }, []);
+  const saveRecommendation = async (kind: "recipe" | "product", action: () => Promise<unknown>) => {
+    trackRuntimeEvent("recommendation_selected", { surface: "recommendations", actionId: kind });
+    try {
+      const confirmed = await action();
+      trackRuntimeEvent("recommendation_result", { surface: "recommendations", actionId: kind, outcome: "confirmed" });
+      return confirmed;
+    } catch (error) {
+      trackRuntimeEvent("recommendation_result", { surface: "recommendations", actionId: kind, outcome: "failed" });
+      throw error;
+    }
+  };
   const preferences = useMemo(
     () => ({
       dietStyle: profile.dietStyle,
@@ -436,6 +462,14 @@ export const SmartRecommendations = () => {
       profile.excludedIngredients,
     ],
   );
+  const fridgeSuggestions = useMemo(
+    () => getFridgeRecipeSuggestions(fridgeItems, dailyContext.suggestedMealType, preferences),
+    [fridgeItems, dailyContext.suggestedMealType, preferences],
+  );
+  const useFridgeRecipe = nextStep?.id === "recipe" && fridgeSuggestions.length > 0;
+  const nextStepHref = useFridgeRecipe
+    ? `/recipes?section=fridge&mealType=${dailyContext.suggestedMealType}`
+    : nextStep?.href ?? "/recipes?section=recipes";
   const recommendationProductRequests = useMemo(
     () => getRecommendationProductRequests(preferences, profile.goal),
     [preferences, profile.goal],
@@ -467,15 +501,7 @@ export const SmartRecommendations = () => {
     const weekKeys = Array.from({ length: 7 }, (_, index) =>
       getLocalDateKey(addDays(new Date(), -index)),
     );
-    const weeklyEntries = items.filter((item) =>
-      weekKeys.includes(getLocalDateKey(item.eatenAt)),
-    );
-    const weekCalories =
-      weeklyEntries.reduce(
-        (sum, item) =>
-          sum + (item.product.nutrients.calories * item.quantity) / 100,
-        0,
-      ) / 7;
+    const weekCalories = dailyContext.week.averageCalories;
     const preferredProteinProducts = proteinProducts;
     const proteinFoods = preferredProteinProducts
       .map((product) => product.name)
@@ -500,29 +526,8 @@ export const SmartRecommendations = () => {
       actionQuantity?: number;
       actionRecipe?: (typeof recipes)[number];
     }> = [];
-    const personalization = buildAssistantPersonalizationPlan(
-      profile.assistant.onboarding,
-      appLanguage,
-    );
-
-    next.push({
-      priority: 98,
-      tone: dailyContext.nudgeTone === "direct" ? "warning" : "info",
-      title: copy.todayFitTitle,
-      detail: copy.todayFitDetail(suggestedMealLabel),
-    });
-
-    next.push({
-      priority: 99,
-      tone: dailyContext.nudgeTone === "direct" ? "warning" : "info",
-      title: copy.personalFocusTitle(personalization.frictionLabel),
-      detail: copy.personalFocusDetail(
-        personalization.motivationLabel,
-        personalization.recommendationHint,
-      ),
-    });
-
-    if (todayTotals.protein < proteinTarget * 0.75) {
+    const canSuggestAddition = todayEntries.length >= 2 && dailyContext.primaryFocus !== "calories_high";
+    if (canSuggestAddition && todayTotals.protein < proteinTarget * 0.75) {
       const gap = Math.max(proteinTarget - todayTotals.protein, 0);
       const primaryProteinProduct = preferredProteinProducts[0];
       const actionQuantity = getActionQuantity(
@@ -553,7 +558,7 @@ export const SmartRecommendations = () => {
       });
     }
 
-    if (todayTotals.fiber < fiberTarget * 0.7) {
+    if (canSuggestAddition && todayTotals.fiber < fiberTarget * 0.7) {
       const fiberProduct = fiberProducts[0];
       const actionQuantity = getActionQuantity(
         fiberProduct,
@@ -600,9 +605,9 @@ export const SmartRecommendations = () => {
           Math.abs(right.calories - recipeTargetCalories),
       )[0];
 
-    if (recipeCandidate && dailyContext.gaps.calories >= 250) {
+    if (canSuggestAddition && recipeCandidate && dailyContext.gaps.calories >= 250) {
       next.push({
-        priority: 88,
+        priority: nextStep?.id === "recipe" ? 105 : 88,
         tone: "info",
         title: copy.recipePromptTitle(recipeCandidate.calories),
         detail: copy.recipePromptDetail(recipeCandidate.title),
@@ -611,23 +616,7 @@ export const SmartRecommendations = () => {
       });
     }
 
-    if (profile.goal === "cut" && todayTotals.calories > dailyCalories + 150) {
-      const leanProduct = preferredProteinProducts[0];
-
-      next.push({
-        priority: 95,
-        tone: "warning",
-        title: copy.cutCorrectionTitle(todayTotals.calories - dailyCalories),
-        detail: copy.cutCorrectionDetail,
-        actionLabel: leanProduct
-          ? copy.addAction(120, leanProduct.unit, leanProduct.name)
-          : undefined,
-        actionProduct: leanProduct,
-        actionQuantity: leanProduct ? 120 : undefined,
-      });
-    }
-
-    if (profile.goal === "bulk" && todayTotals.calories < dailyCalories - 250) {
+    if (canSuggestAddition && profile.goal === "bulk" && todayTotals.calories < dailyCalories - 250) {
       const denseSnack = denseSnackProducts[0];
       const actionQuantity = getActionQuantity(
         denseSnack,
@@ -653,7 +642,7 @@ export const SmartRecommendations = () => {
       });
     }
 
-    if (Math.abs(weekCalories - dailyCalories) > 180) {
+    if (loggedDays >= 4 && Math.abs(weekCalories - dailyCalories) > 180) {
       next.push({
         priority: 70,
         tone: "info",
@@ -710,7 +699,6 @@ export const SmartRecommendations = () => {
       .sort((left, right) => right.priority - left.priority)
       .slice(0, 4);
   }, [
-    appLanguage,
     copy,
     dailyContext,
     denseSnackProducts,
@@ -719,7 +707,6 @@ export const SmartRecommendations = () => {
     macroTargets.protein,
     preferences,
     profile.adaptiveMode,
-    profile.assistant.onboarding,
     profile.dailyCalories,
     profile.goal,
     proteinProducts,
@@ -727,24 +714,31 @@ export const SmartRecommendations = () => {
     todayTotals.calories,
     todayTotals.fiber,
     todayTotals.protein,
-    suggestedMealLabel,
+    nextStep?.id,
     user,
   ]);
 
   return (
-    <Paper
-      elevation={0}
+    <Box
       sx={{
         p: { xs: 1.4, md: 3 },
-        borderRadius: 1,
-        border: "1px solid var(--sn-border-soft)",
-        backgroundColor: "var(--sn-surface-glass)",
       }}
     >
       <Stack spacing={{ xs: 1.1, md: 1.4 }}>
         <Typography component="h2" variant="h6" sx={{ fontWeight: 800 }}>
           {t("recommendations.title")}
         </Typography>
+        {nextStep && <Stack spacing={1} data-recommendation-next-step={nextStep.id} sx={{ pb: 1.5, borderBottom: "1px solid var(--sn-border-soft)" }}>
+          <Typography variant="body2" color="text.secondary">{useFridgeRecipe ? copy.fridgeReason : nextStep.reason} {personalization.actionHint}</Typography>
+          <Stack direction="row" gap={1} flexWrap="wrap">
+            <Button component={Link} to={nextStepHref} data-recommendation-fridge={useFridgeRecipe || undefined} variant="contained" endIcon={<ArrowUpRight size={16} />} sx={{ maxWidth: "100%", whiteSpace: "normal" }}
+              onClick={() => trackRuntimeEvent("recommendation_selected", { surface: "recommendations", actionId: useFridgeRecipe ? "fridge" : nextStep.id })}>{useFridgeRecipe ? copy.fridgeAction : nextStep.label}</Button>
+            <Button component={Link} to={nextStep.learningHref} startIcon={<BookOpen size={16} />}
+              onClick={() => trackRuntimeEvent("recommendation_selected", { surface: "recommendations", actionId: "learning" })}>
+              {appLanguage === "pl" ? "Dlaczego ten krok?" : appLanguage === "en" ? "Why this step?" : "Чому цей крок?"}
+            </Button>
+          </Stack>
+        </Stack>}
         {mealActionNotice ? (
           <Alert
             severity={mealActionNotice.severity}
@@ -825,7 +819,7 @@ export const SmartRecommendations = () => {
                     </Stack>
                     <Typography
                       color="text.secondary"
-                      sx={{ display: { xs: "none", sm: "block" } }}
+                      variant="body2"
                     >
                       {recommendation.detail}
                     </Typography>
@@ -866,11 +860,11 @@ export const SmartRecommendations = () => {
                                 actionId: `recommendation-recipe-${recommendation.actionRecipe.id}`,
                                 kind: "add",
                                 action: () =>
-                                  addMealEntriesToCloud(
+                                  saveRecommendation("recipe", () => addMealEntriesToCloud(
                                     dispatch,
                                     meal,
                                     entries,
-                                  ),
+                                  )),
                               });
                               return;
                             }
@@ -888,7 +882,7 @@ export const SmartRecommendations = () => {
                               actionId: `recommendation-product-${recommendation.actionProduct!.id}`,
                               kind: "add",
                               action: () =>
-                                addMealEntriesToCloud(dispatch, meal, [entry]),
+                                saveRecommendation("product", () => addMealEntriesToCloud(dispatch, meal, [entry])),
                             });
                           }}
                         >
@@ -902,6 +896,6 @@ export const SmartRecommendations = () => {
           </Box>
         )}
       </Stack>
-    </Paper>
+    </Box>
   );
 };

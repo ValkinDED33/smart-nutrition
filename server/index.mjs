@@ -31,6 +31,7 @@ import {
 } from "./routes/clientError.routes.mjs";
 import { createHealthController } from "./routes/health.routes.mjs";
 import { createPartnerController } from "./routes/partner.routes.mjs";
+import { createCommunityController } from "./routes/community.routes.mjs";
 import { createReminderController } from "./routes/reminder.routes.mjs";
 import { createTelegramController } from "./routes/telegram.routes.mjs";
 import { createAiService } from "./services/ai/ai.service.mjs";
@@ -43,6 +44,7 @@ import { createPartnerService } from "./services/partnerService.mjs";
 import { createProductLookupService } from "./services/productLookupService.mjs";
 import { createReminderService } from "./services/reminderService.mjs";
 import { createStateService } from "./services/stateService.mjs";
+import { createCommunityService } from "./services/communityService.mjs";
 import { createTelegramPhotoIntakeService } from "./services/telegramPhotoIntakeService.mjs";
 import { createTelegramService } from "./services/telegramService.mjs";
 import { createStorage } from "./storage/index.mjs";
@@ -89,6 +91,7 @@ const keepAliveRuntime = createKeepAliveRuntime({
 const storage = await createStorage(serverConfig);
 const requestDiagnostics = createRequestDiagnostics();
 const assistantMemoryRepository = await createAssistantMemoryRepository({
+  storage,
   dataDir: serverConfig.dataDir,
 });
 const primaryAiRepository = createAiRepository(storage);
@@ -122,6 +125,8 @@ const productLookupService = createProductLookupService({
 });
 const authService = createAuthService({
   authRepository,
+  communityRepository: storage.communityModeration,
+  assistantMemoryRepository,
   stateRepository,
   emailService,
   brevoService,
@@ -129,6 +134,7 @@ const authService = createAuthService({
 });
 const platformService = createPlatformService({
   platformRepository,
+  communityModeration: storage.communityModeration,
   productLookupService,
   config: serverConfig,
   cacheRepository: redisCache,
@@ -145,6 +151,7 @@ const assistantAgent = createAssistantAgentService({
 });
 const aiService = createAiService({
   aiRepository,
+  stateService,
   assistantMemoryRepository,
   assistantAgent,
   config: serverConfig,
@@ -193,6 +200,7 @@ const {
   consumeRateLimit,
   consumeAiRateLimit,
   consumeAuthRateLimit,
+  consumeCommunityRateLimit,
   isAiMutationRoute,
 } = createRateLimiters({
   redisCache,
@@ -268,7 +276,6 @@ const authController = createAuthController({
 });
 const accountController = createAccountController({
   authService,
-  clearAuthCookies,
 });
 const telegramController = createTelegramController({
   telegramService,
@@ -287,6 +294,10 @@ const reminderController = createReminderController({
   reminderService,
   bodyLimitBytes: serverConfig.bodyLimitBytes,
 });
+const communityController = createCommunityController({
+    communityService: createCommunityService({ communityRepository: storage.community, archiveRepository: storage.communityModeration }),
+  bodyLimitBytes: serverConfig.bodyLimitBytes,
+});
 const publicApiRouter = createApiRouter({
   healthController,
   clientErrorController,
@@ -299,6 +310,7 @@ const apiRouter = createApiRouter({
   accountController,
   telegramController,
   partnerController,
+  communityController,
   reminderController,
   stateController,
   aiController,
@@ -432,6 +444,13 @@ const routeRequest = async (request, response) => {
 
     if (pathname !== "/api/health" && pathname !== "/api/ready" && !auth) {
       sendError(response, 401, "INVALID_CREDENTIALS", "Session expired.");
+      return;
+    }
+
+    const communityLimit = auth ? await consumeCommunityRateLimit(auth.user.id, pathname, request.method) : null;
+    if (communityLimit && !communityLimit.allowed) {
+      response.setHeader("Retry-After", String(Math.ceil((communityLimit.resetAt - Date.now()) / 1000)));
+      sendError(response, 429, "COMMUNITY_RATE_LIMITED", "Too many community requests. Try again later.");
       return;
     }
 

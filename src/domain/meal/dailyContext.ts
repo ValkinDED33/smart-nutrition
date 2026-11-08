@@ -294,6 +294,7 @@ export const buildDailyContext = ({
   dailyCalories,
   macroTargets,
   waterConsumedMl,
+  waterLastLoggedOn,
   waterTargetMl,
   now = new Date(),
   fiberTarget = DEFAULT_FIBER_TARGET,
@@ -302,6 +303,7 @@ export const buildDailyContext = ({
   dailyCalories: number;
   macroTargets: MacroTargets;
   waterConsumedMl: number;
+  waterLastLoggedOn?: string | null;
   waterTargetMl: number;
   now?: Date;
   fiberTarget?: number;
@@ -312,6 +314,7 @@ export const buildDailyContext = ({
   const entriesByDay = new Map<string, MealEntry[]>(
     dayKeys.map((dayKey) => [dayKey, []])
   );
+  const waterTodayMl = waterLastLoggedOn === undefined || waterLastLoggedOn === dayKeys[0] ? waterConsumedMl : 0;
 
   items.forEach((entry) => {
     const dayKey = getLocalDateKey(entry.eatenAt);
@@ -341,7 +344,7 @@ export const buildDailyContext = ({
     fat: Math.max(targets.fat - today.fat, 0),
     carbs: Math.max(targets.carbs - today.carbs, 0),
     fiber: Math.max(targets.fiber - today.fiber, 0),
-    waterMl: Math.max(targets.waterMl - waterConsumedMl, 0),
+    waterMl: Math.max(targets.waterMl - waterTodayMl, 0),
   };
   const progress: DailyContext["progress"] = {
     calories: calculateProgress(today.calories, targets.calories),
@@ -349,7 +352,7 @@ export const buildDailyContext = ({
     fat: calculateProgress(today.fat, targets.fat),
     carbs: calculateProgress(today.carbs, targets.carbs),
     fiber: calculateProgress(today.fiber, targets.fiber),
-    water: calculateProgress(waterConsumedMl, targets.waterMl),
+    water: calculateProgress(waterTodayMl, targets.waterMl),
   };
   const patterns = buildPatterns({
     items,

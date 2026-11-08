@@ -58,6 +58,28 @@ export const createRateLimiters = ({ redisCache, serverConfig, getClientAddress 
       }),
     ])
   );
+  const communityLimiters = new Map([
+    ["search", { points: 30, duration: 60 }],
+    ["requests", { points: 10, duration: 60 }],
+    ["reports", { points: 5, duration: 60 }],
+    ["writes", { points: 60, duration: 60 }],
+  ].map(([name, options]) => [name, createRateLimiter({ keyPrefix: `smart-nutrition-community-${name}`, ...options })]));
+
+  const consumeCommunityRateLimit = async (userId, pathname, method) => {
+    if (!pathname.startsWith("/api/community/")) return null;
+    const group = pathname === "/api/community/people" ? "search"
+      : method === "GET" ? null
+      : pathname === "/api/community/requests" ? "requests"
+      : pathname === "/api/community/reports" ? "reports" : "writes";
+    const limiter = group ? communityLimiters.get(group) : null;
+    if (!limiter) return null;
+    try {
+      const result = await limiter.consume(userId);
+      return { allowed: true, remaining: Math.max(result.remainingPoints, 0), resetAt: Date.now() + result.msBeforeNext };
+    } catch (result) {
+      return { allowed: false, remaining: 0, resetAt: Date.now() + Number(result?.msBeforeNext ?? 60_000) };
+    }
+  };
 
   const consumeRateLimit = async (request) => {
     const clientAddress = getClientAddress(request);
@@ -138,6 +160,7 @@ export const createRateLimiters = ({ redisCache, serverConfig, getClientAddress 
     consumeRateLimit,
     consumeAiRateLimit,
     consumeAuthRateLimit,
+    consumeCommunityRateLimit,
     isAiMutationRoute,
   };
 };

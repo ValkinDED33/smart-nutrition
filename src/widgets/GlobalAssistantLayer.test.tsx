@@ -175,6 +175,11 @@ describe("GlobalAssistantLayer", () => {
     expect(resolveModel("/progress").isVisibleOnAuthenticatedRoute).toBe(true);
   });
 
+  it("does not cover the composer in private community conversations", () => {
+    expect(shouldHideAssistantLayer("/community")).toBe(true);
+    expect(shouldHideAssistantLayer("/dashboard")).toBe(false);
+  });
+
   it("resolves meals area and action from the assistant manifest", () => {
     const model = resolveModel(MEALS_ROUTE);
 

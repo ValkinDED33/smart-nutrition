@@ -14,6 +14,7 @@ const createPlatformFixture = ({ productLookupService = null } = {}) => {
   const platformRepository = {
     listCatalogProducts: vi.fn(() => []),
     listAuditLogs: vi.fn(() => []),
+    listContentReportLogs: vi.fn(() => []),
     listUsers: vi.fn(() => [targetUser]),
     findUserById: vi.fn(() => targetUser),
     updateUserRole: vi.fn(({ role }) => {
@@ -344,7 +345,8 @@ describe("platformService", () => {
 
   it("lets helpers review content reports without catalog moderation access", async () => {
     const { platformRepository, service } = createPlatformFixture();
-    platformRepository.listAuditLogs.mockResolvedValue([
+    platformRepository.findUserById.mockResolvedValue(helper);
+    platformRepository.listContentReportLogs.mockResolvedValue([
       {
         id: "report-1",
         actorUserId: "user-1",
@@ -360,7 +362,7 @@ describe("platformService", () => {
       },
     ]);
 
-    await expect(service.listContentReports(helper)).resolves.toHaveLength(1);
+    await expect(service.listContentReportsPage(helper)).resolves.toMatchObject({ items: [expect.objectContaining({ id: "report-1" })], canReviewCommunity: false });
     await expect(service.listModerationQueue(helper)).rejects.toMatchObject({
       code: "FORBIDDEN",
     });

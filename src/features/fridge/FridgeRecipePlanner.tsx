@@ -20,11 +20,12 @@ import {
 import type { AppDispatch, RootState } from "../../app/store";
 import type { MealType } from "@domain/meal/types";
 import type { Product } from "@domain/products/types";
-import type { CommunityPost } from "../../shared/types/community";
 import { selectInputValue } from "../../shared/lib/inputSelection";
 import { useLanguage } from "../../shared/language";
 import { searchProducts } from "../../shared/api/products";
 import { recipes } from "@domain/meal/recipes";
+import { recipeMatchesPreferences } from "@domain/user/preferences";
+import { getFridgeRecipeSuggestions } from "./fridgeRecipeModel";
 import { addMealEntriesToCloud } from "../meal/mealCloudSync";
 import { selectSavedProducts } from "../meal/selectors";
 import {
@@ -47,7 +48,7 @@ const fridgeCopy = {
   uk: {
     title: "Що є в холодильнику",
     subtitle:
-      "Додайте продукти, які вже є вдома, і система запропонує рецепти з бази та спільноти.",
+      "Рецепти з наявними інгредієнтами та з урахуванням ваших харчових уподобань.",
     search: "Додати продукт у холодильник",
     searchHint: "Почніть вводити назву продукту",
     quickAdd: "Швидке додавання",
@@ -56,10 +57,9 @@ const fridgeCopy = {
     quantity: "Кількість",
     suggestions: "Що можна приготувати",
     noSuggestions:
-      "Поки що замало збігів. Додайте ще один білок, овоч або базовий гарнір.",
+      "Немає рецептів зі збігами для цього прийому їжі та ваших харчових уподобань.",
     fromLibrary: "База",
-    fromCommunity: "Спільнота",
-    coverage: "Покриття",
+    coverage: "Збіг інгредієнтів",
     missing: "Ще потрібні",
     cookNow: "Додати як прийом їжі",
     remove: "Видалити",
@@ -71,13 +71,11 @@ const fridgeCopy = {
     mealAdded: "Рецепт додано в щоденник, холодильник оновлено.",
     mealAddedFridgeFailed:
       "Рецепт додано в щоденник, але холодильник не оновився. Повторіть зміну складу вручну.",
-    communityRecipeInfo:
-      "Рецепт зі спільноти показує склад і відсутні інгредієнти. Додавання в щоденник доступне для рецептів із бази.",
   },
   pl: {
     title: "Co jest w lodówce",
     subtitle:
-      "Dodaj produkty, które już masz w domu, a system podpowie przepisy z bazy i społeczności.",
+      "Przepisy z posiadanymi składnikami, z uwzględnieniem preferencji żywieniowych.",
     search: "Dodaj produkt do lodówki",
     searchHint: "Zacznij wpisywać nazwę produktu",
     quickAdd: "Szybkie dodawanie",
@@ -86,10 +84,9 @@ const fridgeCopy = {
     quantity: "Ilość",
     suggestions: "Co możesz ugotować",
     noSuggestions:
-      "Na razie jest za mało dopasowań. Dodaj jeszcze jedno źródło białka, warzywo lub bazowy dodatek.",
+      "Brak dopasowanych przepisów dla tego posiłku i Twoich preferencji żywieniowych.",
     fromLibrary: "Baza",
-    fromCommunity: "Społeczność",
-    coverage: "Dopasowanie",
+    coverage: "Zgodność składników",
     missing: "Brakuje jeszcze",
     cookNow: "Dodaj jako posiłek",
     remove: "Usuń",
@@ -102,13 +99,11 @@ const fridgeCopy = {
     mealAdded: "Przepis dodany do dziennika, lodówka zaktualizowana.",
     mealAddedFridgeFailed:
       "Przepis dodany do dziennika, ale lodówka nie została zaktualizowana. Popraw stan ręcznie.",
-    communityRecipeInfo:
-      "Przepis społeczności pokazuje skład i brakujące produkty. Dodanie do dziennika jest dostępne dla przepisów z bazy.",
   },
   en: {
     title: "What is in the fridge",
     subtitle:
-      "Add products you already have at home, and the system will suggest recipes from the library and community.",
+      "Recipes using ingredients you have, filtered by your food preferences.",
     search: "Add product to fridge",
     searchHint: "Start typing a product name",
     quickAdd: "Quick add",
@@ -117,10 +112,9 @@ const fridgeCopy = {
     quantity: "Quantity",
     suggestions: "What you can cook",
     noSuggestions:
-      "Not enough matches yet. Add one more protein, vegetable, or base side.",
+      "No matching recipes for this meal and your food preferences.",
     fromLibrary: "Library",
-    fromCommunity: "Community",
-    coverage: "Coverage",
+    coverage: "Ingredient match",
     missing: "Still needed",
     cookNow: "Add as meal",
     remove: "Remove",
@@ -132,57 +126,8 @@ const fridgeCopy = {
     mealAdded: "Recipe added to the diary and fridge updated.",
     mealAddedFridgeFailed:
       "Recipe was added to the diary, but the fridge was not updated. Adjust the fridge manually.",
-    communityRecipeInfo:
-      "Community recipes show ingredients and missing items. Diary add is available for library recipes.",
   },
 } as const;
-
-const normalizeToken = (value: string) =>
-  value
-    .trim()
-    .toLowerCase()
-    .normalize("NFD")
-    .replace(/\p{Diacritic}/gu, "");
-
-type RecipeSuggestion = {
-  id: string;
-  title: string;
-  source: "library" | "community";
-  description: string;
-  missingIngredients: string[];
-  coverage: number;
-  recipeId?: string;
-};
-
-const getCommunityRecipeSuggestions = (
-  posts: CommunityPost[],
-  pantryTokens: string[],
-) =>
-  posts
-    .filter((post) => post.type === "recipe" && post.ingredients.length > 0)
-    .map<RecipeSuggestion | null>((post) => {
-      const matchedIngredients = post.ingredients.filter((ingredient) =>
-        pantryTokens.includes(normalizeToken(ingredient)),
-      );
-      const missingIngredients = post.ingredients.filter(
-        (ingredient) => !pantryTokens.includes(normalizeToken(ingredient)),
-      );
-
-      if (matchedIngredients.length === 0) {
-        return null;
-      }
-
-      return {
-        id: post.id,
-        title: post.title,
-        source: "community",
-        description: post.body,
-        missingIngredients,
-        coverage:
-          matchedIngredients.length / Math.max(post.ingredients.length, 1),
-      };
-    })
-    .filter(Boolean) as RecipeSuggestion[];
 
 interface Props {
   mealType: MealType;
@@ -194,9 +139,7 @@ export const FridgeRecipePlanner = ({ mealType }: Props) => {
   const fridge = useSelector((state: RootState) => state.fridge);
   const fridgeItems = useSelector((state: RootState) => state.fridge.items);
   const savedProducts = useSelector(selectSavedProducts);
-  const communityPosts = useSelector(
-    (state: RootState) => state.community.posts,
-  );
+  const preferences = useSelector((state: RootState) => state.profile);
   const { appLanguage } = useLanguage();
   const copy =
     appLanguage === "uk"
@@ -255,48 +198,11 @@ export const FridgeRecipePlanner = ({ mealType }: Props) => {
     };
   }, [deferredQuery]);
 
-  const pantryTokens = useMemo(
-    () => fridgeItems.map((item) => normalizeToken(item.product.name)),
-    [fridgeItems],
-  );
   const displayedResults = deferredQuery.trim() ? results : [];
-
-  const suggestions = useMemo(() => {
-    const librarySuggestions = recipes
-      .filter((recipe) => recipe.mealType === mealType)
-      .map<RecipeSuggestion | null>((recipe) => {
-        const matchedCount = recipe.ingredients.filter((ingredient) =>
-          pantryTokens.includes(normalizeToken(ingredient.product.name)),
-        ).length;
-        const missingIngredients = recipe.ingredients
-          .map((ingredient) => ingredient.product.name)
-          .filter(
-            (ingredient) => !pantryTokens.includes(normalizeToken(ingredient)),
-          );
-
-        if (matchedCount === 0) {
-          return null;
-        }
-
-        return {
-          id: recipe.id,
-          title: recipe.title,
-          source: "library",
-          description: recipe.description,
-          missingIngredients,
-          coverage: matchedCount / recipe.ingredients.length,
-          recipeId: recipe.id,
-        };
-      })
-      .filter(Boolean) as RecipeSuggestion[];
-
-    return [
-      ...librarySuggestions,
-      ...getCommunityRecipeSuggestions(communityPosts, pantryTokens),
-    ]
-      .sort((left, right) => right.coverage - left.coverage)
-      .slice(0, 5);
-  }, [communityPosts, mealType, pantryTokens]);
+  const suggestions = useMemo(
+    () => getFridgeRecipeSuggestions(fridgeItems, mealType, preferences),
+    [fridgeItems, mealType, preferences],
+  );
 
   const createRecipeEntryId = () => {
     recipeEntrySequenceRef.current += 1;
@@ -310,7 +216,7 @@ export const FridgeRecipePlanner = ({ mealType }: Props) => {
   const handleCookRecipe = async (recipeId: string) => {
     const recipe = recipes.find((item) => item.id === recipeId);
 
-    if (!recipe) {
+    if (!recipe || !recipeMatchesPreferences(recipe, preferences)) {
       return;
     }
 
@@ -664,14 +570,8 @@ export const FridgeRecipePlanner = ({ mealType }: Props) => {
                         flexWrap="wrap"
                       >
                         <Chip
-                          label={
-                            item.source === "library"
-                              ? copy.fromLibrary
-                              : copy.fromCommunity
-                          }
-                          color={
-                            item.source === "library" ? "success" : "default"
-                          }
+                          label={copy.fromLibrary}
+                          color="success"
                           size="small"
                         />
                         <Chip
@@ -706,7 +606,7 @@ export const FridgeRecipePlanner = ({ mealType }: Props) => {
                             savingFridgeAction === `cook-${item.recipeId}`
                           }
                           onClick={() => {
-                            void handleCookRecipe(item.recipeId!);
+                            void handleCookRecipe(item.recipeId);
                           }}
                           sx={{
                             alignSelf: "flex-start",
@@ -716,11 +616,6 @@ export const FridgeRecipePlanner = ({ mealType }: Props) => {
                         >
                           {copy.cookNow}
                         </Button>
-                      )}
-                      {!item.recipeId && (
-                        <Alert severity="info">
-                          {copy.communityRecipeInfo}
-                        </Alert>
                       )}
                     </Stack>
                   </Paper>

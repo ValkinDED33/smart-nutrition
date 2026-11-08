@@ -41,6 +41,7 @@ export interface AccountBackupSummary {
 }
 
 export interface AccountBackupPayload extends AccountBackupSummary {
+  userId: string;
   payload: unknown;
 }
 
@@ -50,6 +51,9 @@ export interface AccountExportPayload {
   user: User;
   snapshot: AppSnapshot | null;
   backups: AccountBackupSummary[];
+  assistantMemory?: unknown;
+  community?: unknown;
+  companionProgress?: unknown;
 }
 
 export interface PasswordResetRequestResult {
@@ -139,7 +143,7 @@ export interface AuthProvider {
     timeoutMs?: number;
   }) => Promise<AuthResponse | null>;
   logout: () => Promise<void>;
-  logoutEverywhere: () => Promise<void>;
+  logoutEverywhere: (expectedUserId: string, signal?: AbortSignal) => Promise<void>;
   updateStoredProfile: (user: User) => Promise<User>;
   register: (payload: RegisterPayload) => Promise<RegistrationResult>;
   checkRegistrationAvailability: (payload: {
@@ -153,6 +157,6 @@ export interface AuthProvider {
   login: (email: string, password: string) => Promise<AuthResponse>;
   requestPasswordReset: (email: string) => Promise<PasswordResetRequestResult>;
   resetPassword: (token: string, password: string) => Promise<PasswordResetResult>;
-  deleteAccount: (email: string) => Promise<void>;
+  deleteAccount: (email: string, expectedUserId: string, signal?: AbortSignal) => Promise<void>;
   getRuntimeInfo: () => AuthRuntimeInfo;
 }

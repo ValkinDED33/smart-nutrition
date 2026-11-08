@@ -2,6 +2,7 @@ import { buildAgentReply } from "./agent.actions.mjs";
 import { detectAgentIntent } from "./agent.intents.mjs";
 import { buildAgentMemoryPatch, mergeAgentMemoryPatch } from "./agent.memory.mjs";
 import { createAgentTools } from "./agent.tools.mjs";
+import { loadCanonicalAssistantProfile, personalizeConfirmedAgentReply, personalizedAssistantFollowUps, withCanonicalAssistantProfile } from "../services/ai/assistantProfileContext.mjs";
 
 const MIN_EXECUTION_CONFIDENCE = 0.7;
 
@@ -250,24 +251,27 @@ export const createAssistantAgentService = ({
   };
 
   const updateMemory = async ({ user, intent, toolResult }) => {
-    if (!assistantMemoryRepository?.upsert || !user?.id) {
+    if ((!assistantMemoryRepository?.upsert && !assistantMemoryRepository?.update) || !user?.id) {
       return null;
     }
 
     try {
+      const patch = buildAgentMemoryPatch({ user, intent, toolResult });
+      if (assistantMemoryRepository.update) {
+        return await assistantMemoryRepository.update(user.id, (previous) => mergeAgentMemoryPatch(previous ?? { userId: user.id }, patch));
+      }
       const previousMemory =
         (await assistantMemoryRepository.findByUserId?.(user.id)) ?? { userId: user.id };
-      const patch = buildAgentMemoryPatch({ user, intent, toolResult });
       const nextMemory = mergeAgentMemoryPatch(previousMemory, patch);
 
       return assistantMemoryRepository.upsert(nextMemory);
     } catch (error) {
-      logger.warn?.("[assistant-agent] memory update failed", toSafeError(error));
+      logger.warn?.("[assistant-agent] memory update failed", { code: error?.code ?? error?.name ?? "MEMORY_STORAGE_FAILED" });
       return null;
     }
   };
 
-  const run = async ({ user, message, quickQuestionId = null, context = null } = {}) => {
+  const run = async ({ user, message, quickQuestionId = null, context = null, canonicalProfile = null } = {}) => {
     const intent = detectAgentIntent(message, { quickQuestionId });
 
     if (intent.confidence < MIN_EXECUTION_CONFIDENCE || intent.intent === "unknown") {
@@ -280,8 +284,11 @@ export const createAssistantAgentService = ({
     }
 
     let toolResult;
+    let effectiveContext = context;
 
     try {
+      const profile = canonicalProfile ?? await loadCanonicalAssistantProfile(stateService, user);
+      effectiveContext = withCanonicalAssistantProfile(context, profile, user);
       toolResult = await executeIntent(user, intent);
     } catch (error) {
       toolResult = {
@@ -295,13 +302,13 @@ export const createAssistantAgentService = ({
     }
 
     const memory = await updateMemory({ user, intent, toolResult });
-    const reply = buildAgentReply({ intent, toolResult, language: context?.language });
+    const reply = buildAgentReply({ intent, toolResult, language: effectiveContext?.language });
 
     const receipt = buildAgentActionReceipt({ intent, toolResult });
 
     return {
       handled: true,
-      text: reply,
+      text: personalizeConfirmedAgentReply(reply, effectiveContext?.onboarding, effectiveContext?.language, toolResult?.ok),
       mode: "agent-action",
       providerId: "assistant-agent",
       providerLabel: "Smart Nutrition Agent",
@@ -318,7 +325,7 @@ export const createAssistantAgentService = ({
         },
       ],
       memoryUpdated: Boolean(memory),
-      followUpQuestionIds: getFollowUpsForIntent(intent.intent),
+      followUpQuestionIds: personalizedAssistantFollowUps(getFollowUpsForIntent(intent.intent), effectiveContext?.onboarding),
     };
   };
 

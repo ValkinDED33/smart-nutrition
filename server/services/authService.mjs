@@ -27,6 +27,8 @@ export const createAuthService = ({
   stateRepository,
   emailService,
   brevoService = null,
+  assistantMemoryRepository = null,
+  communityRepository = null,
   config,
   logger = console,
 }) => {
@@ -1130,6 +1132,14 @@ export const createAuthService = ({
         );
       }
 
+      let companionPayload = {};
+      if (typeof stateRepository.reconcileCompanionProgress === "function") {
+        try {
+          const companion = await stateRepository.getCompanionStateByUserId(currentUser.id);
+          companionPayload = companion ? { companion, companionSync: "confirmed" } : { companionSync: "pending" };
+        } catch { companionPayload = { companionSync: "pending" }; }
+      }
+
       if (typeof getProfileMeta === "function") {
         try {
           profileMeta = await getProfileMeta();
@@ -1152,12 +1162,8 @@ export const createAuthService = ({
         targetId: currentUser.id,
       });
 
-      return {
-        ok: true,
-        user: toPublicUser(updatedUser),
-        profile: savedProfile,
-        meta: profileMeta,
-      };
+      return { ok: true, user: toPublicUser(updatedUser), profile: savedProfile,
+        ...companionPayload, meta: profileMeta };
     },
 
     deleteAccount: async (currentUser) => {
@@ -1168,22 +1174,46 @@ export const createAuthService = ({
       await writeAuditLog({
         actorUserId: currentUser.id,
         actorRole: currentUser.role,
-        action: "auth.account_deleted",
+        action: "auth.account_deletion_requested",
         targetType: "user",
         targetId: currentUser.id,
       });
-      await authRepository.deleteSessionsByUserId(currentUser.id);
       await authRepository.deleteUser(currentUser.id);
-      await clearLoginAttempts(currentUser.email);
     },
 
-    exportAccountData: async (currentUser) => ({
-      exportedAt: new Date().toISOString(),
-      mode: "remote-cloud",
-      user: toPublicUser(currentUser),
-      snapshot: await stateRepository.getSnapshotByUserId(currentUser.id, currentUser),
-      backups: (await authRepository.listUserBackups?.(currentUser.id)) ?? [],
-    }),
+    exportAccountData: async (currentUser) => {
+      try {
+        let community;
+        if (communityRepository) {
+          const data = await communityRepository.exportForUser(currentUser.id);
+          if (!data || [data.connections, data.messages, data.reports].some((rows) => !Array.isArray(rows) || rows.length > 10000)) {
+            throw new AuthApiError("ACCOUNT_EXPORT_UNAVAILABLE", "A complete account export is temporarily unavailable.");
+          }
+          community = {
+            profile: data.profile ? { userId: currentUser.id, displayName: data.profile.displayName, handle: data.profile.handle, discoverable: data.profile.discoverable } : null,
+            connections: data.connections.map((pair) => ({ id: pair.id, members: pair.members, state: pair.state,
+              closed: pair.closed, blockedByYou: pair.blockedBy.includes(currentUser.id), updatedAt: pair.updatedAt,
+              readSequence: pair.readCursors.find((cursor) => cursor.userId === currentUser.id)?.sequence ?? 0 })),
+            messages: data.messages.map((message) => ({ id: message.id, conversationId: message.conversationId,
+              senderId: message.senderId, sequence: message.sequence, text: message.deleted ? "" : message.text,
+              deleted: message.deleted, createdAt: message.createdAt })),
+            reports: data.reports.map((report) => ({ id: report.id, targetUserId: report.targetUserId,
+              messageId: report.messageId, conversationId: report.conversationId, reason: report.reason,
+              status: report.status, createdAt: report.createdAt, reviewedAt: report.reviewedAt ?? null })),
+            legacyArchive: data.legacyArchive,
+          };
+        }
+        return { exportedAt: new Date().toISOString(), mode: "remote-cloud", user: toPublicUser(currentUser),
+          snapshot: await stateRepository.getSnapshotByUserId(currentUser.id, currentUser),
+          ...(assistantMemoryRepository ? { assistantMemory: await assistantMemoryRepository.findByUserId(currentUser.id) } : {}),
+          ...(typeof stateRepository.exportCompanionProgress === "function" ? { companionProgress: await stateRepository.exportCompanionProgress(currentUser.id) } : {}),
+          ...(community ? { community } : {}), backups: (await authRepository.listUserBackups?.(currentUser.id)) ?? [] };
+      } catch (error) {
+        if (error instanceof AuthApiError) throw error;
+        logger.warn?.("[account-export] canonical export failed", { code: "ACCOUNT_EXPORT_UNAVAILABLE" });
+        throw new AuthApiError("ACCOUNT_EXPORT_UNAVAILABLE", "A complete account export is temporarily unavailable.");
+      }
+    },
 
     listAccountBackups: async (currentUser) =>
       (await authRepository.listUserBackups?.(currentUser.id)) ?? [],

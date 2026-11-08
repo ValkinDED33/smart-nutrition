@@ -37,6 +37,8 @@ export const createStateRoutes = ({ stateController } = {}) =>
         { method: "PUT", pathname: "/api/community-state", handler: stateController.saveCommunityState },
         { method: "GET", pathname: "/api/companion-state", handler: stateController.getCompanionState },
         { method: "PUT", pathname: "/api/companion-state", handler: stateController.saveCompanionState },
+        { method: "POST", match: matchPath(/^\/api\/companion-progress\/(?<expectedUserId>[^/]+)$/), handler: stateController.reconcileCompanionProgress },
+        { method: "POST", match: matchPath(/^\/api\/companion-progress\/(?<expectedUserId>[^/]+)\/appearance$/), handler: stateController.selectCompanionItem },
         { method: "POST", pathname: "/api/meal-entries", handler: stateController.addMealEntries },
         { method: "POST", pathname: "/api/meal/product-intake", handler: stateController.addProductIntake },
         {

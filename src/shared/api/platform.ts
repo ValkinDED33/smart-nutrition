@@ -8,9 +8,13 @@ import type {
   CatalogSubmissionResponse,
   ContentReportItem,
   ContentReportPayload,
+  ContentReportsPage,
+  CommunityReportDetail,
 } from "../types/platform";
 import type { AssignableUserRole } from "@domain/user/roles";
 import { getRemoteAuthBaseUrl } from "./auth";
+import { RemoteRequestError, requestRemote } from "./authRemote";
+import { AuthApiError } from "./authProvider";
 
 export class PlatformApiError extends Error {
   code: string;
@@ -231,5 +235,35 @@ export const submitContentReport = (payload: ContentReportPayload) =>
     body: JSON.stringify(payload),
   });
 
-export const listContentReports = async () =>
-  (await requestPlatform<{ items: ContentReportItem[] }>("/api/admin/reports")).items;
+const requestReport = async <T>(path: string, options: RequestInit): Promise<T> => {
+  try {
+    return (await requestRemote<T>(path, { ...options, cache: "no-store" }, { requireAuth: true, timeoutMs: 20_000 })).data;
+  } catch (error) {
+    if (options.signal?.aborted) throw new DOMException("Aborted", "AbortError");
+    if (error instanceof RemoteRequestError || error instanceof AuthApiError) {
+      throw new PlatformApiError(error.code, getPlatformErrorMessage(error.code, error.status ?? 503), error.status);
+    }
+    throw error;
+  }
+};
+
+export const listContentReportsPage = (ownerId: string, afterCommunity = "", signal?: AbortSignal, status = "open") =>
+  requestReport<ContentReportsPage>(`/admin/reports?${new URLSearchParams({ afterCommunity, expectedUserId: ownerId, status })}`, { signal });
+
+export const getCommunityReport = async (id: string, ownerId: string, signal?: AbortSignal) => {
+  const report = await requestReport<CommunityReportDetail>(`/admin/reports/community/${encodeURIComponent(id)}?${new URLSearchParams({ expectedUserId: ownerId })}`, { signal });
+  if (!report || report.id !== id || report.source !== "community" || typeof report.canDecide !== "boolean") {
+    throw new PlatformApiError("REMOTE_API_UNAVAILABLE", PLATFORM_ERROR_MESSAGES.REMOTE_API_UNAVAILABLE, 503);
+  }
+  return report;
+};
+
+export const reviewCommunityReport = async (id: string, payload: { expectedUserId: string; decision: "reviewed" | "dismissed"; expectedStatus: "open"; note: string }, signal?: AbortSignal) => {
+  const report = await requestReport<CommunityReportDetail>(`/admin/reports/community/${encodeURIComponent(id)}`, {
+    method: "PATCH", body: JSON.stringify(payload), signal,
+  });
+  if (!report || report.id !== id || report.status !== payload.decision || typeof report.reviewNote !== "string") {
+    throw new PlatformApiError("REMOTE_API_UNAVAILABLE", PLATFORM_ERROR_MESSAGES.REMOTE_API_UNAVAILABLE, 503);
+  }
+  return report;
+};

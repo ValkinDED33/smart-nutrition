@@ -9,6 +9,7 @@ const DURABLE_PREFERENCE_KEYS = new Set([
   "smart-nutrition.color-mode",
   "smart-nutrition.auth-session-hint",
   "smart-nutrition.remote-device-id",
+  "smart-nutrition.notification-delivery",
   PENDING_PARTNER_INVITE_KEY,
 ]);
 

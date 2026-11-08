@@ -16,6 +16,7 @@ const postgresStorage = await createPostgresStorage(config);
 const counters = {
   users: 0,
   snapshots: 0,
+  companionProgress: 0,
   catalogProducts: 0,
 };
 
@@ -24,12 +25,16 @@ try {
 
   for (const user of users) {
     const existingUser = await postgresStorage.findUserByEmail(user.email);
+    if (existingUser && existingUser.id !== user.id) throw new Error("Migration refused: the email belongs to a different target user ID.");
 
     if (!existingUser) {
       await postgresStorage.insertUser(user);
       counters.users += 1;
     }
 
+    await sqliteStorage.companionProgress.initialize(user.id);
+    const progress = await sqliteStorage.companionProgress.exportForUser(user.id);
+    if ((await postgresStorage.companionProgress.importForUser(user.id, progress)).imported) counters.companionProgress += 1;
     const snapshot = await sqliteStorage.getSnapshotByUserId(user.id, user);
 
     if (snapshot) {
@@ -58,6 +63,7 @@ try {
       "SQLite to PostgreSQL migration completed.",
       `Users inserted: ${counters.users}`,
       `Snapshots upserted: ${counters.snapshots}`,
+      `Companion progress imported: ${counters.companionProgress}`,
       `Catalog products inserted: ${counters.catalogProducts}`,
     ].join("\n")
   );

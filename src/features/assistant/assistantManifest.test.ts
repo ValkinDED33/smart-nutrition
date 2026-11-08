@@ -122,6 +122,8 @@ describe("assistantManifest", () => {
 
   it.each([
     ["water", "/progress?section=water"],
+    ["health", "/progress?section=body"],
+    ["activity", "/progress?section=weight"],
     ["telegram", "/profile#telegram-connect"],
     ["reminders", "/reminders"],
     ["chat", "/coach?section=chat"],

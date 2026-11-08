@@ -1,4 +1,5 @@
 import { readJsonBody, sendError, sendJson, sendNoContent } from "../lib/http.mjs";
+import { AuthApiError } from "../lib/domain.mjs";
 
 const PUBLIC_AUTH_ROUTES = [
   ["POST", "/api/auth/register", "register"],
@@ -32,16 +33,21 @@ export const createAuthRoutes = ({ authController, authRouteScope = "all" } = {}
   }
 
   const mapRoute = toRoute(authController);
+  const scopedLogout = {
+    method: "POST",
+    match: (pathname) => pathname.match(/^\/api\/auth\/logout-all\/(?<expectedUserId>[^/]+)$/)?.groups ?? null,
+    handler: authController.logoutAll,
+  };
 
   if (authRouteScope === "public") {
     return PUBLIC_AUTH_ROUTES.map(mapRoute);
   }
 
   if (authRouteScope === "protected") {
-    return PROTECTED_AUTH_ROUTES.map(mapRoute);
+    return [...PROTECTED_AUTH_ROUTES.map(mapRoute), scopedLogout];
   }
 
-  return [...PUBLIC_AUTH_ROUTES, ...PROTECTED_AUTH_ROUTES].map(mapRoute);
+  return [...[...PUBLIC_AUTH_ROUTES, ...PROTECTED_AUTH_ROUTES].map(mapRoute), scopedLogout];
 };
 
 export const createAuthController = ({
@@ -154,9 +160,11 @@ export const createAuthController = ({
     sendJson(response, 200, result);
   },
 
-  logoutAll: async ({ response, auth }) => {
+  logoutAll: async ({ response, auth, url, params }) => {
+    if ((params?.expectedUserId ?? url?.searchParams.get("expectedUserId")) !== auth.user.id) {
+      throw new AuthApiError("FORBIDDEN", "Account changed. Reopen this action.");
+    }
     await authService.logoutAll(auth.user);
-    clearAuthCookies(response);
     sendNoContent(response);
   },
 });

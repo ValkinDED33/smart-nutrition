@@ -252,12 +252,9 @@ export const createStateService = ({ stateRepository }) => {
 
   getCompanionState: async (user) => stateRepository.getCompanionStateByUserId(user.id),
 
-  saveCompanionState: async (user, companionState, syncContext = undefined) =>
-    requireSavedState(await stateRepository.upsertCompanionState(
-      user.id,
-      requireCompanionState(companionState),
-      syncContext
-    )),
+  saveCompanionState: async () => {
+    throw new StateApiError("COMPANION_UPGRADE_REQUIRED", "Refresh the application to update your companion.");
+  },
 
   addMealEntries: async (user, requestBody, syncContext = undefined) =>
     stateRepository.addMealEntries(user.id, requireEntries(requestBody?.entries), syncContext),
@@ -409,6 +406,18 @@ export const createStateService = ({ stateRepository }) => {
         nextUser,
         syncContext
       );
+  }
+
+  if (typeof stateRepository.reconcileCompanionProgress === "function") {
+    service.reconcileCompanionProgress = async (user) =>
+      requireSavedState(await stateRepository.reconcileCompanionProgress(user.id));
+    service.selectCompanionItem = async (user, body) => {
+      if (!isRecord(body) || Object.keys(body).some((key) => key !== "itemId") ||
+          typeof body.itemId !== "string" || !/^[a-zA-Z0-9_-]{1,96}$/.test(body.itemId)) {
+        throw new StateApiError("INVALID_COMPANION_ACTION", "Choose a valid appearance.");
+      }
+      return requireSavedState(await stateRepository.selectCompanionItem(user.id, body.itemId));
+    };
   }
 
   return service;

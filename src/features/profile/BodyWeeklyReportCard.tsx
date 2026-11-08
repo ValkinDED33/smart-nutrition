@@ -1,8 +1,11 @@
-import { useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { Link } from "react-router-dom";
+import { ArrowUpRight, BookOpen } from "lucide-react";
 import { useSelector } from "react-redux";
 import {
   Alert,
   Box,
+  Button,
   Chip,
   LinearProgress,
   Paper,
@@ -14,9 +17,23 @@ import { createWeeklyBodyReport } from "@domain/profile/bodyMetrics";
 import { useLanguage } from "../../shared/language";
 import type { AppLanguage } from "../../shared/types/i18n";
 import { buildAssistantPersonalizationPlan } from "@core/assistant/personalizationPlan";
+import { buildDailyContext } from "@domain/meal/dailyContext";
+import { calculateMacroTargets } from "@domain/profile/macroTargets";
+import { selectMealItems } from "@features/meal/selectors";
+import { trackRuntimeEvent } from "@integration/runtime/analyticsEvent";
+import { selectBloodPressureHistory } from "./selectors";
+import { formatDateTime } from "../../shared/lib/date";
+
+const SOFT_BORDER = "1px solid var(--sn-border-soft)";
 
 const bodyReportCopy = {
   uk: {
+    pressureTitle: "Тиск і пульс",
+    pressureEmpty: "Поки немає записів тиску і пульсу.",
+    pressureUnit: "мм рт. ст.",
+    pulse: "Пульс",
+    moreRecords: "Показати ще",
+    telegram: "Підключення Telegram",
     title: "Щотижневий звіт тіла",
     subtitle:
       "Вага, BMI, заміри тіла і сигнал стабілізації в одному тижневому підсумку.",
@@ -51,6 +68,12 @@ const bodyReportCopy = {
     consistency: "Регулярність",
   },
   pl: {
+    pressureTitle: "Ciśnienie i puls",
+    pressureEmpty: "Nie ma jeszcze zapisów ciśnienia i pulsu.",
+    pressureUnit: "mmHg",
+    pulse: "Puls",
+    moreRecords: "Pokaż więcej",
+    telegram: "Połączenie z Telegramem",
     title: "Tygodniowy raport ciała",
     subtitle:
       "Waga, BMI, pomiary ciała i sygnał stabilizacji w jednym tygodniowym podsumowaniu.",
@@ -86,6 +109,12 @@ const bodyReportCopy = {
     consistency: "Regularność",
   },
   en: {
+    pressureTitle: "Pressure and pulse",
+    pressureEmpty: "No pressure or pulse records yet.",
+    pressureUnit: "mmHg",
+    pulse: "Pulse",
+    moreRecords: "Show more",
+    telegram: "Telegram connection",
     title: "Weekly body report",
     subtitle:
       "Weight, BMI, body measurements, and plateau signal in one weekly summary.",
@@ -263,6 +292,11 @@ const getMeasurementColor = (index: number) => {
 
 export const BodyWeeklyReportCard = () => {
   const user = useSelector((state: RootState) => state.auth.user);
+  const profile = useSelector((state: RootState) => state.profile);
+  const items = useSelector(selectMealItems);
+  const water = useSelector((state: RootState) => state.water);
+  const bloodPressureHistory = useSelector(selectBloodPressureHistory);
+  const [visiblePressureRecords, setVisiblePressureRecords] = useState(5);
   const {
     assistant,
     measurementHistory,
@@ -270,13 +304,16 @@ export const BodyWeeklyReportCard = () => {
     targetWeightStart,
     weeklyCheckIn,
     weightHistory,
-  } = useSelector((state: RootState) => state.profile);
+  } = profile;
   const { appLanguage } = useLanguage();
   const copy = getBodyReportCopy(appLanguage);
-  const personalization = buildAssistantPersonalizationPlan(
-    assistant.onboarding,
-    appLanguage,
-  );
+  const dailyContext = useMemo(() => buildDailyContext({ items, dailyCalories: profile.dailyCalories,
+    macroTargets: calculateMacroTargets({ calories: profile.dailyCalories, weight: user?.weight ?? 0, goal: profile.goal, dietStyle: profile.dietStyle }),
+    waterConsumedMl: water.consumedMl, waterLastLoggedOn: water.lastLoggedOn, waterTargetMl: water.dailyWaterGoal,
+  }), [items, profile.dailyCalories, profile.goal, profile.dietStyle, user?.weight, water.consumedMl, water.lastLoggedOn, water.dailyWaterGoal]);
+  const personalization = buildAssistantPersonalizationPlan(assistant.onboarding, appLanguage, { context: dailyContext });
+  const nextStep = personalization.nextStep;
+  useEffect(() => { trackRuntimeEvent("feature_opened", { feature: "weekly_report" }); }, []);
 
   const report = useMemo(
     () =>
@@ -373,7 +410,7 @@ export const BodyWeeklyReportCard = () => {
       sx={{
         p: { xs: 1.35, md: 3 },
         borderRadius: 1,
-        border: "1px solid var(--sn-border-soft)",
+        border: SOFT_BORDER,
         backgroundColor: "var(--sn-surface-glass)",
       }}
     >
@@ -390,8 +427,37 @@ export const BodyWeeklyReportCard = () => {
           </Typography>
         </Stack>
 
+        <Stack spacing={1} data-blood-pressure-history="true" sx={{ borderBottom: SOFT_BORDER, pb: 1.5 }}>
+          <Stack direction="row" gap={1} alignItems="center" justifyContent="space-between" flexWrap="wrap">
+            <Typography component="h3" variant="subtitle1" sx={{ fontWeight: 800 }}>{copy.pressureTitle}</Typography>
+            <Button component={Link} to="/profile#telegram-connect" endIcon={<ArrowUpRight size={16} />} size="small">{copy.telegram}</Button>
+          </Stack>
+          {bloodPressureHistory.length === 0 ? (
+            <Typography variant="body2" color="text.secondary">{copy.pressureEmpty}</Typography>
+          ) : (
+            <>
+              {bloodPressureHistory.slice(0, visiblePressureRecords).map((record) => (
+                <Stack key={record.id} gap={0.5} sx={{ borderBottom: SOFT_BORDER, pb: 1 }}>
+                  <Stack direction="row" gap={1} justifyContent="space-between" flexWrap="wrap">
+                    <Typography variant="body2" sx={{ fontWeight: 800 }}>{record.systolic}/{record.diastolic} {copy.pressureUnit}</Typography>
+                    <Typography variant="body2">{copy.pulse}: {record.pulse ?? "-"}</Typography>
+                  </Stack>
+                  <Typography component="time" dateTime={record.recordedAt} variant="caption" color="text.secondary">{formatDateTime(record.recordedAt, appLanguage)}</Typography>
+                  {record.note && <Typography variant="body2" sx={{ overflowWrap: "anywhere" }}>{record.note}</Typography>}
+                </Stack>
+              ))}
+              {bloodPressureHistory.length > visiblePressureRecords && (
+                <Button size="small" sx={{ alignSelf: "flex-start" }} onClick={() => setVisiblePressureRecords((count) => count + 5)}>{copy.moreRecords}</Button>
+              )}
+            </>
+          )}
+        </Stack>
+
         {report.checkIns === 0 ? (
-          <Alert severity="info">{copy.empty}</Alert>
+          <Alert severity="info">{copy.empty}
+            <Button component={Link} to="/progress?section=weight" endIcon={<ArrowUpRight size={16} />}
+              onClick={() => trackRuntimeEvent("report_action_selected", { actionId: "weight", surface: "weekly_report" })}>{copy.weight}</Button>
+          </Alert>
         ) : (
           <>
             <Stack
@@ -438,14 +504,20 @@ export const BodyWeeklyReportCard = () => {
               </Typography>
             </Alert>
 
-            <Alert severity="info">
+            {nextStep && <Alert severity="info" data-report-next-step={nextStep.id}>
               <Typography sx={{ fontWeight: 800 }}>
                 {copy.personalTitle}
               </Typography>
               <Typography variant="body2">
-                {personalization.reportHint}
+                {nextStep.reason} {personalization.actionHint}
               </Typography>
-            </Alert>
+              <Button component={Link} to={nextStep.href} endIcon={<ArrowUpRight size={16} />} sx={{ mt: 1, maxWidth: "100%", whiteSpace: "normal" }}
+                onClick={() => trackRuntimeEvent("report_action_selected", { actionId: nextStep.id, surface: "weekly_report" })}>{nextStep.label}</Button>
+              <Button component={Link} to={nextStep.learningHref} startIcon={<BookOpen size={16} />}
+                onClick={() => trackRuntimeEvent("report_action_selected", { actionId: "learning", surface: "weekly_report" })}>
+                {appLanguage === "pl" ? "Dlaczego ten krok?" : appLanguage === "en" ? "Why this step?" : "Чому цей крок?"}
+              </Button>
+            </Alert>}
 
             <Paper
               variant="outlined"

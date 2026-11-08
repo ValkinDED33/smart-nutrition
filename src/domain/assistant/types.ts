@@ -161,6 +161,27 @@ export interface AssistantQuestionInput {
   quickQuestionId?: AssistantQuickQuestionId | null;
 }
 
+export interface SavedAssistantMemory {
+  userId: string;
+  revision: number;
+  enabled: boolean;
+  goals: string[];
+  struggles: string[];
+  habits: string[];
+  motivationTriggers: string[];
+  favoriteFoods: string[];
+  recentProblems: string[];
+  updatedAt: string | null;
+}
+
+export interface AssistantMemoryView {
+  memory: SavedAssistantMemory;
+  profileContext: { assistantName: string; preferredName: string; goals: string[]; struggles: string[]; supportStyles: string[] };
+}
+
+export type AssistantMemoryPatch = Pick<SavedAssistantMemory, "revision"> & { expectedUserId?: string } & Partial<Pick<SavedAssistantMemory,
+  "enabled" | "goals" | "struggles" | "habits" | "motivationTriggers" | "favoriteFoods">>;
+
 export interface AssistantRuntimeResponse {
   text: string;
   mode: AssistantRuntimeMode;

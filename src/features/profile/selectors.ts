@@ -3,6 +3,19 @@ import type { RootState } from "../../app/store";
 import { calculateMacroTargets } from "@domain/profile/macroTargets";
 import { selectTodayMealTotalNutrients } from "../meal/selectors";
 
+export const selectBloodPressureHistory = createSelector(
+  [(state: RootState) => state.profile.bloodPressureHistory],
+  (history) => history
+    .filter((item) => Number.isFinite(Date.parse(item.recordedAt)))
+    .slice()
+    .sort((left, right) => Date.parse(right.recordedAt) - Date.parse(left.recordedAt)),
+);
+
+export const selectLatestBloodPressure = createSelector(
+  [selectBloodPressureHistory],
+  (history) => history[0] ?? null,
+);
+
 export const selectCurrentWeight = createSelector(
   [
     (state: RootState) => state.profile.weightHistory,

@@ -74,4 +74,14 @@ export const createAdminRoutes = ({ adminController }) => [
     pathname: "/api/admin/reports",
     handler: adminController.listContentReports,
   },
+  {
+    method: "GET",
+    match: matchPath(/^\/api\/admin\/reports\/community\/(?<reportId>[^/]+)$/),
+    handler: adminController.getCommunityReport,
+  },
+  {
+    method: "PATCH",
+    match: matchPath(/^\/api\/admin\/reports\/community\/(?<reportId>[^/]+)$/),
+    handler: adminController.reviewCommunityReport,
+  },
 ];

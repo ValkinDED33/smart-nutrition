@@ -6,6 +6,9 @@ import type {
   AssistantRuntimeResponse,
   AssistantRuntimeStatus,
   AssistantRuntimeStatusProvider,
+  AssistantMemoryPatch,
+  AssistantMemoryView,
+  SavedAssistantMemory,
 } from "@domain/assistant/types";
 import {
   assistantQuickQuestionIds,
@@ -15,11 +18,49 @@ import {
   getRemoteAuthBaseUrl,
   isCloudSyncActive,
 } from "./auth";
+import { requestRemote, RemoteRequestError } from "./authRemote";
+import { AuthApiError } from "./authProvider";
 
 const AI_PATH = "/ai";
 const AI_STATUS_PATH = "/ai/status";
 const AGENT_ACTION_MODE = "agent-action";
 const REMOTE_CLOUD_MODE = "remote-cloud";
+
+const memoryRequest = async <T>(options: RequestInit = {}): Promise<T> => {
+  try { return (await requestRemote<T>("/assistant/memory", { ...options, cache: "no-store" }, { requireAuth: true, timeoutMs: 20_000 })).data; }
+  catch (error) {
+    if (error instanceof RemoteRequestError || error instanceof AuthApiError) throw new AssistantApiError(error.status === 401 ? "ASSISTANT_AUTH_REQUIRED" : "ASSISTANT_REQUEST_FAILED", error.status);
+    throw new AssistantApiError("ASSISTANT_UNAVAILABLE");
+  }
+};
+const requireSavedMemory = (value: SavedAssistantMemory | undefined) => {
+  if (!value || typeof value.userId !== "string" || typeof value.enabled !== "boolean" || !Number.isSafeInteger(value.revision) || value.revision < 0 ||
+    ![value.goals, value.struggles, value.habits, value.motivationTriggers, value.favoriteFoods, value.recentProblems].every((items) => Array.isArray(items) && items.every((item) => typeof item === "string"))) {
+    throw new AssistantApiError("ASSISTANT_RESPONSE_INVALID");
+  }
+  return value;
+};
+export const fetchAssistantMemory = async (signal?: AbortSignal, expectedUserId?: string) => {
+  const result = await memoryRequest<AssistantMemoryView>({ signal });
+  requireSavedMemory(result.memory);
+  if (expectedUserId && result.memory.userId !== expectedUserId) throw new AssistantApiError("ASSISTANT_AUTH_REQUIRED");
+  if (!result.profileContext || ![result.profileContext.goals, result.profileContext.struggles, result.profileContext.supportStyles].every((items) => Array.isArray(items) && items.every((item) => typeof item === "string"))) throw new AssistantApiError("ASSISTANT_RESPONSE_INVALID");
+  return result;
+};
+export const saveAssistantMemory = async (patch: AssistantMemoryPatch) => {
+  const result = await memoryRequest<{ memory?: SavedAssistantMemory }>({ method: "PATCH", body: JSON.stringify(patch) });
+  const memory = requireSavedMemory(result.memory);
+  if (patch.expectedUserId && memory.userId !== patch.expectedUserId) throw new AssistantApiError("ASSISTANT_AUTH_REQUIRED");
+  if (memory.revision <= patch.revision) throw new AssistantApiError("ASSISTANT_RESPONSE_INVALID");
+  return memory;
+};
+export const forgetAssistantMemory = async (revision: number, expectedUserId?: string) => {
+  const result = await memoryRequest<{ memory?: SavedAssistantMemory }>({ method: "DELETE", body: JSON.stringify({ revision, expectedUserId }) });
+  const memory = requireSavedMemory(result.memory);
+  if (expectedUserId && memory.userId !== expectedUserId) throw new AssistantApiError("ASSISTANT_AUTH_REQUIRED");
+  if (memory.revision <= revision || memory.enabled || [memory.goals, memory.struggles, memory.habits, memory.motivationTriggers, memory.favoriteFoods, memory.recentProblems].some((items) => items.length)) throw new AssistantApiError("ASSISTANT_RESPONSE_INVALID");
+  return memory;
+};
 
 export type AssistantApiErrorCode =
   | "ASSISTANT_AUTH_REQUIRED"

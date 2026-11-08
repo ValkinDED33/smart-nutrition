@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useDispatch, useSelector } from "react-redux";
 import { useNavigate } from "react-router-dom";
 import {
@@ -6,10 +6,13 @@ import {
   Box,
   Button,
   Chip,
+  IconButton,
   Paper,
   Stack,
   Typography,
+  Tooltip,
 } from "@mui/material";
+import { RefreshCw } from "lucide-react";
 import {
   resetAppState,
   type AppDispatch,
@@ -77,7 +80,7 @@ const getRuntimeLabels = (copy: AccountCopy) => ({
   security: copy.securityRemote,
 });
 
-export const AccountDataCard = () => {
+const AccountDataContent = () => {
   const dispatch = useDispatch<AppDispatch>();
   const navigate = useNavigate();
   const user = useSelector((state: RootState) => state.auth.user);
@@ -97,17 +100,28 @@ export const AccountDataCard = () => {
   const [revokingSessions, setRevokingSessions] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [confirmOpen, setConfirmOpen] = useState(false);
+  const [backupLoadRevision, setBackupLoadRevision] = useState(0);
   const canSeeOperationalDetails = canAccessAdminCenter(user?.role);
   const backupsLoading = canSeeOperationalDetails && backups === null;
+  const requests = useRef(new Set<AbortController>());
+  const mounted = useRef(true);
+  const ownerId = user?.id;
 
   useEffect(() => {
-    if (!canSeeOperationalDetails) {
+    mounted.current = true;
+    const outstanding = requests.current;
+    return () => { mounted.current = false; for (const request of outstanding) request.abort(); outstanding.clear(); };
+  }, []);
+
+  useEffect(() => {
+    if (!canSeeOperationalDetails || !ownerId) {
       return undefined;
     }
 
     let cancelled = false;
 
-    void getRemoteAccountBackups()
+    const controller = new AbortController();
+    void getRemoteAccountBackups(ownerId, controller.signal)
       .then((items) => {
         if (!cancelled) {
           setBackups(items);
@@ -126,8 +140,9 @@ export const AccountDataCard = () => {
 
     return () => {
       cancelled = true;
+      controller.abort();
     };
-  }, [canSeeOperationalDetails, copy.backupError]);
+  }, [canSeeOperationalDetails, copy.backupError, ownerId, backupLoadRevision]);
 
   if (!user) return null;
 
@@ -149,9 +164,11 @@ export const AccountDataCard = () => {
   const handleExport = async () => {
     setExporting(true);
     setNotice(null);
+    const controller = new AbortController(); requests.current.add(controller);
 
     try {
-      const payload = await exportRemoteAccountData();
+      const payload = await exportRemoteAccountData(user.id, controller.signal);
+      if (controller.signal.aborted) return;
 
       triggerJsonDownload(
         payload,
@@ -160,58 +177,67 @@ export const AccountDataCard = () => {
 
       setNotice({ type: "success", message: copy.exportSuccess });
     } catch {
-      setNotice({ type: "error", message: copy.exportError });
+      if (!controller.signal.aborted) setNotice({ type: "error", message: copy.exportError });
     } finally {
-      setExporting(false);
+      requests.current.delete(controller);
+      if (!controller.signal.aborted) setExporting(false);
     }
   };
 
   const handleBackupDownload = async (backup: AccountBackupSummary) => {
     setDownloadingBackupId(backup.id);
     setNotice(null);
+    const controller = new AbortController(); requests.current.add(controller);
 
     try {
-      const payload = await getRemoteAccountBackup(backup.id);
+      const payload = await getRemoteAccountBackup(backup.id, user.id, controller.signal);
+      if (controller.signal.aborted) return;
       triggerJsonDownload(payload, backup.name);
     } catch {
-      setNotice({ type: "error", message: copy.backupError });
+      if (!controller.signal.aborted) setNotice({ type: "error", message: copy.backupError });
     } finally {
-      setDownloadingBackupId(null);
+      requests.current.delete(controller);
+      if (!controller.signal.aborted) setDownloadingBackupId(null);
     }
   };
 
   const handleDeleteAccount = async () => {
     setDeleting(true);
     setNotice(null);
+    const controller = new AbortController(); requests.current.add(controller);
 
     try {
-      await deleteAccount(user.email);
+      await deleteAccount(user.email, user.id, controller.signal);
+      if (!mounted.current) return;
       clearSyncOutbox();
       dispatch(resetAppState());
       setNotice({ type: "success", message: copy.deleteSuccess });
       navigate("/");
     } catch {
-      setNotice({ type: "error", message: copy.deleteError });
+      if (!controller.signal.aborted) setNotice({ type: "error", message: copy.deleteError });
     } finally {
-      setDeleting(false);
-      setConfirmOpen(false);
+      requests.current.delete(controller);
+      if (!controller.signal.aborted) { setDeleting(false); setConfirmOpen(false); }
     }
   };
 
   const handleLogoutEverywhere = async () => {
     setRevokingSessions(true);
     setNotice(null);
+    const controller = new AbortController(); requests.current.add(controller);
 
     try {
-      await logoutEverywhere();
+      await logoutEverywhere(user.id, controller.signal);
+      if (!mounted.current) return;
       clearSyncOutbox();
       dispatch(resetAppState());
       setNotice({ type: "success", message: copy.revokeSuccess });
       navigate("/login");
     } catch {
-      setNotice({ type: "error", message: copy.revokeError });
+      if (!controller.signal.aborted) setNotice({ type: "error", message: copy.revokeError });
     } finally {
-      setRevokingSessions(false);
+      requests.current.delete(controller);
+      if (!controller.signal.aborted) setRevokingSessions(false);
     }
   };
 
@@ -273,9 +299,14 @@ export const AccountDataCard = () => {
           >
             <Stack spacing={{ xs: 1, md: 1.2 }}>
               <Stack spacing={0.4}>
-                <Typography sx={{ fontWeight: 800 }}>
-                  {copy.backupsTitle}
-                </Typography>
+                <Stack direction="row" alignItems="center" justifyContent="space-between" spacing={1}>
+                  <Typography sx={{ fontWeight: 800 }}>{copy.backupsTitle}</Typography>
+                  <Tooltip title={copy.backupRefresh}>
+                    <span><IconButton aria-label={copy.backupRefresh} disabled={backupsLoading} onClick={() => {
+                      setNotice(null); setBackups(null); setBackupLoadRevision((value) => value + 1);
+                    }}><RefreshCw size={18} /></IconButton></span>
+                  </Tooltip>
+                </Stack>
                 <Typography
                   color="text.secondary"
                   sx={{ display: { xs: "none", sm: "block" } }}
@@ -461,4 +492,9 @@ export const AccountDataCard = () => {
       </Stack>
     </Paper>
   );
+};
+
+export const AccountDataCard = () => {
+  const user = useSelector((state: RootState) => state.auth.user);
+  return user ? <AccountDataContent key={`${user.id}:${user.role}`} /> : null;
 };

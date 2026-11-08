@@ -7,8 +7,6 @@ import {
   getAuthRuntimeInfo,
   pullRemoteAppSnapshot,
   restoreSession,
-  syncRemoteCommunityState,
-  syncRemoteCompanionState,
   syncRemoteFridgeState,
   type RemoteSyncResult,
   syncRemoteMealState,
@@ -289,23 +287,9 @@ const pushCurrentStateToCloud = async (state: AuthRootState) => {
     return fridgeSynced;
   }
 
-  const communitySynced = await syncRemoteCommunityState(state.community);
-
-  if (!communitySynced.ok) {
-    return communitySynced;
-  }
-
-  const companionSynced = await syncRemoteCompanionState(state.companion);
-
-  if (!companionSynced.ok) {
-    return companionSynced;
-  }
-
   return {
     ok: true,
     meta:
-      companionSynced.meta ??
-      communitySynced.meta ??
       fridgeSynced.meta ??
       waterSynced.meta ??
       mealSynced.meta ??

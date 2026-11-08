@@ -1,4 +1,9 @@
 import { DatabaseSync } from "node:sqlite";
+import { createSqliteCommunityRepository } from "./communitySqlite.mjs";
+import { createSqliteAssistantMemoryStorage } from "./assistantMemorySqlite.mjs";
+import { createSqliteCompanionProgress } from "./companionProgressSqlite.mjs";
+import { COMPANION_PROGRESS_SQL_V1, readCompanionProgressRow } from "./companionProgressSql.mjs";
+import { projectCompanionAppearance, publicCompanionState } from "../services/companionProgressPolicy.mjs";
 import { promises as fs } from "node:fs";
 import {
   mkdirSync,
@@ -20,6 +25,7 @@ import {
   normalizeCompanionState,
   normalizeWomenHealthState,
   StateApiError,
+  CommunityApiError,
 } from "../lib/domain.mjs";
 
 const parseJson = (value, fallback) => {
@@ -2075,6 +2081,11 @@ const buildCommunityStateFromRows = (database, userId) => {
 };
 
 const buildCompanionStateFromRows = (database, userId) => {
+  const progress = readCompanionProgressRow(database.prepare("SELECT * FROM companion_progress WHERE user_id = ?").get(userId));
+  if (progress) {
+    const profile = database.prepare("SELECT assistant_json FROM profile_states WHERE user_id = ?").get(userId);
+    return publicCompanionState(progress, userId, { assistant: parseJson(profile?.assistant_json, {}) });
+  }
   const row = database
     .prepare("SELECT companion_json FROM snapshots WHERE user_id = ? LIMIT 1")
     .get(userId);
@@ -2103,7 +2114,7 @@ const upsertSnapshotCache = (database, userId, snapshot, updatedAt = new Date().
           water_json = excluded.water_json,
           fridge_json = excluded.fridge_json,
           community_json = excluded.community_json,
-          companion_json = excluded.companion_json,
+          companion_json = snapshots.companion_json,
           updated_at = excluded.updated_at
       `
     )
@@ -2114,7 +2125,7 @@ const upsertSnapshotCache = (database, userId, snapshot, updatedAt = new Date().
       serializeJson(snapshot?.water ?? null),
       serializeJson(snapshot?.fridge ?? null),
       serializeJson(snapshot?.community ?? null),
-      serializeJson(snapshot?.companion ?? null),
+      serializeJson(null),
       updatedAt
     );
 };
@@ -2233,13 +2244,16 @@ export const createSqliteStorage = async ({
   backupDir,
   backupIntervalMs,
   maxBackupFilesPerUser,
+  communityV2Enabled = false,
 }) => {
   await fs.mkdir(dataDir, { recursive: true });
   await fs.mkdir(path.dirname(sqlitePath), { recursive: true });
   await fs.mkdir(backupDir, { recursive: true });
 
   const database = new DatabaseSync(sqlitePath);
+  database.exec("PRAGMA busy_timeout = 5000");
   createSchema(database);
+  database.exec(COMPANION_PROGRESS_SQL_V1);
   ensureColumn(database, "snapshots", "water_json", "TEXT");
   ensureColumn(database, "snapshots", "fridge_json", "TEXT");
   ensureColumn(database, "snapshots", "community_json", "TEXT");
@@ -2349,6 +2363,20 @@ export const createSqliteStorage = async ({
     writeContext.run(serializeJson(context), row.user_id);
   }
   const backupWriteTracker = new Map();
+  const communityModeration = createSqliteCommunityRepository(database);
+  const community = communityV2Enabled ? communityModeration : undefined;
+  const assistantMemory = createSqliteAssistantMemoryStorage(database);
+  const companionProgress = createSqliteCompanionProgress(database, { readSource: (userId) => {
+    const user = mapUserRow(database.prepare("SELECT * FROM users WHERE id = ?").get(userId));
+    if (!user) return null;
+    const row = database.prepare("SELECT companion_json FROM snapshots WHERE user_id = ?").get(userId);
+    const legacyCompanion = parseJson(row?.companion_json, null);
+    return { user, legacyCompanion, snapshot: {
+      profile: buildProfileStateFromRows(database, userId, user),
+      meal: buildMealStateFromRows(database, userId), water: buildWaterStateFromRows(database, userId),
+      companion: legacyCompanion,
+    }, sessions: database.prepare("SELECT created_at AS createdAt FROM sessions WHERE user_id = ?").all(userId) };
+  }, onChanged: (userId, now) => database.prepare("UPDATE snapshots SET updated_at = ? WHERE user_id = ?").run(now, userId) });
 
   const pruneUserBackups = (userId) => {
     const userBackupDir = path.join(backupDir, userId);
@@ -2869,6 +2897,11 @@ export const createSqliteStorage = async ({
       backupDir,
     }),
 
+    community,
+    communityModeration,
+    assistantMemory,
+    companionProgress,
+
     close: () => {
       database.close();
     },
@@ -3017,7 +3050,8 @@ export const createSqliteStorage = async ({
           "SELECT COUNT(*) AS count FROM catalog_products WHERE status = ?",
           ["pending"]
         ),
-        reportsOpen: 0,
+        reportsOpen: readCount("SELECT COUNT(*) AS count FROM community_reports WHERE json_extract(data_json, '$.status') = 'open'") +
+          readCount("SELECT COUNT(*) AS count FROM audit_logs WHERE action = 'content.report_created'"),
         suspiciousAccounts: readCount(
           "SELECT COUNT(*) AS count FROM login_attempts WHERE lock_until > ?",
           [Date.now()]
@@ -3274,7 +3308,16 @@ export const createSqliteStorage = async ({
     },
 
     deleteUser: (userId) => {
-      database.prepare("DELETE FROM users WHERE id = ?").run(userId);
+      database.exec("BEGIN IMMEDIATE");
+      try {
+        const user = database.prepare("SELECT email FROM users WHERE id = ?").get(userId);
+        database.prepare("DELETE FROM users WHERE id = ?").run(userId);
+        if (user) database.prepare("DELETE FROM login_attempts WHERE email = ?").run(user.email);
+        database.exec("COMMIT");
+      } catch (error) {
+        database.exec("ROLLBACK");
+        throw error;
+      }
       removeUserBackups(userId);
     },
 
@@ -3350,6 +3393,10 @@ export const createSqliteStorage = async ({
     getAiUsageSummary,
 
     findLatestAiUsageEvent,
+
+    listContentReportLogs: (limit = 200) => database
+      .prepare("SELECT * FROM audit_logs WHERE action = 'content.report_created' ORDER BY created_at DESC LIMIT ?")
+      .all(limit).map(mapAuditLogRow).filter(Boolean),
 
     countCatalogProductsByOwnerSince: (userId, sinceIso) => {
       const row = database
@@ -3712,7 +3759,7 @@ export const createSqliteStorage = async ({
       const meta = getSnapshotMeta(userId);
 
       return {
-        profile: buildProfileStateFromRows(database, userId, resolvedUser),
+        profile: projectCompanionAppearance(buildProfileStateFromRows(database, userId, resolvedUser), companionProgress.find(userId)),
         meal: buildMealStateFromRows(database, userId),
         water: buildWaterStateFromRows(database, userId),
         fridge: buildFridgeStateFromRows(database, userId),
@@ -3752,20 +3799,15 @@ export const createSqliteStorage = async ({
           updatedAt
         );
         const normalizedMeal = replaceMealStateRows(database, userId, snapshot?.meal);
-
-        upsertSnapshotCache(
-          database,
-          userId,
-          {
+        const normalizedSnapshot = {
             profile: normalizedProfile,
             meal: normalizedMeal,
             water: normalizeWaterState(snapshot?.water),
             fridge: normalizeFridgeState(snapshot?.fridge),
-            community: normalizeCommunityState(snapshot?.community),
-            companion: normalizeCompanionState(snapshot?.companion),
-          },
-          updatedAt
-        );
+            community: buildCommunityStateFromRows(database, userId),
+            companion: buildCompanionStateFromRows(database, userId),
+        };
+        upsertSnapshotCache(database, userId, normalizedSnapshot, updatedAt);
         updateSnapshotMeta(userId, {
           updatedAt,
           profileUpdatedAt: updatedAt,
@@ -3774,19 +3816,8 @@ export const createSqliteStorage = async ({
           deviceId: normalizedSyncContext.deviceId,
         });
         database.exec("COMMIT");
-        writeBackupSnapshot(
-          userId,
-          {
-            profile: normalizedProfile,
-            meal: normalizedMeal,
-            water: normalizeWaterState(snapshot?.water),
-            fridge: normalizeFridgeState(snapshot?.fridge),
-            community: normalizeCommunityState(snapshot?.community),
-            companion: normalizeCompanionState(snapshot?.companion),
-          },
-          "snapshot",
-          updatedAt
-        );
+        writeBackupSnapshot(userId, normalizedSnapshot, "snapshot", updatedAt);
+        return normalizedSnapshot;
       } catch (error) {
         database.exec("ROLLBACK");
         throw error;
@@ -3802,7 +3833,7 @@ export const createSqliteStorage = async ({
         return null;
       }
 
-      return buildProfileStateFromRows(database, userId, resolvedUser);
+      return projectCompanionAppearance(buildProfileStateFromRows(database, userId, resolvedUser), companionProgress.find(userId));
     },
 
     upsertProfileState: (userId, profileState, syncContext = undefined) => {
@@ -3842,7 +3873,7 @@ export const createSqliteStorage = async ({
         });
         database.exec("COMMIT");
         writeBackupSnapshot(userId, snapshot, "profile-state", updatedAt);
-        return normalizedProfile;
+        return projectCompanionAppearance(normalizedProfile, companionProgress.find(userId));
       } catch (error) {
         database.exec("ROLLBACK");
         throw error;
@@ -3964,76 +3995,14 @@ export const createSqliteStorage = async ({
 
     getCommunityStateByUserId: (userId) => buildCommunityStateFromRows(database, userId),
 
-    upsertCommunityState: (userId, communityState, syncContext = undefined) => {
-      const resolvedUser = getResolvedUser(userId);
-
-      if (!resolvedUser) {
-        return null;
-      }
-
-      const normalizedSyncContext = assertNoStateConflict(userId, syncContext);
-      database.exec("BEGIN");
-
-      try {
-        const normalizedCommunity = normalizeCommunityState(communityState);
-        const updatedAt = new Date().toISOString();
-        const snapshot = {
-          profile: buildProfileStateFromRows(database, userId, resolvedUser),
-          meal: buildMealStateFromRows(database, userId),
-          water: buildWaterStateFromRows(database, userId),
-          fridge: buildFridgeStateFromRows(database, userId),
-          community: normalizedCommunity,
-          companion: buildCompanionStateFromRows(database, userId),
-        };
-        upsertSnapshotCache(database, userId, snapshot, updatedAt);
-        updateSnapshotMeta(userId, {
-          updatedAt,
-          deviceId: normalizedSyncContext.deviceId,
-        });
-        database.exec("COMMIT");
-        writeBackupSnapshot(userId, snapshot, "community-state", updatedAt);
-        return normalizedCommunity;
-      } catch (error) {
-        database.exec("ROLLBACK");
-        throw error;
-      }
+    upsertCommunityState: () => {
+      throw new CommunityApiError("COMMUNITY_UPGRADE_REQUIRED", 409);
     },
 
     getCompanionStateByUserId: (userId) => buildCompanionStateFromRows(database, userId),
 
-    upsertCompanionState: (userId, companionState, syncContext = undefined) => {
-      const resolvedUser = getResolvedUser(userId);
-
-      if (!resolvedUser) {
-        return null;
-      }
-
-      const normalizedSyncContext = assertNoStateConflict(userId, syncContext);
-      database.exec("BEGIN");
-
-      try {
-        const normalizedCompanion = normalizeCompanionState(companionState);
-        const updatedAt = new Date().toISOString();
-        const snapshot = {
-          profile: buildProfileStateFromRows(database, userId, resolvedUser),
-          meal: buildMealStateFromRows(database, userId),
-          water: buildWaterStateFromRows(database, userId),
-          fridge: buildFridgeStateFromRows(database, userId),
-          community: buildCommunityStateFromRows(database, userId),
-          companion: normalizedCompanion,
-        };
-        upsertSnapshotCache(database, userId, snapshot, updatedAt);
-        updateSnapshotMeta(userId, {
-          updatedAt,
-          deviceId: normalizedSyncContext.deviceId,
-        });
-        database.exec("COMMIT");
-        writeBackupSnapshot(userId, snapshot, "companion-state", updatedAt);
-        return normalizedCompanion;
-      } catch (error) {
-        database.exec("ROLLBACK");
-        throw error;
-      }
+    upsertCompanionState: () => {
+      throw new StateApiError("COMPANION_UPGRADE_REQUIRED", "Refresh the application to update your companion.");
     },
 
     addMealEntries: (userId, entries, syncContext = undefined) =>

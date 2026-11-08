@@ -145,8 +145,11 @@ const buildContextBlock = (context) =>
     `- Diet style: ${context.profile?.dietStyle ?? "balanced"}`,
     `- Onboarding preferred name: ${context.onboarding?.preferredName ?? "unknown"}`,
     `- Onboarding goal note: ${context.onboarding?.primaryGoalNote ?? "none"}`,
+    `- Onboarding selected goals: ${formatList(context.onboarding?.goalSelections)}`,
     `- Onboarding friction: ${context.onboarding?.mainFriction ?? "unknown"}`,
+    `- Onboarding all frictions: ${formatList(context.onboarding?.mainFrictions)}`,
     `- Onboarding motivation style: ${context.onboarding?.motivationStyle ?? "gentle"}`,
+    `- Onboarding support styles: ${formatList(context.onboarding?.motivationStyles)}`,
     `- Onboarding support note: ${context.onboarding?.supportNote ?? "none"}`,
     `- Structured profile: goal ${context.profile?.goal ?? context.goal}, latest weight ${Number(
       context.profile?.latestWeight ?? context.latestWeight
@@ -187,6 +190,7 @@ const buildContextBlock = (context) =>
       context.memory?.personality ?? context.assistantPersonality
     )}`,
     `- Assistant memory goals: ${formatList(context.memory?.goals)}`,
+    `- Assistant remembered favorite foods: ${formatList(context.memory?.favoriteFoods)}`,
     `- Assistant memory struggles: ${formatList(context.memory?.struggles)}`,
     `- Assistant memory habits: ${formatList(context.memory?.habits)}`,
     `- Assistant memory motivation triggers: ${formatList(

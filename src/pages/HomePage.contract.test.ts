@@ -63,4 +63,19 @@ describe("HomePage contract", () => {
     expect(discoveryIndex).toBeGreaterThan(assistantSectionIndex);
     expect(blueprintIndex).toBeGreaterThan(assistantSectionIndex);
   });
+
+  it("uses recorded pressure and explicit destinations instead of decorative health promises", async () => {
+    const source = await readSource(HOME_PAGE_SOURCE);
+    const report = await readSource("src/features/profile/BodyWeeklyReportCard.tsx");
+    expect(source).toContain("useSelector(selectLatestBloodPressure)");
+    expect(source).toContain("formatDateTime(latestBloodPressure.recordedAt, appLanguage)");
+    expect(source).toContain('copy.weight, icon: Scale, path: "/progress?section=weight"');
+    expect(source).toContain('copy.health, icon: HeartPulse, path: "/progress?section=body"');
+    expect(source).toContain('copy.trends, icon: BarChart3, path: "/progress?section=trends"');
+    expect(source).not.toContain("copy.activity");
+    expect(source).not.toContain("transparent 0 20%");
+    expect(report.indexOf('data-blood-pressure-history="true"')).toBeLessThan(report.indexOf("{report.checkIns === 0"));
+    expect(report).toContain("bloodPressureHistory.slice(0, visiblePressureRecords)");
+    expect(report).toContain("record.pulse ??");
+  });
 });

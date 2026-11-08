@@ -16,40 +16,35 @@ describe("auth and community visible error copy contract", () => {
   });
 
   it("keeps community action failures in product-language retry copy", async () => {
-    const source = await readSource("src/features/community/CommunityHubCard.tsx");
-
-    expect(source).toContain("saveFailed");
-    expect(source).toContain("message: copy.saveFailed");
-    expect(source).toContain("Оновлення стрічки");
-    expect(source).toContain("synchronizacji w chmurze");
-    expect(source).toContain("The feed update may appear after the next cloud sync.");
-    expect(source).not.toContain("локальний статус community");
-    expect(source).not.toContain("lokalny status community");
-    expect(source).not.toContain("local community status");
-    expect(source).not.toContain("getCommunityErrorMessage");
-    expect(source).not.toContain("error instanceof Error && error.message");
-    expect(source).not.toContain("Could not save community changes. Please try again.");
+    const source = await readSource("src/features/community/communityDirectCopy.ts");
+    expect(source).toContain("communityErrorCopy");
+    expect(source).toContain("labels.saveFailed");
+    expect(source).toContain("COMMUNITY_HANDLE_TAKEN");
+    expect(source).not.toContain("error.message");
+    expect(source).not.toContain("error.code}</");
   });
 
   it("keeps regular community actions localized instead of leaking English controls", async () => {
-    const source = await readSource("src/features/community/CommunityHubCard.tsx");
-
-    expect(source).toContain('title: "Спільнота Smart Nutrition"');
-    expect(source).toContain('title: "Społeczność Smart Nutrition"');
-    expect(source).toContain('like: "Підтримати"');
-    expect(source).toContain('save: "Зберегти"');
-    expect(source).toContain('unsave: "Прибрати"');
-    expect(source).toContain('like: "Wesprzyj"');
-    expect(source).toContain('save: "Zapisz"');
-    expect(source).toContain('unsave: "Usuń zapis"');
+    const source = await readSource("src/features/community/communityDirectCopy.ts");
+    expect(source).toContain('title: "Спільнота"');
+    expect(source).toContain('title: "Społeczność"');
+    expect(source).toContain('send: "Надіслати"');
+    expect(source).toContain('send: "Wyślij"');
+    expect(source).toContain('retry: "Повторити"');
+    expect(source).toContain('retry: "Ponów"');
   });
 
-  it("keeps the community hub before the AI blueprint", async () => {
+  it("defaults to chats and opens learning explicitly without a second social screen", async () => {
     const source = await readSource("src/pages/CommunityPage.tsx");
     const hubIndex = source.indexOf("<CommunityHubCard />");
-    const blueprintIndex = source.indexOf("<AIMasterBlueprintPanel");
+    const learningIndex = source.indexOf("<LearningHubCard />");
 
     expect(hubIndex).toBeGreaterThan(-1);
-    expect(blueprintIndex).toBeGreaterThan(hubIndex);
+    expect(learningIndex).toBeGreaterThan(hubIndex);
+    expect(source).toContain('searchParams.get("section") === "learning" ? "learning" : "community"');
+    expect(source).toContain('section === "community" ? <CommunityHubCard />');
+    expect(source).toContain("const LearningHubCard = lazy");
+    expect(source).toContain("<SectionTabs");
+    expect(source).not.toContain("AIMasterBlueprintPanel");
   });
 });

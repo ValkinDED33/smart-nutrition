@@ -20,7 +20,13 @@ export type RuntimeAnalyticsEvent =
   | "global_assistant_command_opened"
   | "assistant_followup_clicked"
   | "assistant_navigation_handoff"
-  | "onboarding_completed";
+  | "onboarding_completed"
+  | "feature_opened"
+  | "recommendation_selected"
+  | "recommendation_result"
+  | "learning_topic_opened"
+  | "learning_action_selected"
+  | "report_action_selected";
 
 export type RuntimeAnalyticsPropertyValue =
   | string

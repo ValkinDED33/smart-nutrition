@@ -98,7 +98,9 @@ describe("telegramService", () => {
     expect(message).toContain("Харчування — Продукти, рецепти, БЖВ");
     expect(message).toContain("Вода — Трекер, стаканчики");
     expect(message).toContain("Telegram поруч — Той самий помічник");
-    expect(message).toContain("Здоров'я — Тиск, аналізи");
+    expect(message).toContain("Тиск і пульс — Збережені показники та історія без діагнозів");
+    expect(message).toContain("Вага і прогрес — Записи ваги");
+    expect(message).not.toContain("Кроки, тренування");
     expect(message).toContain("Родина — Партнер, вагітність");
     expect(message).toContain("/today");
   });
@@ -109,7 +111,9 @@ describe("telegramService", () => {
     expect(message).toContain("Nutrition — Products, recipes");
     expect(message).toContain("Water — Tracker, glasses");
     expect(message).toContain("Telegram nearby — The same assistant");
-    expect(message).toContain("Health — Pressure, labs");
+    expect(message).toContain("Pressure and pulse — Saved readings and history, without diagnosis");
+    expect(message).toContain("Weight and progress — Weight records");
+    expect(message).not.toContain("Steps, workouts");
     expect(message).toContain("Family — Partner, pregnancy");
     expect(message).toContain("/today");
     expect(message).not.toContain("Харчування");
@@ -2545,7 +2549,7 @@ describe("telegramService", () => {
     service.stop("test shutdown");
   });
 
-  it("passes women-health profile context into Telegram AI conversation", async () => {
+  it("passes saved onboarding and women-health context into Telegram AI conversation", async () => {
     const instances = [];
     class TestBot {
       constructor() {
@@ -2602,6 +2606,23 @@ describe("telegramService", () => {
             goal: "maintain",
             dietStyle: "balanced",
             languagePreference: "uk",
+            assistant: {
+              name: "Luna",
+              tone: "gentle",
+              role: "coach",
+              humorEnabled: false,
+              onboarding: {
+                preferredName: "Ira",
+                primaryGoalNote: "Keep a steady meal routine",
+                goalSelections: ["more_energy"],
+                mainFriction: "emotional_eating",
+                mainFrictions: ["emotional_eating", "low_energy"],
+                motivationStyle: "gentle",
+                motivationStyles: ["gentle"],
+                supportNote: "Small steps without pressure",
+                completedAt: "2026-06-01T08:00:00.000Z",
+              },
+            },
             weightHistory: [
               { date: "2026-06-01T08:00:00.000Z", weight: 73 },
               { date: "2026-06-20T08:00:00.000Z", weight: 72 },
@@ -2645,6 +2666,16 @@ describe("telegramService", () => {
         language: "uk",
         userName: "Ira",
         gender: "female",
+        assistantName: "Luna",
+        assistantTone: "gentle",
+        assistantRole: "coach",
+        onboarding: expect.objectContaining({
+          primaryGoalNote: "Keep a steady meal routine",
+          goalSelections: ["more_energy"],
+          mainFrictions: ["emotional_eating", "low_energy"],
+          motivationStyles: ["gentle"],
+          supportNote: "Small steps without pressure",
+        }),
         womenHealth: expect.objectContaining({
           mode: "pregnant",
           pregnancyWeek: 19,

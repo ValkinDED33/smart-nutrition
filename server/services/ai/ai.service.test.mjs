@@ -16,6 +16,7 @@ const createAiServiceFixture = ({
   configOverrides = {},
   assistantMemoryRepository = null,
   assistantAgent = null,
+  stateService = null,
 } = {}) => {
   const aiRepository = {
     listConversationMessages: vi.fn(() => history),
@@ -59,12 +60,14 @@ const createAiServiceFixture = ({
       aiRepository,
       assistantMemoryRepository,
       assistantAgent,
+      stateService,
       config,
     }),
   };
 };
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
@@ -291,7 +294,7 @@ describe("ai.service", () => {
     expect(aiRepository.clearConversationMessages).toHaveBeenCalledWith(currentUser.id);
   });
 
-  it("merges incoming companion memory into remote assistant context", async () => {
+  it("uses contextual memory without pretending that every prompt persisted new facts", async () => {
     const fetchMock = vi.fn(async () => ({
       ok: true,
       json: async () => ({
@@ -334,16 +337,7 @@ describe("ai.service", () => {
       },
     });
 
-    expect(assistantMemoryRepository.upsert).toHaveBeenCalledWith(
-      expect.objectContaining({
-        assistantName: "Diana",
-        goals: expect.arrayContaining(["steady fat loss", "cut"]),
-        struggles: expect.arrayContaining(["evening snacking"]),
-        habits: expect.arrayContaining(["prefers short check-ins"]),
-        motivationTriggers: expect.arrayContaining(["direct accountability"]),
-        lastMood: "focused",
-      })
-    );
+    expect(assistantMemoryRepository.upsert).not.toHaveBeenCalled();
 
     const providerBody = JSON.parse(fetchMock.mock.calls[0][1].body);
     const contextBlock = providerBody.messages[1].content;
@@ -351,6 +345,43 @@ describe("ai.service", () => {
     expect(contextBlock).toContain("steady fat loss");
     expect(contextBlock).toContain("evening snacking");
     expect(contextBlock).toContain("direct accountability");
+  });
+
+  it("loads saved onboarding into the backend context instead of trusting stale web hints", async () => {
+    const assistantAgent = { run: vi.fn(async () => ({ handled: true, text: "Confirmed context", actions: [] })) };
+    const stateService = { getProfileState: vi.fn(async () => ({ goal: "maintain", assistant: {
+      name: "Saved assistant", tone: "focused", onboarding: { preferredName: "Saved name", mainFriction: "chaotic_schedule", mainFrictions: ["chaotic_schedule", "social_pressure"], motivationStyle: "direct", motivationStyles: ["direct"], primaryGoalNote: "Saved goal", supportNote: "Saved support", completedAt: "2026-11-05" },
+    } })) };
+    const { service } = createAiServiceFixture({ assistantAgent, stateService });
+    await service.askQuestion(currentUser, { question: "Help with the day", context: { goal: "bulk", assistantName: "Stale assistant", onboarding: { primaryGoalNote: "forged" }, memory: { goals: ["forged memory"] } } });
+    const context = assistantAgent.run.mock.calls[0][0].context;
+    expect(context).toMatchObject({ goal: "maintain", userName: "Saved name", assistantName: "Saved assistant", onboarding: { primaryGoalNote: "Saved goal", mainFrictions: ["chaotic_schedule", "social_pressure"], motivationStyles: ["direct"], supportNote: "Saved support" } });
+    expect(context.memory.goals).not.toContain("forged memory");
+  });
+
+  it("does not silently replace an unavailable saved context with defaults", async () => {
+    const assistantAgent = { run: vi.fn() };
+    const stateService = { getProfileState: vi.fn(async () => { throw new Error("private storage text"); }) };
+    const { service } = createAiServiceFixture({ assistantAgent, stateService });
+    await expect(service.askQuestion(currentUser, { question: "Help with the day" })).rejects.toMatchObject({ code: "ASSISTANT_CONTEXT_UNAVAILABLE" });
+    expect(assistantAgent.run).not.toHaveBeenCalled();
+  });
+
+  it("does not revive forgotten facts through old messages or forged browser memory", async () => {
+    const fetchMock = vi.fn(async () => ({ ok: true, json: async () => ({ choices: [{ message: { content: "A safe new reply" } }] }) }));
+    vi.stubGlobal("fetch", fetchMock);
+    const assistantMemoryRepository = { findByUserId: async () => ({ enabled: false, historyCutoffAt: "2026-11-05T12:00:00.000Z", favoriteFoods: [] }) };
+    const stateService = { getProfileState: async () => ({ goal: "maintain", assistant: { onboarding: { primaryGoalNote: "Current goal" } } }) };
+    const { service } = createAiServiceFixture({ assistantMemoryRepository, stateService, history: [
+      { role: "user", text: "forgotten-private-fact", createdAt: "2026-11-04T12:00:00.000Z" },
+      { role: "user", text: "new conversation", createdAt: "2026-11-05T12:01:00.000Z" },
+    ] });
+    await service.askQuestion(currentUser, { question: "Help with the day", context: { memory: { goals: ["forgotten-private-fact"] } } });
+    const body = fetchMock.mock.calls[0][1].body;
+    expect(body).not.toContain("forgotten-private-fact");
+    expect(body).toContain("new conversation");
+    expect(body).toContain("Current goal");
+    expect((await service.getConversationHistory(currentUser)).some((message) => message.text === "forgotten-private-fact")).toBe(true);
   });
 
   it("blocks suspicious assistant prompt injection attempts before calling a provider", async () => {
@@ -378,6 +409,32 @@ describe("ai.service", () => {
         blockedReason: "prompt_injection",
       })
     );
+  });
+
+  it("excludes a pre-forgetting turn even when its provider finishes after forgetting", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-11-05T12:00:00.000Z"));
+    let finishProvider, notifyStarted, memory = null;
+    const started = new Promise((resolve) => { notifyStarted = resolve; });
+    const pendingProvider = new Promise((resolve) => { finishProvider = resolve; });
+    const response = (text) => ({ ok: true, json: async () => ({ choices: [{ message: { content: text } }] }) });
+    const fetchMock = vi.fn().mockImplementationOnce(() => { notifyStarted(); return pendingProvider; }).mockResolvedValue(response("Current reply"));
+    vi.stubGlobal("fetch", fetchMock);
+    const history = [];
+    const { service, aiRepository } = createAiServiceFixture({ history,
+      assistantMemoryRepository: { findByUserId: async () => memory },
+      stateService: { getProfileState: async () => ({ goal: "maintain", assistant: {} }) },
+    });
+    aiRepository.insertConversationMessage.mockImplementation((message) => { history.push(message); });
+    const pending = service.askQuestion(currentUser, { question: "Help with the day", context: {} });
+    await started;
+    vi.setSystemTime(new Date("2026-11-05T12:00:01.000Z"));
+    memory = { enabled: false, historyCutoffAt: new Date().toISOString(), favoriteFoods: [] };
+    finishProvider(response("pre-forgetting-private-fact"));
+    await pending;
+    expect(history.some((message) => message.text === "pre-forgetting-private-fact")).toBe(true);
+    await service.askQuestion(currentUser, { question: "What now?", context: {} });
+    expect(fetchMock.mock.calls[1][1].body).not.toContain("pre-forgetting-private-fact");
   });
 
   it("enforces per-user assistant cooldowns", async () => {

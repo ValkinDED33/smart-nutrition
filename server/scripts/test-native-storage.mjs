@@ -1,0 +1,228 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { basename, dirname, join, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
+import { Pool } from "pg";
+import { MongoClient } from "mongodb";
+import { createStorage } from "../storage/index.mjs";
+import { createAssistantMemoryRepository } from "../repositories/assistantMemoryRepository.mjs";
+import { createCommunityService } from "../services/communityService.mjs";
+import { createPlatformService } from "../services/platformService.mjs";
+import { createPlatformRepository } from "../repositories/platformRepository.mjs";
+import { createInitialProfileState } from "../lib/domain.mjs";
+import { companionCatalog } from "../services/companionProgressPolicy.mjs";
+
+const fail = (code) => { const error = new Error(code); error.code = code; throw error; };
+const GUARD = "smart-nutrition-native-qa-v1";
+
+export const readNativeQaConfig = (env = process.env) => {
+  const provider = env.SN_NATIVE_QA_PROVIDER;
+  const name = env.SN_NATIVE_QA_DATABASE;
+  if (!["postgres", "mongodb"].includes(provider)) fail("QA_PROVIDER_REQUIRED");
+  if (!/^smart_nutrition_qa_[a-z0-9_]{8,48}$/.test(name ?? "")) fail("QA_DATABASE_NAME_REQUIRED");
+  if (env.SN_NATIVE_QA_CONFIRM_DATABASE !== name) fail("QA_DATABASE_CONFIRMATION_REQUIRED");
+  const uri = provider === "postgres" ? env.SN_NATIVE_QA_POSTGRES_URL : env.SN_NATIVE_QA_MONGO_URI;
+  if (!uri) fail("QA_CONNECTION_REQUIRED");
+  if ([env.SMART_NUTRITION_DATABASE_URL, env.DATABASE_URL, env.POSTGRES_URL,
+    env.SMART_NUTRITION_MONGO_URI, env.SMART_NUTRITION_MONGODB_URI, env.MONGODB_URI].includes(uri)) fail("PRODUCTION_CONNECTION_REFUSED");
+  try {
+    if (provider === "postgres") {
+      const url = new URL(uri);
+      if (!["postgres:", "postgresql:"].includes(url.protocol) || decodeURIComponent(url.pathname.slice(1)) !== name ||
+        [...url.searchParams.keys()].some((key) => !["sslmode", "application_name"].includes(key))) fail("QA_CONNECTION_TARGET_MISMATCH");
+    } else {
+      const queryStart = uri.indexOf("?");
+      const query = new URLSearchParams(queryStart >= 0 ? uri.slice(queryStart + 1) : "");
+      if ([...query.keys()].some((key) => key.toLowerCase() === "dbname")) fail("QA_CONNECTION_TARGET_MISMATCH");
+      const client = new MongoClient(uri);
+      if (client.options.dbName !== name || client.options.readPreference.mode !== "primary") fail("QA_CONNECTION_TARGET_MISMATCH");
+    }
+  } catch (error) {
+    if (error.code === "QA_CONNECTION_TARGET_MISMATCH") throw error;
+    fail("QA_CONNECTION_INVALID");
+  }
+  return { provider, name, uri };
+};
+
+const preflight = async ({ provider, name, uri }) => {
+  if (provider === "postgres") {
+    const pool = new Pool({ connectionString: uri, connectionTimeoutMillis: 10_000 });
+    let client;
+    try {
+      client = await pool.connect();
+      const actual = (await client.query("SELECT current_database() AS name, current_schema() AS schema")).rows[0];
+      if (actual?.name !== name || actual.schema !== "public") fail("QA_CONNECTED_DATABASE_MISMATCH");
+      await client.query("SELECT pg_advisory_lock(1936614254, 7162)");
+      try {
+        const tables = (await client.query(`SELECT schemaname, tablename FROM pg_catalog.pg_tables
+          WHERE schemaname NOT IN ('pg_catalog', 'information_schema') AND schemaname NOT LIKE 'pg_toast%'`)).rows;
+        if (tables.some((row) => row.schemaname !== "public")) fail("NON_QA_DATABASE_REFUSED");
+        if (tables.length) {
+          if (!tables.some((row) => row.tablename === "sn_native_qa_guard")) fail("NON_QA_DATABASE_REFUSED");
+          if ((await client.query("SELECT marker FROM sn_native_qa_guard WHERE id = 1")).rows[0]?.marker !== GUARD) fail("NON_QA_DATABASE_REFUSED");
+        } else {
+          await client.query("CREATE TABLE sn_native_qa_guard (id INTEGER PRIMARY KEY, marker TEXT NOT NULL)");
+          await client.query("INSERT INTO sn_native_qa_guard (id, marker) VALUES (1, $1)", [GUARD]);
+        }
+      } finally { await client.query("SELECT pg_advisory_unlock(1936614254, 7162)"); }
+    } finally { client?.release(); await pool.end(); }
+  } else {
+    const client = new MongoClient(uri, { serverSelectionTimeoutMS: 10_000 });
+    try {
+      await client.connect();
+      const database = client.db(name), hello = await database.command({ hello: 1 });
+      if (!hello.setName && hello.msg !== "isdbgrid") fail("MONGO_REPLICA_SET_REQUIRED");
+      const collections = await database.listCollections({}, { nameOnly: true }).toArray();
+      if (collections.length && (await database.collection("sn_native_qa_guard").findOne({ _id: GUARD }))?.marker !== GUARD) fail("NON_QA_DATABASE_REFUSED");
+      await database.collection("sn_native_qa_guard").updateOne({ _id: GUARD }, { $setOnInsert: { marker: GUARD } }, { upsert: true });
+    } finally { await client.close(); }
+  }
+};
+
+const runNativeStorageAcceptance = async (target) => {
+  target = readNativeQaConfig({ ...process.env, SN_NATIVE_QA_PROVIDER: target?.provider,
+    SN_NATIVE_QA_DATABASE: target?.name, SN_NATIVE_QA_CONFIRM_DATABASE: target?.name,
+    SN_NATIVE_QA_POSTGRES_URL: target?.provider === "postgres" ? target.uri : undefined,
+    SN_NATIVE_QA_MONGO_URI: target?.provider === "mongodb" ? target.uri : undefined });
+  let step = "preflight", first, second, directory, result, failure;
+  const users = ["a", "b", "moderator"].map((name) => ({ id: `nativeqa_${randomUUID()}`, name: `Native QA ${name}`,
+    email: `nativeqa-${randomUUID()}@example.test`, role: name === "moderator" ? "MODERATOR" : "USER",
+    age: 30, height: 175, weight: 70, gender: "male", activity: "moderate", goal: "maintain",
+    passwordHash: "synthetic-unusable-hash", passwordSalt: "synthetic-unused-salt", passwordVersion: "pbkdf2-sha256",
+    emailVerified: true, createdAt: new Date().toISOString() }));
+  const [a, b, moderator] = users;
+  const quiet = { info() {}, warn() {} };
+  try {
+    await preflight(target);
+    directory = await mkdtemp(join(tmpdir(), "smart-nutrition-native-qa-"));
+    const config = { databaseProvider: target.provider, postgresUrl: target.provider === "postgres" ? target.uri : undefined,
+      mongoUri: target.provider === "mongodb" ? target.uri : undefined, mongoDatabaseName: target.name,
+      mongoConnectRetries: 1, logger: quiet, communityV2Enabled: true, dataDir: directory,
+      backupDir: join(directory, "backups"), backupIntervalMs: 3_600_000, maxBackupFilesPerUser: 2 };
+    step = "migration-and-independent-connections";
+    const connections = await Promise.allSettled([createStorage(config), createStorage(config)]);
+    first = connections[0].status === "fulfilled" ? connections[0].value : undefined;
+    second = connections[1].status === "fulfilled" ? connections[1].value : undefined;
+    const failedConnection = connections.find((connection) => connection.status === "rejected");
+    if (failedConnection) throw failedConnection.reason;
+    for (const user of users) {
+      await first.insertUser(user);
+      await first.upsertSnapshot(user.id, { profile: createInitialProfileState(user) });
+    }
+    step = "legacy-companion-import";
+    const paidAppearance = companionCatalog.find((item) => item.available && item.price > 0 && item.companionKind);
+    const legacy = { coins: paidAppearance.price + 7, xp: 120 };
+    if (target.provider === "postgres") {
+      const seed = new Pool({ connectionString: target.uri });
+      try { await seed.query("UPDATE snapshots SET companion_json = $1 WHERE user_id = $2", [JSON.stringify(legacy), a.id]); }
+      finally { await seed.end(); }
+    } else {
+      const seed = new MongoClient(target.uri);
+      try { await seed.connect(); await seed.db(target.name).collection("states").updateOne({ userId: a.id }, { $set: { companion: legacy } }); }
+      finally { await seed.close(); }
+    }
+    assert.equal((await first.companionProgress.reconcile(a.id)).state.coins, legacy.coins);
+    step = "concurrent-companion-rewards-and-purchase";
+    await first.addMealEntries(a.id, [{ id: `native-reward-${randomUUID()}`, quantity: 100, eatenAt: new Date().toISOString(),
+      mealType: "snack", product: { id: "native-qa-food", name: "Synthetic QA food", nutrients: { calories: 100 } } }]);
+    const rewardResults = await Promise.all([first.companionProgress.reconcile(a.id), second.companionProgress.reconcile(a.id)]);
+    assert.equal(rewardResults.flatMap((item) => item.awardedEvents).filter((event) => event === "meal_added").length, 1);
+    await Promise.all([first.companionProgress.select(a.id, paidAppearance.id), second.companionProgress.select(a.id, paidAppearance.id)]);
+    assert.equal((await first.companionProgress.find(a.id)).state.coins, 9);
+    assert.equal((await first.companionProgress.exportForUser(a.id)).receipts.filter((row) => row.event_type === "meal_added" && row.granted === 1).length, 1);
+    await assert.rejects(async () => first.upsertCompanionState(a.id, { coins: 99999 }), { code: "COMPANION_UPGRADE_REQUIRED" });
+    step = "legacy-memory-import";
+    await writeFile(join(directory, "assistant-memory.json"), JSON.stringify({ [a.id]: { goals: ["legacy QA goal"] } }));
+    const memories = await createAssistantMemoryRepository({ storage: first, dataDir: directory, logger: quiet });
+    const otherMemories = await createAssistantMemoryRepository({ storage: second, dataDir: directory, logger: quiet });
+    assert.deepEqual((await memories.findByUserId(a.id)).goals, ["legacy QA goal"]);
+    step = "concurrent-memory-writes";
+    await Promise.all(Array.from({ length: 12 }, (_, index) => (index % 2 ? memories : otherMemories).upsert({ userId: a.id, goals: [`goal-${index}`] })));
+    assert.equal((await memories.findByUserId(a.id)).goals.length, 13);
+    const version = (await memories.findByUserId(a.id)).revision;
+    await memories.replace(a.id, { goals: ["corrected QA goal"] }, version);
+    await assert.rejects(otherMemories.replace(a.id, { goals: ["stale"] }, version), { code: "ASSISTANT_MEMORY_CONFLICT" });
+    await memories.upsert({ userId: b.id, goals: ["Forget QA goal"] });
+    const forgotten = await memories.forget(b.id, (await memories.findByUserId(b.id)).revision);
+    assert.equal(await otherMemories.upsert({ userId: b.id, goals: ["must not revive"] }), null);
+    assert.equal(forgotten.enabled, false);
+    step = "two-account-consent-and-concurrent-messages";
+    const community = createCommunityService({ communityRepository: first.community, logger: quiet });
+    const peer = createCommunityService({ communityRepository: second.community, logger: quiet });
+    for (const user of users) await community.saveProfile(user, { displayName: user.name, handle: `qa_${randomUUID().replaceAll("-", "").slice(0, 18)}`, discoverable: true });
+    const requested = await community.requestFriend(a, { userId: b.id });
+    const { connection } = await peer.respondRequest(b, requested.connection.requestId, "accept");
+    await Promise.all(Array.from({ length: 12 }, (_, index) => (index % 2 ? community : peer).sendMessage(a, connection.id, {
+      clientMessageId: `native-message-${index}`, text: `Synthetic message ${index}`,
+    })));
+    const sent = (await peer.listMessages(b, connection.id)).items;
+    assert.equal(sent.length, 12); assert.equal(new Set(sent.map((message) => message.sequence)).size, 12);
+    await community.sendMessage(a, connection.id, { clientMessageId: "native-message-0", text: "Synthetic message 0" });
+    assert.equal((await peer.listMessages(b, connection.id)).items.length, 12);
+    step = "transaction-rollback";
+    await assert.rejects(async () => first.community.changePair({ actorId: a.id, peerId: b.id, pairId: connection.id }, ({ pair }) => ({
+      pair: { ...pair, lastSequence: pair.lastSequence + 1 }, message: { ...sent[0], sequence: pair.lastSequence + 1, clientMessageId: "rollback-failure" }, result: {},
+    })));
+    assert.equal((await peer.listMessages(b, connection.id)).items.length, 12);
+    step = "moderation-and-export";
+    const reported = await peer.reportContent(b, { conversationId: connection.id, messageId: sent[0].id, reason: "Synthetic QA report", clientMessageId: "native-report-0001" });
+    const platform = createPlatformService({ platformRepository: createPlatformRepository(first), communityModeration: first.communityModeration, config: {} });
+    assert.ok((await platform.listContentReportsPage(moderator)).items.some((item) => item.id === reported.reportId));
+    await platform.reviewCommunityReport(moderator, reported.reportId, { decision: "reviewed", expectedStatus: "open", note: "Synthetic QA decision" });
+    assert.equal((await first.communityModeration.exportForUser(b.id)).messages.length, 12);
+    step = "restart-and-forget-preservation";
+    await first.close(); first = undefined;
+    first = await createStorage({ ...config, communityV2Enabled: false });
+    assert.equal(first.community, undefined);
+    assert.equal((await first.assistantMemory.find(b.id)).enabled, false);
+    assert.equal((await first.companionProgress.find(a.id)).state.coins, 9);
+    assert.equal((await first.companionProgress.find(a.id)).appearanceKind, paidAppearance.companionKind);
+    assert.equal((await first.communityModeration.exportForUser(b.id)).messages.length, 12);
+    await assert.rejects(async () => first.upsertCommunityState(a.id, { messages: [] }), { code: "COMMUNITY_UPGRADE_REQUIRED" });
+    step = "deletion-race-and-redaction";
+    await Promise.allSettled([otherMemories.upsert({ userId: a.id, goals: ["racing deletion"] }), second.companionProgress.reconcile(a.id), first.deleteUser(a.id)]);
+    assert.equal(await first.findUserById(a.id), null);
+    assert.equal(await second.assistantMemory.find(a.id), null);
+    assert.equal(await second.assistantMemory.mutate(a.id, () => ({ goals: ["orphan"] })), null);
+    assert.equal(await second.companionProgress.reconcile(a.id), null);
+    assert.deepEqual(await second.companionProgress.exportForUser(a.id), { progress: null, receipts: [] });
+    assert.ok((await first.communityModeration.exportForUser(b.id)).messages.every((message) => message.senderId !== a.id || message.deleted && message.text === ""));
+    result = { provider: target.provider, passed: true, independentConnections: 2, concurrentMemoryWrites: 12, concurrentMessages: 12,
+      rollback: true, restart: true, forgetting: true, deletionRace: true, companionRewards: true, companionConcurrentPurchase: true, productionUsed: false };
+  } catch (error) {
+    const safe = new Error(`NATIVE_ACCEPTANCE_FAILED at ${step}`);
+    safe.code = "NATIVE_ACCEPTANCE_FAILED"; safe.step = step; safe.driverCode = String(error.code ?? "ASSERTION_OR_STORAGE_FAILURE").slice(0, 60);
+    failure = safe;
+  } finally {
+    const owner = first ?? second;
+    let cleanupFailed = false;
+    if (owner) for (const user of users) {
+      try { await owner.deleteUser(user.id); } catch { cleanupFailed = true; }
+    }
+    for (const storage of [first, second]) {
+      try { await storage?.close(); } catch { cleanupFailed = true; }
+    }
+    if (directory) {
+      if (dirname(directory) !== resolve(tmpdir()) || !basename(directory).startsWith("smart-nutrition-native-qa-")) cleanupFailed = true;
+      else try { await rm(directory, { recursive: true, force: true }); } catch { cleanupFailed = true; }
+    }
+    if (cleanupFailed) {
+      const error = new Error("NATIVE_QA_CLEANUP_FAILED");
+      error.code = "NATIVE_QA_CLEANUP_FAILED"; error.step = "cleanup";
+      if (failure) failure.cleanupFailed = true;
+      else failure = error;
+    }
+  }
+  if (failure) throw failure;
+  return result;
+};
+
+if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url) {
+  try { console.log(JSON.stringify(await runNativeStorageAcceptance(readNativeQaConfig()))); }
+  catch (error) {
+    console.error(JSON.stringify({ passed: false, code: error.code ?? "NATIVE_QA_FAILED", step: error.step ?? "configuration", driverCode: error.driverCode, cleanupFailed: error.cleanupFailed }));
+    process.exitCode = 1;
+  }
+}

@@ -1,7 +1,8 @@
 import { useMemo, useState } from "react";
 import { useDispatch, useSelector } from "react-redux";
 import { useNavigate } from "react-router-dom";
-import { Box, Button, Chip, Paper, Stack, Typography } from "@mui/material";
+import { useQuery } from "@tanstack/react-query";
+import { Alert, Box, Button, Chip, IconButton, Paper, Stack, Tooltip, Typography } from "@mui/material";
 import {
   Activity,
   BarChart3,
@@ -15,11 +16,13 @@ import {
   ShieldCheck,
   Sparkles,
   Users,
+  RefreshCw,
   type LucideIcon,
 } from "lucide-react";
 import type { AppDispatch, RootState } from "../../app/store";
 import {
   canPurchaseCompanionItem,
+  createInitialCompanionState,
   companionShopCatalog,
   getEquippedCompanionItems,
   getOwnedCompanionItems,
@@ -35,7 +38,7 @@ import {
   CompanionAvatar as AssistantAvatar,
 } from "@features/assistant-3d";
 import { useLanguage } from "../../shared/language";
-import { applyCompanionShopSelectionInCloud } from "../companion/companionCloudSync";
+import { applyCompanionShopSelectionInCloud, refreshCompanionProgressInCloud } from "../companion/companionCloudSync";
 import { useCompanionRenderModePreference } from "./useCompanionRenderModePreference";
 import { getAssistantDisplayName } from "@features/assistant/assistantDisplayName";
 import {
@@ -46,6 +49,7 @@ import {
 
 const COLLECTION_ACTION_BACKGROUND = "rgba(229,249,255,0.08)";
 const COLLECTION_HIGHLIGHT_COLOR = "rgba(229,249,255,0.16)";
+const UNCONFIRMED_COMPANION = createInitialCompanionState("1970-01-01T00:00:00.000Z");
 
 const shopCopy = {
   uk: {
@@ -90,6 +94,8 @@ const shopCopy = {
     available: "Доступно",
     saving: "Зберігаю...",
     saveError: "Не вдалося зберегти образ у хмарі. Спробуйте ще раз.",
+    refresh: "Оновити прогрес",
+    loading: "Завантаження прогресу",
     coins: "монет",
     profileLook: "Образ із профілю",
     freePrice: "безкоштовно",
@@ -165,6 +171,8 @@ const shopCopy = {
     available: "Dostępne",
     saving: "Zapisuję...",
     saveError: "Nie udało się zapisać wyglądu w chmurze. Spróbuj ponownie.",
+    refresh: "Odśwież postęp",
+    loading: "Ładowanie postępu",
     coins: "monet",
     profileLook: "Wygląd z profilu",
     freePrice: "za darmo",
@@ -240,6 +248,8 @@ const shopCopy = {
     available: "Available",
     saving: "Saving...",
     saveError: "Could not save the look to cloud. Try again.",
+    refresh: "Refresh progress",
+    loading: "Loading progress",
     coins: "coins",
     profileLook: "Profile look",
     freePrice: "free",
@@ -475,12 +485,12 @@ const CompanionShopCard = () => {
   const navigate = useNavigate();
   const profile = useSelector((state: RootState) => state.profile);
   const assistant = profile.assistant;
-  const authMeta = useSelector((state: RootState) => state.auth.cloudMeta);
-  const meal = useSelector((state: RootState) => state.meal);
-  const water = useSelector((state: RootState) => state.water);
-  const fridge = useSelector((state: RootState) => state.fridge);
-  const community = useSelector((state: RootState) => state.community);
-  const companion = useSelector((state: RootState) => state.companion);
+  const userId = useSelector((state: RootState) => state.auth.user?.id);
+  const savedCompanion = useSelector((state: RootState) => state.companion);
+  const progressQuery = useQuery({ queryKey: ["companion-progress", userId], enabled: Boolean(userId), retry: false, staleTime: 30_000,
+    queryFn: ({ signal }) => refreshCompanionProgressInCloud(dispatch, { userId: userId! }, signal) });
+  const canonical = Boolean(userId && savedCompanion.serverUserId === userId && savedCompanion.serverRevision);
+  const companion = canonical ? savedCompanion : UNCONFIRMED_COMPANION;
   const [savingItemId, setSavingItemId] = useState<string | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [activeFilter, setActiveFilter] = useState<CompanionShopFilter>("all");
@@ -548,6 +558,7 @@ const CompanionShopCard = () => {
     const canBuy = canPurchaseCompanionItem(companion, item);
 
     if (
+      !canonical ||
       savingItemId !== null ||
       !item.available ||
       isCompanionItemEquipped(companion, item.id)
@@ -566,13 +577,7 @@ const CompanionShopCard = () => {
       await applyCompanionShopSelectionInCloud(
         dispatch,
         {
-          auth: { cloudMeta: authMeta },
-          profile,
-          meal,
-          water,
-          fridge,
-          community,
-          companion,
+          userId: userId ?? "",
         },
         item
       );
@@ -660,7 +665,8 @@ const CompanionShopCard = () => {
               "&::-webkit-scrollbar": { display: "none" },
             }}
           >
-            <Chip label={`${copy.balance}: ${companion.coins}`} color="primary" size="small" />
+            <Tooltip title={copy.refresh}><span><IconButton aria-label={copy.refresh} disabled={!userId || progressQuery.isFetching || savingItemId !== null} onClick={() => void progressQuery.refetch()}><RefreshCw size={18} /></IconButton></span></Tooltip>
+            <Chip label={`${copy.balance}: ${canonical ? companion.coins : "..."}`} color="primary" size="small" />
             <Chip
               label={`${copy.equippedCount}: ${companion.equippedItemIds.length}`}
               variant="outlined"
@@ -676,6 +682,8 @@ const CompanionShopCard = () => {
           </Stack>
         </Stack>
 
+        {progressQuery.isFetching && <Typography role="status" variant="body2">{copy.loading}</Typography>}
+        {progressQuery.isError && <Alert severity="warning">{copy.saveError}</Alert>}
         {saveError ? (
           <Typography color="error" variant="body2" sx={{ fontWeight: 800 }}>
             {saveError}
@@ -917,7 +925,7 @@ const CompanionShopCard = () => {
                   const actionLabel = isOwned || isFree ? copy.choose : copy.buyAndChoose;
                   const priceLabel = isFree ? copy.freePrice : `${item.price} ${copy.coins}`;
                   const isSaving = savingItemId === item.id;
-                  const buttonDisabled = savingItemId !== null || isEquipped || isLocked;
+                  const buttonDisabled = !canonical || savingItemId !== null || isEquipped || isLocked;
 
                   return (
                     <Paper
@@ -1261,6 +1269,7 @@ const CompanionShopCard = () => {
                       <Button
                         variant="contained"
                         disabled={
+                          !canonical ||
                           savingItemId !== null ||
                           focusedPreviewEquipped ||
                           focusedPreviewLocked

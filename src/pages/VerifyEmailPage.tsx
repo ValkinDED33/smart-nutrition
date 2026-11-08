@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from "react";
-import { useDispatch, useSelector } from "react-redux";
+import { useDispatch } from "react-redux";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { Alert, Button, CircularProgress, Stack, Typography } from "@mui/material";
-import type { AppDispatch, RootState } from "../app/store";
+import type { AppDispatch } from "../app/store";
 import { setCredentials } from "../features/auth/authSlice";
 import {
   applyRemoteSnapshotWithSyncPolicy,
@@ -14,7 +14,6 @@ import {
 } from "@features/auth/authSessionProfile";
 import { createCompanionRewardAnalyticsPayload } from "../features/companion";
 import { applyCompanionRewardInCloud } from "../features/companion/companionCloudSync";
-import { normalizeCompanionState } from "../features/companion/model/store";
 import { getProfileCloudActionCopy } from "../features/profile/profileCloudActionCopy";
 import { useProfileCloudAction } from "../features/profile/useProfileCloudAction";
 import {
@@ -31,8 +30,6 @@ import { AuthSurface } from "@shared/ui";
 
 const VerifyEmailPage = () => {
   const dispatch = useDispatch<AppDispatch>();
-  const companion = useSelector((state: RootState) => state.companion);
-  const companionRef = useRef(companion);
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const { t, appLanguage } = useLanguage();
@@ -48,10 +45,6 @@ const VerifyEmailPage = () => {
   useEffect(() => {
     clearSensitiveSearchParamsFromCurrentUrl(["token"]);
   }, []);
-
-  useEffect(() => {
-    companionRef.current = companion;
-  }, [companion]);
 
   useEffect(() => {
     profileActionRef.current = profileAction;
@@ -121,18 +114,13 @@ const VerifyEmailPage = () => {
         }
 
         let companionRewardPayload = {};
-        const sessionCompanion =
-          snapshot && "companion" in snapshot
-            ? normalizeCompanionState(snapshot.companion)
-            : companionRef.current;
-
         try {
-          await applyCompanionRewardInCloud(
+          const receipt = await applyCompanionRewardInCloud(
             dispatch,
-            { companion: sessionCompanion },
+            { userId: user.id },
             "registration_completed"
           );
-          companionRewardPayload =
+          if (receipt.awardedEvents.includes("registration_completed")) companionRewardPayload =
             createCompanionRewardAnalyticsPayload("registration_completed");
         } catch {
           // Verification/session succeeded. The sync slice records companion

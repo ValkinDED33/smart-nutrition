@@ -324,6 +324,13 @@ export const readJsonBody = async (request, bodyLimitBytes) =>
     const chunks = [];
     let totalLength = 0;
     let contentTypeChecked = false;
+    let failed = false;
+    const rejectBody = (code) => {
+      if (failed) return;
+      failed = true;
+      chunks.length = 0;
+      reject(new Error(code));
+    };
 
     const assertJsonContentType = () => {
       if (contentTypeChecked) {
@@ -336,12 +343,12 @@ export const readJsonBody = async (request, bodyLimitBytes) =>
         return true;
       }
 
-      reject(new Error("UNSUPPORTED_MEDIA_TYPE"));
-      request.destroy();
+      rejectBody("UNSUPPORTED_MEDIA_TYPE");
       return false;
     };
 
     request.on("data", (chunk) => {
+      if (failed) return;
       if (chunk.length > 0 && !assertJsonContentType()) {
         return;
       }
@@ -349,8 +356,7 @@ export const readJsonBody = async (request, bodyLimitBytes) =>
       totalLength += chunk.length;
 
       if (totalLength > bodyLimitBytes) {
-        reject(new Error("BODY_TOO_LARGE"));
-        request.destroy();
+        rejectBody("BODY_TOO_LARGE");
         return;
       }
 
@@ -358,6 +364,7 @@ export const readJsonBody = async (request, bodyLimitBytes) =>
     });
 
     request.on("end", () => {
+      if (failed) return;
       if (chunks.length === 0) {
         resolve({});
         return;

@@ -103,6 +103,14 @@ const createAuthServiceFixture = ({ configOverrides = {} } = {}) => {
 };
 
 describe("authService", () => {
+  it("records a deletion request without claiming deletion or revoking sessions when storage refuses", async () => {
+    const { authRepository, service } = createAuthServiceFixture();
+    authRepository.deleteUser.mockRejectedValue(new Error("Storage unavailable"));
+    await expect(service.deleteAccount({ id: "account-a", role: "USER", email: "a@example.test" })).rejects.toThrow("Storage unavailable");
+    expect(authRepository.deleteSessionsByUserId).not.toHaveBeenCalled();
+    expect(authRepository.clearLoginAttempt).not.toHaveBeenCalled();
+    expect(authRepository.createAuditLog).toHaveBeenCalledWith(expect.objectContaining({ action: "auth.account_deletion_requested" }));
+  });
   it("does not run owner promotion side effects during auth service construction", () => {
     const { authRepository } = createAuthServiceFixture({
       configOverrides: { superAdminEmail: "owner@example.com" },
@@ -456,7 +464,7 @@ describe("authService", () => {
     );
   });
 
-  it("uses the selected registration language for the initial profile and community seed", async () => {
+  it("keeps registration language without seeding fake community activity", async () => {
     const { stateRepository, emailService, service } = createAuthServiceFixture({
       configOverrides: {
         registrationVerificationTokenTtlMs: 900000,
@@ -487,18 +495,7 @@ describe("authService", () => {
           languagePreference: "pl",
         }),
         community: expect.objectContaining({
-          posts: expect.arrayContaining([
-            expect.objectContaining({
-              title: "Białkowe śniadanie w słoiku",
-              body: expect.stringContaining("Jogurt grecki"),
-            }),
-          ]),
-          progressCards: expect.arrayContaining([
-            expect.objectContaining({
-              metricLabel: "Rytm wody",
-              metricValue: "7 dni",
-            }),
-          ]),
+          friends: [], messages: [], roomMessages: [], posts: [], progressCards: [], score: 0,
         }),
       })
     );

@@ -39,6 +39,9 @@ import { getAssistantDisplayName } from "@features/assistant/assistantDisplayNam
 import {
   createFoodCommandFocusQuery,
   normalizeFoodCommandFocus,
+  resolveMealWorkspaceSection,
+  isDirectMealCapture,
+  type MealWorkspaceSection,
 } from "@features/meal/foodCommandCenterModel";
 
 const BarcodeScanner = lazy(() =>
@@ -310,14 +313,7 @@ const getMealEntriesForType = (
   }
 };
 
-type MealSection =
-  | "day"
-  | "add"
-  | "scan"
-  | "saved"
-  | "history"
-  | "templates"
-  | "recommendations";
+type MealSection = MealWorkspaceSection;
 type AddTool = "search" | "favorites" | "composer" | "scanner";
 
 const MealBuilderPage = () => {
@@ -328,20 +324,27 @@ const MealBuilderPage = () => {
   );
   const assistant = useSelector((state: RootState) => state.profile.assistant);
   const totals = useSelector(selectTodayMealTotalNutrients);
-  const [mealType, setMealType] = useState<MealType>("breakfast");
+  const mealType = mealTypes.find((type) => type === searchParams.get("mealType")) ?? "breakfast";
+  const setMealType = (value: MealType) => setSearchParams((current) => {
+    const next = new URLSearchParams(current); next.set("mealType", value); return next;
+  });
   const { appLanguage, t } = useLanguage();
   const copy = getMealInputCopy(appLanguage);
   const assistantDisplayName = getAssistantDisplayName(assistant.name, appLanguage);
   const inputMode = normalizeMealInputMode(searchParams.get("mode"));
   const commandFocus = normalizeFoodCommandFocus(searchParams.get("focus"));
-  const commandFocusQuery = createFoodCommandFocusQuery(commandFocus);
+  const commandFocusQuery = createFoodCommandFocusQuery(commandFocus) || (searchParams.get("suggestion") ?? "").trim().slice(0, 120);
   const isMobileMealOverview = useMediaQuery("(max-width: 899.95px)");
-  const [activeSection, setActiveSection] = useState<MealSection>(
-    inputMode === "barcode" ? "scan" : isMobileMealOverview ? "day" : "add"
-  );
+  const activeSection = resolveMealWorkspaceSection(searchParams, isMobileMealOverview);
+  const setActiveSection = (section: MealSection) => setSearchParams((current) => {
+    const next = new URLSearchParams(current);
+    next.set("section", section); next.delete("focus");
+    if (section === "scan") next.set("mode", "barcode");
+    return next;
+  });
   const [activeAddTool, setActiveAddTool] = useState<AddTool>("search");
-  const isDirectCaptureMode = inputMode === "barcode" || inputMode === "photo";
-  const displayedMealType = commandFocus === "protein" ? "lunch" : mealType;
+  const isDirectCaptureMode = isDirectMealCapture(activeSection, inputMode);
+  const displayedMealType = commandFocus === "protein" && !searchParams.has("mealType") ? "lunch" : mealType;
   const displayedActiveSection =
     commandFocus && !isDirectCaptureMode ? "add" : activeSection;
   const displayedActiveAddTool =
@@ -381,18 +384,13 @@ const MealBuilderPage = () => {
   const handleInputModeChange = (mode: MealInputMode) => {
     const nextParams = new URLSearchParams(searchParams);
     nextParams.set("mode", mode);
+    nextParams.set("section", mode === "barcode" ? "scan" : "add");
+    nextParams.delete("focus");
     setSearchParams(nextParams);
-
-    if (mode === "barcode") {
-      setActiveSection("scan");
-    }
   };
 
   const openScanner = () => {
-    const nextParams = new URLSearchParams(searchParams);
-    nextParams.set("mode", "barcode");
-    setSearchParams(nextParams);
-    setActiveSection("scan");
+    handleInputModeChange("barcode");
   };
 
   const openFoodCommandTarget = (
@@ -404,12 +402,9 @@ const MealBuilderPage = () => {
     }
 
     if (target === "catalog") {
-      handleInputModeChange("search");
       setActiveSection("templates");
       return;
     }
-
-    setActiveSection("add");
 
     if (target === "photo") {
       handleInputModeChange("photo");
@@ -423,7 +418,6 @@ const MealBuilderPage = () => {
   };
 
   const openProductSearchFromScanner = () => {
-    setActiveSection("add");
     handleInputModeChange("search");
     setActiveAddTool("search");
   };
@@ -681,7 +675,7 @@ const MealBuilderPage = () => {
         </Stack>
       </SectionCard>
 
-      {directCaptureModule}
+      {isDirectCaptureMode ? directCaptureModule : null}
 
       {!isDirectCaptureMode ? (
         <SectionTabs
@@ -736,7 +730,7 @@ const MealBuilderPage = () => {
           <Stack spacing={2} sx={{ minWidth: 0 }}>
             {displayedActiveAddTool === "search"
               ? renderLazyModule(copy.addTools.search, (
-                  <ProductSearch mealType={displayedMealType} initialQuery={commandFocusQuery} />
+                  <ProductSearch key={`${displayedMealType}:${commandFocusQuery}`} mealType={displayedMealType} initialQuery={commandFocusQuery} />
                 ))
               : null}
             {displayedActiveAddTool === "favorites" ? (

@@ -7,6 +7,7 @@ const readSource = (path: string) =>
 const PREMIUM_ACCESS_CARD_SOURCE_PATH = "src/features/profile/PremiumAccessCard.tsx";
 const COMPANION_SHOP_CARD_SOURCE_PATH = "src/features/profile/CompanionShopCard.tsx";
 const APP_SOURCE_PATH = "src/App.tsx";
+const AI_COMPANION_PAGE_SOURCE_PATH = "src/pages/AiCompanionPage.tsx";
 const COMPANION_SHOP_ROUTE = "/assistant/shop";
 const LEGACY_COMPANION_SHOP_ROUTE = "/companion-shop";
 
@@ -81,9 +82,8 @@ describe("profile feature warehouse contract", () => {
       readSource("src/features/meal/SmartRecommendations.tsx"),
     ].join("\n");
 
-    expect(source).toContain("Ваш напрям із стартового профілю");
-    expect(source).toContain("Twój kierunek z profilu startowego");
-    expect(source).toContain("Your starting profile direction");
+    expect(source).toContain("communityApi.requestFriend");
+    expect(source).not.toContain("applyCommunityActionInCloud");
     expect(source).toContain("головний напрям звичок");
     expect(source).toContain("główny kierunek nawyków");
     expect(source).toContain("Особистий напрям");
@@ -146,7 +146,7 @@ describe("profile feature warehouse contract", () => {
 
   it("keeps the companion shop as a dedicated route instead of a long inline drawer", () => {
     const appSource = readSource(APP_SOURCE_PATH);
-    const coachSource = readSource("src/pages/AiCompanionPage.tsx");
+    const coachSource = readSource(AI_COMPANION_PAGE_SOURCE_PATH);
     const profileSource = readSource("src/pages/ProfilePage.tsx");
     const shopPageSource = readSource("src/pages/CompanionShopPage.tsx");
     const shopEntrySource = readSource("src/features/profile/CompanionShopEntryCard.tsx");
@@ -287,7 +287,7 @@ describe("profile feature warehouse contract", () => {
   });
 
   it("gates AI provider diagnostics away from the regular assistant settings", () => {
-    const source = readSource("src/pages/AiCompanionPage.tsx");
+    const source = readSource(AI_COMPANION_PAGE_SOURCE_PATH);
 
     expect(source).toContain("canAccessAdminCenter(user?.role)");
     expect(source).toContain("const canSeeAssistantOperations");
@@ -317,6 +317,14 @@ describe("profile feature warehouse contract", () => {
     expect(source).not.toContain("Нижче видно активних провайдерів");
   });
 
+  it("does not infer Telegram or cloud readiness from AI configuration", () => {
+    const source = readSource(AI_COMPANION_PAGE_SOURCE_PATH);
+    expect(source).not.toContain("Cloud і Telegram готові");
+    expect(source).not.toContain("Cloud and Telegram ready");
+    expect(source).toContain("copy.workerSyncChecking");
+    expect(source).toContain('workerSyncReady: "AI налаштовано"');
+  });
+
   it("keeps assistant growth and customization copy native in Ukrainian and Polish", () => {
     const source = [
       readSource("src/features/companion/CompanionProgressCard.tsx"),
@@ -326,7 +334,7 @@ describe("profile feature warehouse contract", () => {
     ].join("\n");
 
     expect(source).toContain("Розвиток помічника");
-    expect(source).toContain("помічник отримав перший справжній контекст");
+    expect(source).toContain("Пам’ять і відповіді профілю");
     expect(source).toContain("Образ помічника");
     expect(source).toContain('data-assistant-customization-worker-card="true"');
     expect(source).toContain('data-assistant-customization-worker-toolbelt="true"');
@@ -334,10 +342,10 @@ describe("profile feature warehouse contract", () => {
     expect(source).toContain("Telegram");
     expect(source).toContain("Тиск");
     expect(source).toContain("Rozwój asystenta");
-    expect(source).toContain("asystent dostał pierwszy prawdziwy kontekst");
+    expect(source).toContain("Pamięć i odpowiedzi profilu");
     expect(source).toContain("Wygląd asystenta");
-    expect(source).toContain("Assistant evolution");
-    expect(source).toContain("assistant gets its first real context");
+    expect(source).toContain("Assistant progress");
+    expect(source).toContain("Memory and profile answers");
     expect(source).toContain("Assistant appearance");
     expect(source).not.toMatch(
       /Розвиток компаньйона|компаньйон отримав|Превʼю companion|Швидкий 2D|Живий 3D|Живий образ помічника|Rozwój companiona|companion dostał|Podgląd companion|Szybki 2D|Żywy 3D|Żywy wygląd asystenta|постійним companion|stałego companion|зв'язок з companion|więź z companion|Companion evolution|companion gets|companion bond|persistent companion|Living assistant look/

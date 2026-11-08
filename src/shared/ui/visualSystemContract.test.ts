@@ -193,7 +193,9 @@ describe("Smart Nutrition visual system contract", () => {
     expect(mealsRoute).toContain('lazy(() => import("./MealBuilderPage"))');
     expect(meals).toContain("AIMasterBlueprintPanel");
     expect(profile).toContain("AIMasterBlueprintPanel");
-    expect(community).toContain("AIMasterBlueprintPanel");
+    expect(community).toContain("PageShell");
+    expect(community).toContain("<CommunityHubCard />");
+    expect(community).not.toContain("AIMasterBlueprintPanel");
     expect(onboarding).not.toContain("AIMasterBlueprintPanel");
     expect(adminCenter).toContain("EcosystemPulse");
     expect(adminCenter).toContain('focus="admin"');
@@ -232,8 +234,8 @@ describe("Smart Nutrition visual system contract", () => {
     expect(recipes).toContain(ASSISTANT_NAME_PROP);
     expect(meals).toContain(ASSISTANT_VARIANT_PROP);
     expect(profile).toContain(PROFILE_ASSISTANT_VARIANT_PROP);
-    expect(community).toContain(ASSISTANT_VARIANT_PROP);
-    expect(community).toContain(ASSISTANT_NAME_PROP);
+    expect(community).toContain('section === "community" ? <CommunityHubCard />');
+    expect(community).toContain('activeSection={section}');
     expect(adminCenter).toContain("EcosystemPulse");
     expect(adminCenter).toContain('focus="admin"');
     expect(womenHealth).toContain(PROFILE_ASSISTANT_VARIANT_PROP);

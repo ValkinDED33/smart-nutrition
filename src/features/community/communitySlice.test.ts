@@ -59,8 +59,9 @@ describe("communitySlice", () => {
   });
 
   it("adds chat messages, post comments, and progress card likes", () => {
+    const archived = normalizeCommunityState({ posts: [{ id: "post-1", title: "Archived recipe", body: "Existing personal draft", type: "recipe" }] });
     let state = reducer(
-      undefined,
+      archived,
       sendCommunityMessage({ authorName: "User", text: "Hello team" })
     );
 
@@ -91,5 +92,14 @@ describe("communitySlice", () => {
     state = reducer(state, likeProgressCard(cardId));
 
     expect(state.progressCards[0]?.likes).toBe(1);
+  });
+
+  it("keeps new accounts and missing archive fields empty", () => {
+    const initial = reducer(undefined, { type: "test/init" });
+    expect(initial.friends).toEqual([]); expect(initial.messages).toEqual([]);
+    expect(initial.roomMessages).toEqual([]); expect(initial.posts).toEqual([]);
+    expect(initial.progressCards).toEqual([]); expect(initial.score).toBe(0);
+    expect(normalizeCommunityState({ messages: [{ friendId: "existing-friend", text: "Existing archived text" }] }).messages).toHaveLength(1);
+    expect(normalizeCommunityState({}).friends).toEqual([]);
   });
 });

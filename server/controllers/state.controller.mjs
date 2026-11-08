@@ -1,4 +1,5 @@
-import { calculateMealTotalNutrients } from "../lib/domain.mjs";
+import { AuthApiError, StateApiError, calculateMealTotalNutrients } from "../lib/domain.mjs";
+import { publicCompanionState } from "../services/companionProgressPolicy.mjs";
 import { readJsonBody, sendError, sendJson } from "../lib/http.mjs";
 
 const createDateKey = (date = new Date()) => date.toISOString().slice(0, 10);
@@ -101,11 +102,32 @@ export const createStateController = ({
   getSyncContext,
   broadcastStateMeta,
 }) => {
+  const companionPayload = async (user) => {
+    try {
+      const companion = await stateService.getCompanionState(user);
+      return companion ? { companion, companionSync: "confirmed" } : { companionSync: "pending" };
+    }
+    catch { return { companionSync: "pending" }; }
+  };
+  const sendCompanionProgress = async ({ request, response, auth, params }, selectItem) => {
+    if (decodeURIComponent(params.expectedUserId) !== auth.user.id) throw new AuthApiError("FORBIDDEN", "Account changed. Reopen this action.");
+    const method = selectItem ? stateService.selectCompanionItem : stateService.reconcileCompanionProgress;
+    if (!method) throw new StateApiError("COMPANION_PROGRESS_UNAVAILABLE", "Companion progress is temporarily unavailable.");
+    const body = await readJsonBody(request, bodyLimitBytes);
+    if (!selectItem && (!body || typeof body !== "object" || Array.isArray(body) || Object.keys(body).length)) throw new StateApiError("INVALID_COMPANION_ACTION", "Progress is calculated from saved actions.");
+    const result = selectItem ? await method(auth.user, body) : await method(auth.user);
+    response.setHeader("Cache-Control", "no-store");
+    await broadcastStateMeta(auth.user);
+    sendJson(response, 200, { userId: auth.user.id, companion: publicCompanionState(result, auth.user.id),
+      companionKind: result.appearanceKind, awardedEvents: result.awardedEvents ?? [], changed: result.changed ?? false,
+      revision: result.revision, meta: await stateService.getSnapshotMeta(auth.user) });
+  };
   const sendSavedMeta = async (response, user, payload = {}) => {
     await broadcastStateMeta(user);
     sendJson(response, 200, {
       ok: true,
       ...payload,
+      ...(await companionPayload(user)),
       meta: await stateService.getSnapshotMeta(user),
     });
   };
@@ -115,6 +137,7 @@ export const createStateController = ({
     sendJson(response, statusCode, {
       ok: true,
       ...payload,
+      ...(await companionPayload(user)),
       meal: await stateService.getMealState(user),
       meta: await stateService.getSnapshotMeta(user),
     });
@@ -306,7 +329,7 @@ export const createStateController = ({
     saveProfileState: async ({ request, response, auth }) => {
       const body = await readJsonBody(request, bodyLimitBytes);
       await stateService.saveProfileState(auth.user, body, getSyncContext(request));
-      await sendSavedMeta(response, auth.user);
+      await sendSavedMeta(response, auth.user, { profile: await stateService.getProfileState(auth.user) });
     },
 
     getMealState: async ({ response, auth }) => {
@@ -363,6 +386,9 @@ export const createStateController = ({
       await sendSavedMeta(response, auth.user);
     },
 
+    reconcileCompanionProgress: (context) => sendCompanionProgress(context, false),
+    selectCompanionItem: (context) => sendCompanionProgress(context, true),
+
     addMealEntries: async ({ request, response, auth }) => {
       const body = await readJsonBody(request, bodyLimitBytes);
       await stateService.addMealEntries(auth.user, body, getSyncContext(request));
@@ -405,6 +431,7 @@ export const createStateController = ({
       await broadcastStateMeta(auth.user);
       sendJson(response, 201, {
         ...result,
+        ...(await companionPayload(auth.user)),
         meta: await stateService.getSnapshotMeta(auth.user),
       });
     },

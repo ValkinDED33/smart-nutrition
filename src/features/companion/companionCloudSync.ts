@@ -1,238 +1,92 @@
-import type { AnyAction } from "@reduxjs/toolkit";
-import { buildAppSnapshot } from "@domain/appSnapshot";
-import type { AppSnapshotMeta } from "@shared/types/appSnapshot";
-import { syncRemoteAppSnapshot, syncRemoteCompanionState } from "@shared/api/auth";
+import type { AppDispatch } from "@app/store";
+import type { CompanionCatalogItem, CompanionRewardEvent } from "../../companion";
+import { companionApi, isCanonicalCompanionState, type CompanionProgressReceipt } from "@shared/api/companion";
+import { readCachedRemoteMeta, readCachedRemoteSnapshot, writeCachedRemoteMeta, writeCachedRemoteSnapshot } from "@shared/lib/remoteStateCache";
+import { setCloudMeta } from "@features/auth/authSlice";
+import { replaceProfileState } from "@features/profile/profileSlice";
+import { hydrateCompanionState } from "./model/store";
 import { resolveCloudSyncFailureMessage } from "@shared/lib/cloudSyncErrors";
-import { clearSyncOutbox } from "@shared/lib/syncOutbox";
-import {
-  hydrateSyncOutbox,
-  markSyncError,
-  markSyncStarted,
-  markSyncSuccess,
-  setCloudMeta,
-} from "@features/auth/authSlice";
-import {
-  isCloudStateConflict,
-  recoverLatestCloudSnapshotAfterConflict,
-} from "@features/auth/cloudConflictRecovery";
-import companionReducer, {
-  awardCompanionReward,
-  equipCompanionItem,
-  hydrateCompanionState,
-  purchaseCompanionItem,
-} from "./model/store";
-import type {
-  CompanionCatalogItem,
-  CompanionRewardEvent,
-  CompanionState,
-} from "../../companion";
-import {
-  hasCompanionItem,
-  isCompanionItemEquipped,
-} from "../../companion";
-import profileReducer, {
-  replaceProfileState,
-  setAssistantCustomization,
-  type ProfileState,
-} from "@features/profile/profileSlice";
 
-type CompanionCloudDispatch = (action: AnyAction) => unknown;
-
-export type CompanionSnapshotState = {
-  auth: {
-    cloudMeta: AppSnapshotMeta | null;
-  };
-  profile: ProfileState;
-  meal: unknown;
-  water: unknown;
-  fridge: unknown;
-  community: unknown;
-  companion: CompanionState;
+const requestReceipt = async (operation: () => Promise<CompanionProgressReceipt>) => {
+  try { return await operation(); } catch (error) {
+    const failure = error && typeof error === "object" ? error as { code?: string; message?: string } : {};
+    throw new Error(resolveCloudSyncFailureMessage({ code: failure.code, message: failure.message,
+      conflictMessage: "Companion progress changed. Refresh it before trying again.",
+      fallbackMessage: "Companion progress could not be saved. Please try again." }));
+  }
 };
 
-const getCompanionSyncErrorMessage = (result: {
-  message?: string;
-  code?: string;
-}) =>
-  resolveCloudSyncFailureMessage({
-    code: result.code,
-    message: result.message,
-    conflictMessage:
-      "Cloud data changed on another device. Pull the latest cloud version before saving again.",
-    fallbackMessage: "Cloud sync could not save the latest companion data.",
+export const hydrateCanonicalCompanion = (dispatch: AppDispatch, value: unknown) => {
+  if (!isCanonicalCompanionState(value)) return false;
+  return dispatch((innerDispatch, getState) => {
+    const current = getState();
+    if (current.auth.user?.id !== value.serverUserId ||
+        (current.companion.serverUserId === value.serverUserId &&
+          (current.companion.serverRevision ?? 0) > (value.serverRevision ?? 0))) return false;
+    innerDispatch(hydrateCompanionState(value));
+    const cached = readCachedRemoteSnapshot();
+    const meta = readCachedRemoteMeta({ allowStale: true });
+    if (cached) writeCachedRemoteSnapshot({ ...cached, companion: value });
+    if (meta) writeCachedRemoteMeta(meta);
+    return true;
   });
-
-const buildCompanionStateAfterAction = (
-  companion: CompanionState,
-  action: AnyAction
-) => companionReducer(companion, action);
-
-const buildProfileStateAfterAction = (
-  profile: ProfileState,
-  action: AnyAction
-) => profileReducer(profile, action);
-
-export const buildCompanionShopSelectionState = (
-  state: Pick<CompanionSnapshotState, "profile" | "companion">,
-  item: CompanionCatalogItem
-) => {
-  const isOwned = hasCompanionItem(state.companion, item.id);
-  let nextCompanion = state.companion;
-
-  if (!item.available || isCompanionItemEquipped(state.companion, item.id)) {
-    return {
-      changed: false,
-      companion: state.companion,
-      profile: state.profile,
-    };
-  }
-
-  if (!isOwned) {
-    nextCompanion = buildCompanionStateAfterAction(
-      nextCompanion,
-      purchaseCompanionItem(item.id)
-    );
-
-    if (!hasCompanionItem(nextCompanion, item.id)) {
-      return {
-        changed: false,
-        companion: state.companion,
-        profile: state.profile,
-      };
-    }
-  }
-
-  nextCompanion = buildCompanionStateAfterAction(
-    nextCompanion,
-    equipCompanionItem(item.id)
-  );
-
-  const nextProfile = item.companionKind
-    ? buildProfileStateAfterAction(
-        state.profile,
-        setAssistantCustomization({
-          companionKind: item.companionKind,
-          assistantAvatar: item.companionKind,
-        })
-      )
-    : state.profile;
-
-  return {
-    changed:
-      nextCompanion !== state.companion || nextProfile !== state.profile,
-    companion: nextCompanion,
-    profile: nextProfile,
-  };
 };
 
-export const buildCompanionRewardState = (
-  state: Pick<CompanionSnapshotState, "companion">,
-  event: CompanionRewardEvent
-) => buildCompanionStateAfterAction(state.companion, awardCompanionReward(event));
+const assertOwner = (dispatch: AppDispatch, userId: string) => dispatch((_innerDispatch, getState) => {
+  if (!userId || getState().auth.user?.id !== userId) throw new Error("COMPANION_ACCOUNT_CHANGED");
+});
 
-const saveCompanionSnapshotToCloud = async (
-  dispatch: CompanionCloudDispatch,
-  state: CompanionSnapshotState,
-  confirmedAt = new Date().toISOString()
-) => {
-  dispatch(markSyncStarted());
-
-  const snapshot = buildAppSnapshot({
-    profile: state.profile,
-    meal: state.meal,
-    water: state.water,
-    fridge: state.fridge,
-    community: state.community,
-    companion: state.companion,
-    meta: state.auth.cloudMeta,
-  });
-  const result = await syncRemoteAppSnapshot(snapshot);
-
-  if (!result.ok) {
-    if (isCloudStateConflict(result)) {
-      await recoverLatestCloudSnapshotAfterConflict(dispatch);
-      throw new Error(
-        "Cloud data changed on another device. The latest cloud version has been loaded; please apply your companion change again."
-      );
-    }
-
-    const message = getCompanionSyncErrorMessage(result);
-    dispatch(markSyncError(message));
-    throw new Error(message);
+const applyReceipt = (dispatch: AppDispatch, receipt: CompanionProgressReceipt) => dispatch((innerDispatch, getState) => {
+  assertOwner(dispatch, receipt.userId);
+  if (!hydrateCanonicalCompanion(dispatch, receipt.companion)) throw new Error("COMPANION_RESPONSE_STALE");
+  const current = getState();
+  const cachedMeta = readCachedRemoteMeta({ allowStale: true });
+  if (receipt.companionKind) {
+    const profile = { ...current.profile, assistant: { ...current.profile.assistant,
+      companionKind: receipt.companionKind, assistantAvatar: receipt.companionKind } };
+    innerDispatch(replaceProfileState(profile));
+    const cached = readCachedRemoteSnapshot();
+    if (cached) writeCachedRemoteSnapshot({ ...cached, profile });
+    if (cachedMeta) writeCachedRemoteMeta(cachedMeta);
   }
-
-  dispatch(hydrateSyncOutbox(clearSyncOutbox()));
-  dispatch(setCloudMeta(result.meta ?? null));
-  dispatch(markSyncSuccess(result.meta?.updatedAt ?? confirmedAt));
-
-  return result;
-};
-
-const saveCompanionStateToCloud = async (
-  dispatch: CompanionCloudDispatch,
-  companion: CompanionState,
-  confirmedAt = new Date().toISOString()
-) => {
-  dispatch(markSyncStarted());
-  const result = await syncRemoteCompanionState(companion);
-
-  if (!result.ok) {
-    if (isCloudStateConflict(result)) {
-      await recoverLatestCloudSnapshotAfterConflict(dispatch);
-      throw new Error(
-        "Cloud data changed on another device. The latest cloud version has been loaded; please apply your companion change again."
-      );
-    }
-
-    const message = getCompanionSyncErrorMessage(result);
-    dispatch(markSyncError(message));
-    throw new Error(message);
+  const currentVersion = [current.auth.cloudMeta?.updatedAt, cachedMeta?.updatedAt].filter((value): value is string => Boolean(value)).sort().at(-1);
+  if (receipt.meta && (!currentVersion ||
+      (receipt.meta.updatedAt && receipt.meta.updatedAt >= currentVersion))) {
+    innerDispatch(setCloudMeta(receipt.meta));
+    writeCachedRemoteMeta(receipt.meta);
   }
-
-  dispatch(hydrateSyncOutbox(clearSyncOutbox()));
-  dispatch(setCloudMeta(result.meta ?? null));
-  dispatch(markSyncSuccess(result.meta?.updatedAt ?? confirmedAt));
-
-  return result;
-};
+});
 
 export const applyCompanionShopSelectionInCloud = async (
-  dispatch: CompanionCloudDispatch,
-  state: CompanionSnapshotState,
-  item: CompanionCatalogItem,
-  confirmedAt = new Date().toISOString()
+  dispatch: AppDispatch,
+  state: { userId: string },
+  item: Pick<CompanionCatalogItem, "id">,
 ) => {
-  const nextState = buildCompanionShopSelectionState(state, item);
+  assertOwner(dispatch, state.userId);
+  const receipt = await requestReceipt(() => companionApi.select(state.userId, item.id));
+  assertOwner(dispatch, state.userId);
+  if (receipt.userId !== state.userId) throw new Error("COMPANION_ACCOUNT_CHANGED");
+  applyReceipt(dispatch, receipt);
+  return receipt;
+};
 
-  if (!nextState.changed) {
-    return nextState;
-  }
-
-  await saveCompanionSnapshotToCloud(
-    dispatch,
-    {
-      ...state,
-      companion: nextState.companion,
-      profile: nextState.profile,
-    },
-    confirmedAt
-  );
-  dispatch(hydrateCompanionState(nextState.companion));
-  dispatch(replaceProfileState(nextState.profile));
-
-  return nextState;
+export const refreshCompanionProgressInCloud = async (
+  dispatch: AppDispatch,
+  state: { userId: string },
+  signal?: AbortSignal,
+) => {
+  assertOwner(dispatch, state.userId);
+  const receipt = await requestReceipt(() => companionApi.progress(state.userId, signal));
+  if (signal?.aborted) throw new Error("COMPANION_REQUEST_ABORTED");
+  assertOwner(dispatch, state.userId);
+  if (receipt.userId !== state.userId) throw new Error("COMPANION_ACCOUNT_CHANGED");
+  applyReceipt(dispatch, receipt);
+  return receipt;
 };
 
 export const applyCompanionRewardInCloud = async (
-  dispatch: CompanionCloudDispatch,
-  state: Pick<CompanionSnapshotState, "companion">,
-  event: CompanionRewardEvent,
-  confirmedAt = new Date().toISOString()
+  dispatch: AppDispatch, state: { userId: string }, event: CompanionRewardEvent,
 ) => {
-  const nextCompanion = buildCompanionRewardState(state, event);
-
-  await saveCompanionStateToCloud(dispatch, nextCompanion, confirmedAt);
-  dispatch(hydrateCompanionState(nextCompanion));
-
-  return nextCompanion;
+  const receipt = await refreshCompanionProgressInCloud(dispatch, state);
+  return { ...receipt, rewardConfirmed: receipt.awardedEvents.includes(event) };
 };

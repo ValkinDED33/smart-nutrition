@@ -35,7 +35,6 @@ describe("EcosystemPulse contract", () => {
       "src/pages/ProgressPage.tsx",
       "src/pages/ProfilePage.tsx",
       "src/pages/AiCompanionPage.tsx",
-      "src/pages/CommunityPage.tsx",
       "src/pages/RecipesPage.tsx",
     ];
 
@@ -47,6 +46,14 @@ describe("EcosystemPulse contract", () => {
         expect(source).toContain("assistantHint=");
       }),
     );
+  });
+
+  it("keeps shared assistant access in the layout without crowding private conversations", async () => {
+    const page = await readSource("src/pages/CommunityPage.tsx");
+    const layout = await readSource("src/app/layouts/AppLayout.tsx");
+    expect(page).toContain("<CommunityHubCard />");
+    expect(page).not.toContain("AIMasterBlueprintPanel");
+    expect(layout).toContain("<GlobalAssistantLayer />");
   });
 
   it("keeps admin center on the live assistant worker instead of the old blueprint helper", async () => {

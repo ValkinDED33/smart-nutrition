@@ -15,7 +15,6 @@ import {
   isRemoteAuthMode,
   pushRemoteCommunityState,
   pushRemoteAppSnapshot,
-  pushRemoteCompanionState,
   pushRemoteFridgeState,
   pushRemoteWaterState,
   listRemoteAccountBackups,
@@ -66,9 +65,9 @@ export const logout = async () => {
   purgeLegacyBrowserAuthStorage();
 };
 
-export const logoutEverywhere = async () => {
-  await remoteAuthProvider.logoutEverywhere();
-  purgeLegacyBrowserAuthStorage();
+export const logoutEverywhere = async (expectedUserId: string, signal?: AbortSignal) => {
+  await remoteAuthProvider.logoutEverywhere(expectedUserId, signal);
+  if (!signal?.aborted) purgeLegacyBrowserAuthStorage();
 };
 
 export const register = async (
@@ -107,8 +106,8 @@ export const resetPassword = async (token: string, password: string) => {
   return remoteAuthProvider.resetPassword(token, password);
 };
 
-export const deleteAccount = (email: string) =>
-  remoteAuthProvider.deleteAccount(email);
+export const deleteAccount = (email: string, expectedUserId: string, signal?: AbortSignal) =>
+  remoteAuthProvider.deleteAccount(email, expectedUserId, signal);
 
 export const getAuthRuntimeInfo = () => remoteAuthProvider.getRuntimeInfo();
 
@@ -119,7 +118,6 @@ export const syncRemoteMealState = pushRemoteMealState;
 export const syncRemoteWaterState = pushRemoteWaterState;
 export const syncRemoteFridgeState = pushRemoteFridgeState;
 export const syncRemoteCommunityState = pushRemoteCommunityState;
-export const syncRemoteCompanionState = pushRemoteCompanionState;
 export const syncRemoteAppSnapshot = pushRemoteAppSnapshot;
 export const createRemoteMealEntries = addRemoteMealEntries;
 export const createRemoteProductIntake = addRemoteProductIntake;

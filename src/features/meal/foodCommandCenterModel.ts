@@ -18,6 +18,17 @@ export const createInitialFoodCommandQuantity = (): number | "" => "";
 
 export type FoodCommandFocus = "protein" | "food" | null;
 
+export type MealWorkspaceSection = "day" | "add" | "scan" | "saved" | "history" | "templates" | "recommendations";
+export const resolveMealWorkspaceSection = (params: URLSearchParams, mobile: boolean): MealWorkspaceSection => {
+  const section = params.get("section");
+  if (section === "day" || section === "add" || section === "scan" || section === "saved" || section === "history" || section === "templates" || section === "recommendations") return section;
+  if (params.get("mode") === "barcode") return "scan";
+  if (params.has("mode") || params.has("focus") || params.has("suggestion")) return "add";
+  return mobile ? "day" : "add";
+};
+export const isDirectMealCapture = (section: MealWorkspaceSection, mode: string) =>
+  (section === "scan" && mode === "barcode") || (section === "add" && mode === "photo");
+
 export type FoodCommandUnit = Product["unit"];
 
 export interface ParsedFoodCommand {

@@ -3,6 +3,7 @@ import { useDispatch } from "react-redux";
 import type { AppDispatch } from "../../app/store";
 import { replaceWaterState, type WaterState } from "./waterSlice";
 import { saveWaterStateToCloud } from "./waterCloudSync";
+import { hydrateCanonicalCompanion } from "../companion/companionCloudSync";
 
 const WATER_SAVE_IN_PROGRESS_ERROR = "Cloud water save is already in progress.";
 
@@ -50,7 +51,8 @@ export const useWaterCloudAction = (copy: WaterCloudActionCopy) => {
       setHasRetry(false);
 
       try {
-        await saveWaterStateToCloud(dispatch, nextWater);
+        const result = await saveWaterStateToCloud(dispatch, nextWater);
+        hydrateCanonicalCompanion(dispatch, result.companion);
         dispatch(replaceWaterState(nextWater));
         failedWaterRef.current = null;
         return nextWater;

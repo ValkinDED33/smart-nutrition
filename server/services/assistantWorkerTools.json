@@ -73,28 +73,28 @@
     "id": "health",
     "areas": ["coach", "progress", "profile"],
     "duties": ["analyze", "warn", "explain"],
-    "route": "/profile#health",
+    "route": "/progress?section=body",
     "accent": "#f472b6",
-    "shortLabel": { "uk": "Здоров'я", "pl": "Zdrowie", "en": "Health" },
-    "title": { "uk": "Здоров'я", "pl": "Zdrowie", "en": "Health" },
+    "shortLabel": { "uk": "Показники", "pl": "Pomiary", "en": "Readings" },
+    "title": { "uk": "Тиск і пульс", "pl": "Ciśnienie i puls", "en": "Pressure and pulse" },
     "description": {
-      "uk": "Тиск, аналізи, симптоми без діагнозів",
-      "pl": "Ciśnienie, analizy, objawy bez diagnoz",
-      "en": "Pressure, labs, symptoms without diagnosis"
+      "uk": "Збережені показники та історія без діагнозів",
+      "pl": "Zapisane odczyty i historia bez diagnoz",
+      "en": "Saved readings and history, without diagnosis"
     }
   },
   {
     "id": "activity",
     "areas": ["home", "progress", "coach"],
     "duties": ["motivate", "analyze", "suggest"],
-    "route": "/progress",
+    "route": "/progress?section=weight",
     "accent": "#f59e0b",
-    "shortLabel": { "uk": "Рух", "pl": "Ruch", "en": "Activity" },
-    "title": { "uk": "Активність", "pl": "Aktywność", "en": "Activity" },
+    "shortLabel": { "uk": "Вага", "pl": "Waga", "en": "Weight" },
+    "title": { "uk": "Вага і прогрес", "pl": "Waga i postęp", "en": "Weight and progress" },
     "description": {
-      "uk": "Кроки, тренування, прогулянки й витрати",
-      "pl": "Kroki, treningi, spacery i spalanie",
-      "en": "Steps, workouts, walks, and energy burn"
+      "uk": "Записи ваги, ціль і зміни з часом",
+      "pl": "Zapisy wagi, cel i zmiany w czasie",
+      "en": "Weight records, target, and changes over time"
     }
   },
   {

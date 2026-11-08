@@ -161,7 +161,6 @@ export const QuickWeightCheckInCard = () => {
   const dispatch = useDispatch<AppDispatch>();
   const user = useSelector((state: RootState) => state.auth.user);
   const profile = useSelector((state: RootState) => state.profile);
-  const companion = useSelector((state: RootState) => state.companion);
   const { targetWeight, targetWeightStart, weightHistory } = profile;
   const { appLanguage } = useLanguage();
   const profileActionCopy = getProfileCloudActionCopy(appLanguage);
@@ -231,12 +230,12 @@ export const QuickWeightCheckInCard = () => {
       let companionRewardPayload = {};
 
       try {
-        await applyCompanionRewardInCloud(
+        const receipt = await applyCompanionRewardInCloud(
           dispatch,
-          { companion },
+          { userId: user.id },
           "weight_updated",
         );
-        companionRewardPayload =
+        if (receipt.awardedEvents.includes("weight_updated")) companionRewardPayload =
           createCompanionRewardAnalyticsPayload("weight_updated");
       } catch {
         setSaveError(copy.rewardSyncWarning);

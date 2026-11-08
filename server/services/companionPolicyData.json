@@ -1,0 +1,376 @@
+{
+  "catalog": [
+    {
+      "id": "robot-classic",
+      "price": 0,
+      "slot": "companion",
+      "companionKind": "robot",
+      "available": true
+    },
+    {
+      "id": "robot-minimal",
+      "price": 0,
+      "slot": "companion",
+      "companionKind": "robot_minimal",
+      "available": true
+    },
+    {
+      "id": "robot-neon",
+      "price": 0,
+      "slot": "companion",
+      "companionKind": "robot_neon",
+      "available": true
+    },
+    {
+      "id": "robot-nature",
+      "price": 0,
+      "slot": "companion",
+      "companionKind": "robot_nature",
+      "available": true
+    },
+    {
+      "id": "robot-solar",
+      "price": 0,
+      "slot": "companion",
+      "companionKind": "robot_solar",
+      "available": true
+    },
+    {
+      "id": "robot-luna",
+      "price": 0,
+      "slot": "companion",
+      "companionKind": "robot_luna",
+      "available": true
+    },
+    {
+      "id": "robot-orion",
+      "price": 0,
+      "slot": "companion",
+      "companionKind": "robot_orion",
+      "available": true
+    },
+    {
+      "id": "robot-nova",
+      "price": 0,
+      "slot": "companion",
+      "companionKind": "robot_nova",
+      "available": true
+    },
+    {
+      "id": "robot-iris",
+      "price": 0,
+      "slot": "companion",
+      "companionKind": "robot_iris",
+      "available": true
+    },
+    {
+      "id": "robot-cosmos",
+      "price": 240,
+      "slot": "companion",
+      "companionKind": "robot_cosmos",
+      "available": true
+    },
+    {
+      "id": "robot-crystal",
+      "price": 220,
+      "slot": "companion",
+      "companionKind": "robot_crystal",
+      "available": true
+    },
+    {
+      "id": "robot-cyber",
+      "price": 230,
+      "slot": "companion",
+      "companionKind": "robot_cyber",
+      "available": true
+    },
+    {
+      "id": "robot-flame",
+      "price": 230,
+      "slot": "companion",
+      "companionKind": "robot_flame",
+      "available": true
+    },
+    {
+      "id": "robot-hologram",
+      "price": 250,
+      "slot": "companion",
+      "companionKind": "robot_hologram",
+      "available": true
+    },
+    {
+      "id": "robot-coach",
+      "price": 0,
+      "slot": "companion",
+      "companionKind": "human",
+      "available": true
+    },
+    {
+      "id": "shiba-loyal",
+      "price": 130,
+      "slot": "companion",
+      "companionKind": "shiba",
+      "available": true
+    },
+    {
+      "id": "baby-dragon-cute",
+      "price": 170,
+      "slot": "companion",
+      "companionKind": "baby_dragon",
+      "available": true
+    },
+    {
+      "id": "cat-focus",
+      "price": 90,
+      "slot": "companion",
+      "companionKind": "cat",
+      "available": true
+    },
+    {
+      "id": "dog-energy",
+      "price": 110,
+      "slot": "companion",
+      "companionKind": "corgi",
+      "available": true
+    },
+    {
+      "id": "fox-smart",
+      "price": 120,
+      "slot": "companion",
+      "companionKind": "fox",
+      "available": true
+    },
+    {
+      "id": "panda-calm",
+      "price": 130,
+      "slot": "companion",
+      "companionKind": "panda",
+      "available": true
+    },
+    {
+      "id": "owl-wise",
+      "price": 150,
+      "slot": "companion",
+      "companionKind": "owl",
+      "available": true
+    },
+    {
+      "id": "raccoon-resourceful",
+      "price": 150,
+      "slot": "companion",
+      "companionKind": "raccoon",
+      "available": true
+    },
+    {
+      "id": "lion-leader",
+      "price": 190,
+      "slot": "companion",
+      "companionKind": "lion",
+      "available": true
+    },
+    {
+      "id": "wolf-focus",
+      "price": 190,
+      "slot": "companion",
+      "companionKind": "wolf",
+      "available": true
+    },
+    {
+      "id": "tiger-drive",
+      "price": 220,
+      "slot": "companion",
+      "companionKind": "tiger",
+      "available": true
+    },
+    {
+      "id": "rabbit-soft",
+      "price": 140,
+      "slot": "companion",
+      "companionKind": "rabbit",
+      "available": true
+    },
+    {
+      "id": "bear-steady",
+      "price": 180,
+      "slot": "companion",
+      "companionKind": "bear",
+      "available": true
+    },
+    {
+      "id": "otter-playful",
+      "price": 160,
+      "slot": "companion",
+      "companionKind": "otter",
+      "available": true
+    },
+    {
+      "id": "hedgehog-independent",
+      "price": 145,
+      "slot": "companion",
+      "companionKind": "hedgehog",
+      "available": true
+    },
+    {
+      "id": "koala-recovery",
+      "price": 170,
+      "slot": "companion",
+      "companionKind": "koala",
+      "available": true
+    },
+    {
+      "id": "deer-gentle",
+      "price": 155,
+      "slot": "companion",
+      "companionKind": "deer",
+      "available": true
+    },
+    {
+      "id": "turtle-patient",
+      "price": 150,
+      "slot": "companion",
+      "companionKind": "turtle",
+      "available": true
+    },
+    {
+      "id": "axolotl-wonder",
+      "price": 210,
+      "slot": "companion",
+      "companionKind": "axolotl",
+      "available": true
+    },
+    {
+      "id": "capybara-season",
+      "price": 220,
+      "slot": "companion",
+      "companionKind": "capybara",
+      "available": true
+    },
+    {
+      "id": "forest-spirit",
+      "price": 240,
+      "slot": "companion",
+      "companionKind": "forest_spirit",
+      "available": true
+    },
+    {
+      "id": "chameleon-adaptive",
+      "price": 230,
+      "slot": "companion",
+      "companionKind": "chameleon",
+      "available": true
+    },
+    {
+      "id": "dragon-premium",
+      "price": 260,
+      "slot": "companion",
+      "companionKind": "dragon",
+      "available": true
+    },
+    {
+      "id": "phoenix-renewal",
+      "price": 320,
+      "slot": "companion",
+      "companionKind": "phoenix",
+      "available": true
+    },
+    {
+      "id": "cosmic-beast",
+      "price": 360,
+      "slot": "companion",
+      "companionKind": "cosmic_beast",
+      "available": true
+    },
+    {
+      "id": "water-bottle",
+      "price": 95,
+      "slot": "accessory",
+      "available": false
+    }
+  ],
+  "rewards": [
+    {
+      "event": "registration_completed",
+      "xp": 100,
+      "coins": 0
+    },
+    {
+      "event": "onboarding_completed",
+      "xp": 100,
+      "coins": 20
+    },
+    {
+      "event": "profile_completed",
+      "xp": 50,
+      "coins": 0
+    },
+    {
+      "event": "login_daily",
+      "xp": 5,
+      "coins": 0
+    },
+    {
+      "event": "meal_added",
+      "xp": 10,
+      "coins": 2
+    },
+    {
+      "event": "water_logged",
+      "xp": 5,
+      "coins": 1
+    },
+    {
+      "event": "weight_updated",
+      "xp": 10,
+      "coins": 3
+    },
+    {
+      "event": "goal_completed",
+      "xp": 50,
+      "coins": 10
+    }
+  ],
+  "achievements": [
+    {
+      "id": "onboarding_completed",
+      "title": "Старт налаштовано",
+      "description": "Завершено onboarding і створено базу для персонального плану.",
+      "icon": "sparkles",
+      "category": "start"
+    },
+    {
+      "id": "first_meal_logged",
+      "title": "Перший прийом їжі",
+      "description": "Додано перший запис харчування.",
+      "icon": "utensils",
+      "category": "nutrition"
+    },
+    {
+      "id": "first_water_logged",
+      "title": "Перший стакан",
+      "description": "Зафіксовано перший запис води.",
+      "icon": "droplets",
+      "category": "hydration"
+    },
+    {
+      "id": "first_weight_updated",
+      "title": "Перший check-in ваги",
+      "description": "Оновлено вагу і відкрито шлях до трендів.",
+      "icon": "scale",
+      "category": "progress"
+    },
+    {
+      "id": "level_2_reached",
+      "title": "Рівень 2",
+      "description": "Компаньйон став сильнішим завдяки вашим звичкам.",
+      "icon": "level-up",
+      "category": "companion"
+    },
+    {
+      "id": "level_5_reached",
+      "title": "Рівень 5",
+      "description": "Стабільність вже перетворюється на систему.",
+      "icon": "award",
+      "category": "companion"
+    }
+  ]
+}

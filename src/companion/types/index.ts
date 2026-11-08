@@ -39,6 +39,8 @@ export interface CompanionAchievement {
 }
 
 export interface CompanionState {
+  serverUserId?: string;
+  serverRevision?: number;
   level: CompanionLevel;
   xp: number;
   coins: number;

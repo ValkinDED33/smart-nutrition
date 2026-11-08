@@ -10,6 +10,10 @@ const publicFrontendOrigins = [
 ];
 
 describe("createServerConfig", () => {
+  it("keeps the unfinished community rollout opt-in", () => {
+    expect(createServerConfig({ NODE_ENV: "test" }).communityV2Enabled).toBe(false);
+    expect(createServerConfig({ NODE_ENV: "test", SMART_NUTRITION_COMMUNITY_V2_ENABLED: "true" }).communityV2Enabled).toBe(true);
+  });
   it("rejects the default JWT secret in production", () => {
     expect(() =>
       createServerConfig({

@@ -268,7 +268,72 @@ export const createPlatformService = ({
   config,
   cacheRepository = null,
   productLookupService = null,
+  communityModeration = null,
 }) => {
+  const freshReportActor = async (currentUser) => {
+    const user = await platformRepository.findUserById(currentUser.id);
+    if (!user || user.bannedAt || user.emailVerified === false) {
+      throw new PlatformApiError("FORBIDDEN", "Report access is unavailable.");
+    }
+    assertReportAccess(user);
+    return user;
+  };
+  const reportSummary = (report) => ({
+    id: report.id, source: "community", reporterUserId: null, reporterName: "Community",
+    targetType: report.messageId ? "community_message" : "community_profile",
+    targetId: report.id, reason: "", status: report.status, createdAt: report.createdAt,
+  });
+  const readCommunityPage = async (query) => {
+    if (!communityModeration) return { items: [], nextCommunityCursor: null };
+    const after = query.afterCommunity ?? "";
+    const status = query.status ?? "open";
+    if (!["open", "reviewed", "dismissed", "all"].includes(status)) throw new PlatformApiError("INVALID_CONTENT_REPORT", "Invalid report status.");
+    if (typeof after !== "string" || !/^[a-zA-Z0-9_-]{0,96}$/.test(after)) {
+      throw new PlatformApiError("INVALID_CONTENT_REPORT", "Invalid report cursor.");
+    }
+    const limit = readListLimit(query.limit, { fallback: 40, max: 100 });
+    const reports = await communityModeration.reports(after, limit + 1, status);
+    const items = reports.slice(0, limit);
+    return { items: items.map(reportSummary), nextCommunityCursor: reports.length > limit ? items.at(-1).id : null };
+  };
+  const moderateCommunityReport = async (currentUser, reportId, input = null, expectedUserId = undefined) => {
+    if (expectedUserId !== undefined && expectedUserId !== currentUser.id) throw new PlatformApiError("FORBIDDEN", "Account changed.");
+    if (!communityModeration) throw new PlatformApiError("REPORT_NOT_FOUND", "Report not found.");
+    if (typeof reportId !== "string" || !/^[a-zA-Z0-9_-]{1,96}$/.test(reportId)) {
+      throw new PlatformApiError("INVALID_CONTENT_REPORT", "Invalid report.");
+    }
+    return communityModeration.moderateReport(reportId, currentUser.id, ({ actor, report, message, profile }) => {
+      // Private evidence requires content moderation, not the broader HELPER inbox permission.
+      if (!actor || actor.bannedAt || actor.emailVerified === false) throw new PlatformApiError("FORBIDDEN", "Report access is unavailable.");
+      assertModerationAccess(actor);
+      if (!report) throw new PlatformApiError("REPORT_NOT_FOUND", "Report not found.");
+      const now = new Date().toISOString();
+      let updated = report;
+      if (input) {
+        if ([report.reporterId, report.targetUserId].includes(actor.id)) throw new PlatformApiError("FORBIDDEN", "An independent moderator must review this report.");
+        if (!["reviewed", "dismissed"].includes(input.decision) || input.expectedStatus !== "open" ||
+          typeof input.note !== "string" || input.note.trim().length < 3 || input.note.trim().length > 500) {
+          throw new PlatformApiError("INVALID_CONTENT_REPORT", "Check the moderation decision.");
+        }
+        if (report.status !== "open") throw new PlatformApiError("REPORT_CONFLICT", "Report already reviewed.");
+        updated = { ...report, status: input.decision, reviewedAt: now, reviewedBy: actor.id, reviewNote: input.note.trim() };
+      }
+      const evidence = report.messageId
+        ? message && !message.deleted && message.conversationId === report.conversationId && message.senderId === report.targetUserId
+          ? { type: "message", text: message.text, createdAt: message.createdAt } : null
+        : profile ? { type: "profile", displayName: profile.displayName, handle: profile.handle } : null;
+      return {
+        ...(input ? { report: updated } : {}),
+        audit: { id: createId("audit"), actorUserId: actor.id, actorRole: actor.role,
+          action: input ? "community.report_reviewed" : "community.report_evidence_viewed",
+          targetType: "community_report", targetId: report.id,
+          details: input ? { decision: updated.status } : { evidenceAvailable: Boolean(evidence) }, createdAt: now },
+        result: { ...reportSummary(updated), reason: report.reason, evidence,
+          canDecide: ![report.reporterId, report.targetUserId].includes(actor.id),
+          reviewedAt: updated.reviewedAt ?? null, reviewNote: updated.reviewNote ?? null },
+      };
+    });
+  };
   const withCache = async (key, ttlSeconds, producer) => {
     if (!cacheRepository?.enabled) {
       return producer();
@@ -566,14 +631,19 @@ export const createPlatformService = ({
       return mapAuditLogToContentReport(entry);
     },
 
-    listContentReports: async (currentUser, query = {}) => {
-      assertReportAccess(currentUser);
-
-      return (await platformRepository.listAuditLogs(
-        readListLimit(query.limit, { fallback: 80, max: 200 })
-      ))
-        .filter((entry) => entry.action === "content.report_created")
-        .map(mapAuditLogToContentReport);
+    listContentReportsPage: async (currentUser, query = {}) => {
+      if (query.expectedUserId !== undefined && query.expectedUserId !== currentUser.id) throw new PlatformApiError("FORBIDDEN", "Account changed.");
+      const actor = await freshReportActor(currentUser);
+      const page = await readCommunityPage(query);
+      const legacyItems = query.afterCommunity || ["reviewed", "dismissed"].includes(query.status) ? [] :
+        (await platformRepository.listContentReportLogs(200)).map(mapAuditLogToContentReport);
+      return { ...page, items: [...page.items, ...legacyItems].sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
+        canReviewCommunity: canModerate(actor.role) };
+    },
+    getCommunityReport: (currentUser, reportId, expectedUserId) => moderateCommunityReport(currentUser, reportId, null, expectedUserId),
+    reviewCommunityReport: async (currentUser, reportId, input) => {
+      if (!isRecord(input)) throw new PlatformApiError("INVALID_CONTENT_REPORT", "Check the moderation decision.");
+      return moderateCommunityReport(currentUser, reportId, input, input.expectedUserId);
     },
 
     listUsers: async (currentUser) => {

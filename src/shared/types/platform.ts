@@ -82,13 +82,28 @@ export interface AdminPlatformStats {
 
 export interface ContentReportItem {
   id: string;
+  source?: "community";
   reporterUserId: string | null;
   reporterName: string;
   targetType: string;
   targetId: string;
   reason: string;
-  status: "open" | "reviewed";
+  status: "open" | "reviewed" | "dismissed";
   createdAt: string;
+}
+
+export interface ContentReportsPage {
+  items: ContentReportItem[];
+  nextCommunityCursor: string | null;
+  canReviewCommunity: boolean;
+}
+
+export interface CommunityReportDetail extends ContentReportItem {
+  canDecide: boolean;
+  evidence: { type: "message"; text: string; createdAt: string } |
+    { type: "profile"; displayName: string; handle: string } | null;
+  reviewedAt: string | null;
+  reviewNote: string | null;
 }
 
 export interface ContentReportPayload {

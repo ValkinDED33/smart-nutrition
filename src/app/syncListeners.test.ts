@@ -134,12 +134,9 @@ describe("remote sync listeners", () => {
 
     store.dispatch(awardCompanionReward("meal_added"));
 
-    await vi.waitFor(() => {
-      expect(syncRemoteCompanionStateMock).toHaveBeenCalledTimes(1);
-    });
-    expect(syncRemoteCompanionStateMock).toHaveBeenCalledWith(
-      expect.objectContaining({ xp: expect.any(Number) })
-    );
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    expect(syncRemoteCompanionStateMock).not.toHaveBeenCalled();
+    expect(store.getState().auth.syncOutbox.pendingChanges).toBe(0);
   });
 
   it("coalesces rapid water updates and syncs the latest water state", async () => {

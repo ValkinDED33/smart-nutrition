@@ -8,7 +8,8 @@ describe("MealBuilderPage capture routing contract", () => {
     expect(source).toContain("isDirectCaptureMode");
     expect(source).toContain('data-meal-builder-direct-capture="barcode"');
     expect(source).toContain('data-meal-builder-direct-capture="photo"');
-    expect(source).toContain("{directCaptureModule}");
+    expect(source).toContain("{isDirectCaptureMode ? directCaptureModule : null}");
+    expect(source).toContain("isDirectMealCapture(activeSection, inputMode)");
     expect(source).toContain("!isDirectCaptureMode");
   });
 

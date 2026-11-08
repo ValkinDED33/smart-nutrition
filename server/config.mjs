@@ -1561,6 +1561,7 @@ export const createServerConfig = (rawEnv = process.env) => {
     passwordIterations,
     registrationVerificationTokenTtlMs,
     bodyLimitBytes,
+    communityV2Enabled: readBooleanFlag(env.SMART_NUTRITION_COMMUNITY_V2_ENABLED, false),
     dataDir: DATA_DIR,
     databaseProvider,
     sqlitePath,

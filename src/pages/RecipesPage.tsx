@@ -1,5 +1,5 @@
-import { lazy, Suspense, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { lazy, Suspense } from "react";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { useSelector } from "react-redux";
 import { Paper, ToggleButton, ToggleButtonGroup } from "@mui/material";
 import { BookOpen, ChefHat, Refrigerator, ScanLine, Sparkles, Star } from "lucide-react";
@@ -173,8 +173,17 @@ const getMealTypeLabel = (t: Translate, type: MealType): string => {
 const RecipesPage = () => {
   const navigate = useNavigate();
   const assistant = useSelector((state: RootState) => state.profile.assistant);
-  const [mealType, setMealType] = useState<MealType>("lunch");
-  const [activeSection, setActiveSection] = useState<RecipesSection>("library");
+  const [searchParams, setSearchParams] = useSearchParams();
+  const mealType = mealTypes.find((type) => type === searchParams.get("mealType")) ?? "lunch";
+  const setMealType = (value: MealType) => setSearchParams((current) => {
+    const next = new URLSearchParams(current);
+    next.set("mealType", value);
+    return next;
+  });
+  const activeSection = ["saved", "recipes", "fridge", "recommendations"].includes(searchParams.get("section") ?? "") ? searchParams.get("section") as RecipesSection : "library";
+  const setActiveSection = (section: RecipesSection) => setSearchParams((current) => {
+    const next = new URLSearchParams(current); next.set("section", section); return next;
+  });
   const { appLanguage, t } = useLanguage();
   const sections = getRecipesSectionCopy(appLanguage);
   const assistantDisplayName = getAssistantDisplayName(assistant.name, appLanguage);

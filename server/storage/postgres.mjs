@@ -1,4 +1,11 @@
 import crypto from "node:crypto";
+import { createPostgresCommunityRepository } from "./communityPostgres.mjs";
+import { createPostgresAssistantMemoryStorage } from "./assistantMemoryPostgres.mjs";
+import { ASSISTANT_MEMORY_SQL_V1 } from "./assistantMemorySql.mjs";
+import { COMPANION_PROGRESS_SQL_V1 } from "./companionProgressSql.mjs";
+import { createPostgresCompanionProgress } from "./companionProgressPostgres.mjs";
+import { projectCompanionAppearance, publicCompanionState } from "../services/companionProgressPolicy.mjs";
+import { COMMUNITY_SQL_SCHEMA_V1, COMMUNITY_POSTGRES_DELETE_TRIGGER } from "./communitySql.mjs";
 import { promises as fs } from "node:fs";
 import {
   mkdirSync,
@@ -22,6 +29,7 @@ import {
   normalizeCompanionState,
   normalizeWomenHealthState,
   StateApiError,
+  CommunityApiError,
 } from "../lib/domain.mjs";
 
 const parseJsonValue = (value, fallback) => {
@@ -634,6 +642,15 @@ export const POSTGRES_SCHEMA_MIGRATIONS = [
         ADD COLUMN IF NOT EXISTS telegram_connect_token_hash TEXT;
     `,
   },
+  {
+    id: "202610310001",
+    name: "shared_community_direct_messages",
+    sql: `${COMMUNITY_SQL_SCHEMA_V1.join(";\n")};\n${COMMUNITY_POSTGRES_DELETE_TRIGGER}`,
+  },
+  { id: "202611050001", name: "canonical_assistant_memory", sql: ASSISTANT_MEMORY_SQL_V1 },
+  { id: "202611060001", name: "community_report_moderation_index",
+    sql: "CREATE INDEX IF NOT EXISTS community_reports_status ON community_reports((data_json::jsonb->>'status'), id);" },
+  { id: "202611080001", name: "canonical_companion_progress", sql: COMPANION_PROGRESS_SQL_V1 },
 ];
 
 export const POSTGRES_SCHEMA_VERSION =
@@ -724,16 +741,23 @@ const withPostgresMigrationLock = async (pool, task) => {
 };
 
 export const runPostgresMigrations = async (pool) => {
-  await bootstrapPostgresMigrationTables(pool);
-
-  await withPostgresMigrationLock(pool, async () => {
-    for (const migration of POSTGRES_SCHEMA_MIGRATIONS) {
-      await applyPostgresMigration(pool, migration);
-    }
-
-    await setPostgresMetaValue(pool, "storage_engine", "postgres");
-    await setPostgresMetaValue(pool, "schema_version", POSTGRES_SCHEMA_VERSION);
-  });
+  const client = await pool.connect();
+  let failure;
+  try {
+    await withPostgresMigrationLock(client, async () => {
+      await bootstrapPostgresMigrationTables(client);
+      for (const migration of POSTGRES_SCHEMA_MIGRATIONS) {
+        await applyPostgresMigration(client, migration);
+      }
+      await setPostgresMetaValue(client, "storage_engine", "postgres");
+      await setPostgresMetaValue(client, "schema_version", POSTGRES_SCHEMA_VERSION);
+    });
+  } catch (error) {
+    failure = error;
+    throw error;
+  } finally {
+    client.release(failure);
+  }
 };
 
 const getPublicPostgresInfo = (databaseUrl) => {
@@ -760,6 +784,7 @@ export const createPostgresStorage = async ({
   backupDir,
   backupIntervalMs,
   maxBackupFilesPerUser,
+  communityV2Enabled = false,
 }) => {
   if (!postgresUrl) {
     throw new Error("SMART_NUTRITION_DATABASE_URL is required for PostgreSQL storage.");
@@ -772,7 +797,25 @@ export const createPostgresStorage = async ({
     ssl: postgresSsl ? { rejectUnauthorized: false } : undefined,
   });
 
-  await runPostgresMigrations(pool);
+  let communityModeration;
+  try {
+    await runPostgresMigrations(pool);
+    communityModeration = await createPostgresCommunityRepository(pool);
+  } catch (error) {
+    await pool.end();
+    throw error;
+  }
+  const community = communityV2Enabled ? communityModeration : undefined;
+  const assistantMemory = createPostgresAssistantMemoryStorage(pool);
+  const companionProgress = createPostgresCompanionProgress(pool, { readSource: async (connection, userId, row) => {
+    const user = mapUserRow(row);
+    const snapshotRow = (await connection.query("SELECT * FROM snapshots WHERE user_id = $1", [userId])).rows[0];
+    const legacyCompanion = parseJsonValue(snapshotRow?.companion_json, null);
+    return { user, legacyCompanion, snapshot: normalizeSnapshotForUser(snapshotRow ? {
+      profile: snapshotRow.profile_json, meal: snapshotRow.meal_json, water: snapshotRow.water_json,
+      companion: legacyCompanion,
+    } : null, user), sessions: (await connection.query("SELECT created_at AS \"createdAt\" FROM sessions WHERE user_id = $1", [userId])).rows };
+  }, onChanged: (connection, userId, now) => connection.query("UPDATE snapshots SET updated_at = $2 WHERE user_id = $1", [userId, now]) });
 
   const backupWriteTracker = new Map();
 
@@ -973,8 +1016,8 @@ export const createPostgresStorage = async ({
           meal_json = EXCLUDED.meal_json,
           water_json = EXCLUDED.water_json,
           fridge_json = EXCLUDED.fridge_json,
-          community_json = EXCLUDED.community_json,
-          companion_json = EXCLUDED.companion_json,
+          community_json = snapshots.community_json,
+          companion_json = snapshots.companion_json,
           updated_at = EXCLUDED.updated_at,
           profile_updated_at = COALESCE(EXCLUDED.profile_updated_at, snapshots.profile_updated_at, EXCLUDED.updated_at),
           meal_updated_at = COALESCE(EXCLUDED.meal_updated_at, snapshots.meal_updated_at, EXCLUDED.updated_at),
@@ -988,7 +1031,7 @@ export const createPostgresStorage = async ({
         toJsonParam(snapshot.water),
         toJsonParam(snapshot.fridge),
         toJsonParam(snapshot.community),
-        toJsonParam(snapshot.companion),
+        toJsonParam(null),
         updatedAt,
         profileUpdatedAt ?? existingMeta.profileUpdatedAt ?? updatedAt,
         mealUpdatedAt ?? existingMeta.mealUpdatedAt ?? updatedAt,
@@ -1033,9 +1076,12 @@ export const createPostgresStorage = async ({
         : null,
       resolvedUser
     );
+    const progress = await companionProgress.find(userId);
 
     return {
       ...baseSnapshot,
+      profile: projectCompanionAppearance(baseSnapshot.profile, progress),
+      companion: publicCompanionState(progress, userId, baseSnapshot.profile) ?? baseSnapshot.companion,
       updatedAt: meta.updatedAt,
       profileUpdatedAt: meta.profileUpdatedAt,
       mealUpdatedAt: meta.mealUpdatedAt,
@@ -1063,7 +1109,7 @@ export const createPostgresStorage = async ({
       ...metaPatch(updatedAt),
     });
     writeBackupSnapshot(userId, nextSnapshot, reason, updatedAt);
-    return nextSnapshot;
+    return buildSnapshot(userId, resolvedUser);
   };
 
   const matchesCatalogSearch = (product, search) => {
@@ -1178,6 +1224,11 @@ export const createPostgresStorage = async ({
       ssl: Boolean(postgresSsl),
       backupDir,
     }),
+
+    community,
+    communityModeration,
+    assistantMemory,
+    companionProgress,
 
     close: () => pool.end(),
 
@@ -1322,7 +1373,8 @@ export const createPostgresStorage = async ({
         aiRequestsTotal: toNumber(aiRequestsTotal?.count, 0),
         productsTotal: toNumber(productsTotal?.count, 0),
         productsPending: toNumber(productsPending?.count, 0),
-        reportsOpen: 0,
+        reportsOpen: toNumber((await queryOne(`SELECT COUNT(*) AS count FROM community_reports WHERE data_json::jsonb->>'status' = 'open'`))?.count, 0) +
+          toNumber((await queryOne("SELECT COUNT(*) AS count FROM audit_logs WHERE action = 'content.report_created'"))?.count, 0),
         suspiciousAccounts: toNumber(suspiciousAccounts?.count, 0),
         photoAnalysesTotal: 0,
       };
@@ -1511,8 +1563,8 @@ export const createPostgresStorage = async ({
               meal_json = EXCLUDED.meal_json,
               water_json = EXCLUDED.water_json,
               fridge_json = EXCLUDED.fridge_json,
-              community_json = EXCLUDED.community_json,
-              companion_json = EXCLUDED.companion_json,
+              community_json = snapshots.community_json,
+              companion_json = snapshots.companion_json,
               updated_at = EXCLUDED.updated_at,
               profile_updated_at = EXCLUDED.profile_updated_at,
               meal_updated_at = COALESCE(snapshots.meal_updated_at, EXCLUDED.meal_updated_at),
@@ -1526,7 +1578,7 @@ export const createPostgresStorage = async ({
             toJsonParam(savedSnapshot.water),
             toJsonParam(savedSnapshot.fridge),
             toJsonParam(savedSnapshot.community),
-            toJsonParam(savedSnapshot.companion),
+            toJsonParam(null),
             updatedAt,
             updatedAt,
             snapshotMetaRow?.meal_updated_at ?? updatedAt,
@@ -1546,7 +1598,7 @@ export const createPostgresStorage = async ({
       writeBackupSnapshot(userId, savedSnapshot, "profile-state", updatedAt);
       return {
         user: savedUser,
-        profile: savedProfile,
+        profile: projectCompanionAppearance(savedProfile, await companionProgress.find(userId)),
       };
     },
 
@@ -1742,7 +1794,8 @@ export const createPostgresStorage = async ({
     },
 
     deleteUser: async (userId) => {
-      await pool.query("DELETE FROM users WHERE id = $1", [userId]);
+      await pool.query(`WITH deleted AS (DELETE FROM users WHERE id = $1 RETURNING email)
+        DELETE FROM login_attempts WHERE email IN (SELECT email FROM deleted)`, [userId]);
       removeUserBackups(userId);
     },
 
@@ -1798,6 +1851,10 @@ export const createPostgresStorage = async ({
       )
         .map(mapAuditLogRow)
         .filter(Boolean),
+
+    listContentReportLogs: async (limit = 200) => (await queryMany(
+      "SELECT * FROM audit_logs WHERE action = 'content.report_created' ORDER BY created_at DESC LIMIT $1", [limit]
+    )).map(mapAuditLogRow).filter(Boolean),
 
     countCatalogProductsByOwnerSince: async (userId, sinceIso) => {
       const row = await queryOne(
@@ -2115,6 +2172,8 @@ export const createPostgresStorage = async ({
       const normalizedSyncContext = await assertNoStateConflict(userId, syncContext);
       const normalizedSnapshot = normalizeSnapshotForUser(snapshot, resolvedUser);
 
+      normalizedSnapshot.community = (await buildSnapshot(userId, resolvedUser)).community;
+
       await upsertSnapshotRow(userId, normalizedSnapshot, {
         updatedAt,
         profileUpdatedAt: updatedAt,
@@ -2123,7 +2182,7 @@ export const createPostgresStorage = async ({
         deviceId: normalizedSyncContext.deviceId,
       });
       writeBackupSnapshot(userId, normalizedSnapshot, "snapshot", updatedAt);
-      return normalizedSnapshot;
+      return buildSnapshot(userId, resolvedUser);
     },
 
     getProfileStateByUserId: async (userId, user = null) =>
@@ -2193,35 +2252,15 @@ export const createPostgresStorage = async ({
 
     getCommunityStateByUserId: async (userId) => (await buildSnapshot(userId))?.community ?? null,
 
-    upsertCommunityState: async (userId, communityState, syncContext = undefined) =>
-      (
-        await withCurrentSnapshot(
-          userId,
-          syncContext,
-          (snapshot) => ({
-            ...snapshot,
-            community: communityState,
-          }),
-          () => ({}),
-          "community-state"
-        )
-      )?.community ?? null,
+    upsertCommunityState: async () => {
+      throw new CommunityApiError("COMMUNITY_UPGRADE_REQUIRED", 409);
+    },
 
     getCompanionStateByUserId: async (userId) => (await buildSnapshot(userId))?.companion ?? null,
 
-    upsertCompanionState: async (userId, companionState, syncContext = undefined) =>
-      (
-        await withCurrentSnapshot(
-          userId,
-          syncContext,
-          (snapshot) => ({
-            ...snapshot,
-            companion: companionState,
-          }),
-          () => ({}),
-          "companion-state"
-        )
-      )?.companion ?? null,
+    upsertCompanionState: async () => {
+      throw new StateApiError("COMPANION_UPGRADE_REQUIRED", "Refresh the application to update your companion.");
+    },
 
     addMealEntries: async (userId, entries, syncContext = undefined) =>
       (

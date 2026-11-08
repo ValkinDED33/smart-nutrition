@@ -18,6 +18,7 @@ const hiddenGlobalAssistantRoutePrefixes = [
   "/forgot-password",
   "/verify-email",
   "/language",
+  "/community",
 ];
 
 export type GlobalAssistantNoticeKey =

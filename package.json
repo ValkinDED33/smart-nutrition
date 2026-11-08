@@ -28,6 +28,7 @@
     "cap:sync": "capacitor sync",
     "lint": "eslint .",
     "test": "vitest run --config vitest.config.ts",
+    "test:storage:native": "node server/scripts/test-native-storage.mjs",
     "preview": "vite preview"
   },
   "dependencies": {

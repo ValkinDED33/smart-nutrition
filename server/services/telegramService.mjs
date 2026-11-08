@@ -957,6 +957,11 @@ const buildTelegramAssistantContextFromSnapshot = ({ user, snapshot }) => {
 
   return {
     interactionChannel: "telegram",
+    onboarding: profile.assistant?.onboarding,
+    assistantName: profile.assistant?.name ?? profile.assistant?.assistantName,
+    assistantTone: profile.assistant?.tone,
+    assistantRole: profile.assistant?.role,
+    humorEnabled: profile.assistant?.humorEnabled,
     language: profile.languagePreference ?? "uk",
     userName: user?.name ?? "",
     gender: user?.gender ?? null,

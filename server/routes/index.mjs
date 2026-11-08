@@ -3,6 +3,7 @@ import { createAdminRoutes } from "./admin.routes.mjs";
 import { createAccountRoutes } from "./account.routes.mjs";
 import { createAuthRoutes } from "./auth.routes.mjs";
 import { createClientErrorRoutes } from "./clientError.routes.mjs";
+import { createCommunityRoutes } from "./community.routes.mjs";
 import { createHealthRoutes } from "./health.routes.mjs";
 import { createPartnerRoutes } from "./partner.routes.mjs";
 import { createReminderRoutes } from "./reminder.routes.mjs";
@@ -18,6 +19,7 @@ export const createApiRouter = (dependencies) => {
     ...createTelegramRoutes(dependencies),
     ...createReminderRoutes(dependencies),
     ...createStateRoutes(dependencies),
+    ...createCommunityRoutes(dependencies),
     ...(dependencies.partnerController ? createPartnerRoutes(dependencies) : []),
     ...(dependencies.aiController ? createAiRoutes(dependencies) : []),
     ...(dependencies.adminController ? createAdminRoutes(dependencies) : []),

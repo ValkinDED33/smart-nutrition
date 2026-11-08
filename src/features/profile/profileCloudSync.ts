@@ -1,4 +1,6 @@
 import type { AnyAction } from "@reduxjs/toolkit";
+import type { AppDispatch } from "@app/store";
+import { hydrateCanonicalCompanion } from "@features/companion/companionCloudSync";
 import {
   hydrateSyncOutbox,
   markSyncError,
@@ -168,6 +170,7 @@ export const saveProfileStateToCloud = async (
   dispatch(hydrateSyncOutbox(clearSyncOutbox()));
   dispatch(setCloudMeta(result.meta ?? null));
   dispatch(markSyncSuccess(result.meta?.updatedAt ?? confirmedAt));
+  if (result.companion) hydrateCanonicalCompanion(dispatch as AppDispatch, result.companion);
 
   return result;
 };
@@ -209,15 +212,17 @@ export const saveProfileStateToCloudWithConflictRebase = async (
     dispatch(hydrateSyncOutbox(clearSyncOutbox()));
     dispatch(setCloudMeta(rebasedResult.meta ?? null));
     dispatch(markSyncSuccess(rebasedResult.meta?.updatedAt ?? confirmedAt));
+    if (rebasedResult.companion) hydrateCanonicalCompanion(dispatch as AppDispatch, rebasedResult.companion);
 
-    return { profile: rebasedProfile, result: rebasedResult };
+    return { profile: normalizeProfileState(rebasedResult.profile ?? rebasedProfile), result: rebasedResult };
   }
 
   dispatch(hydrateSyncOutbox(clearSyncOutbox()));
   dispatch(setCloudMeta(result.meta ?? null));
   dispatch(markSyncSuccess(result.meta?.updatedAt ?? confirmedAt));
+  if (result.companion) hydrateCanonicalCompanion(dispatch as AppDispatch, result.companion);
 
-  return { profile: nextProfile, result };
+  return { profile: normalizeProfileState(result.profile ?? nextProfile), result };
 };
 
 export const saveProfileAndUserToCloud = async (
@@ -243,6 +248,7 @@ export const saveProfileAndUserToCloud = async (
   dispatch(hydrateSyncOutbox(clearSyncOutbox()));
   dispatch(setCloudMeta(result.meta ?? null));
   dispatch(markSyncSuccess(result.meta?.updatedAt ?? confirmedAt));
+  if (result.companion) hydrateCanonicalCompanion(dispatch as AppDispatch, result.companion);
 
   return result.user;
 };
@@ -283,6 +289,7 @@ export const saveProfileAndUserToCloudWithConflictRebase = async (
     dispatch(hydrateSyncOutbox(clearSyncOutbox()));
     dispatch(setCloudMeta(rebasedResult.meta ?? null));
     dispatch(markSyncSuccess(rebasedResult.meta?.updatedAt ?? confirmedAt));
+    if (rebasedResult.companion) hydrateCanonicalCompanion(dispatch as AppDispatch, rebasedResult.companion);
 
     return {
       user: rebasedResult.user,
@@ -293,6 +300,7 @@ export const saveProfileAndUserToCloudWithConflictRebase = async (
   dispatch(hydrateSyncOutbox(clearSyncOutbox()));
   dispatch(setCloudMeta(result.meta ?? null));
   dispatch(markSyncSuccess(result.meta?.updatedAt ?? confirmedAt));
+  if (result.companion) hydrateCanonicalCompanion(dispatch as AppDispatch, result.companion);
 
   return { user: result.user, profile: normalizeProfileState(result.profile ?? profile) };
 };

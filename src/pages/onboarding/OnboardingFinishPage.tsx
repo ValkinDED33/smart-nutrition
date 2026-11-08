@@ -27,7 +27,8 @@ import type { AssistantCustomization } from "@domain/profile/types";
 import {
   createCompanionRewardAnalyticsPayload,
 } from "@features/companion";
-import { applyCompanionRewardInCloud } from "@features/companion/companionCloudSync";
+import { companionShopCatalog } from "../../companion";
+import { applyCompanionRewardInCloud, applyCompanionShopSelectionInCloud } from "@features/companion/companionCloudSync";
 import {
   clearPreAuthOnboardingDraft,
   writePreAuthOnboardingDraft,
@@ -46,7 +47,6 @@ export const OnboardingFinishPage = ({ state }: OnboardingStepProps) => {
   const navigate = useNavigate();
   const user = useSelector((rootState: RootState) => rootState.auth.user);
   const profile = useSelector((rootState: RootState) => rootState.profile);
-  const companion = useSelector((rootState: RootState) => rootState.companion);
   const { appLanguage, completeOnboarding, t } = useLanguage();
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
@@ -293,6 +293,9 @@ export const OnboardingFinishPage = ({ state }: OnboardingStepProps) => {
     const nextProfile = applyOnboardingProfilePatch(profile);
 
     try {
+      const appearance = companionShopCatalog.find((item) => item.available && item.price === 0 && item.companionKind === state.assistantAvatar);
+      if (!appearance) throw new Error(t("error.genericProfile"));
+      await applyCompanionShopSelectionInCloud(dispatch, { userId: user.id }, appearance);
       await profileAction.runProfileAndUserSave(
         nextUser,
         nextProfile,
@@ -304,16 +307,15 @@ export const OnboardingFinishPage = ({ state }: OnboardingStepProps) => {
       let companionRewardPayload = {};
 
       try {
-        await applyCompanionRewardInCloud(
+        const receipt = await applyCompanionRewardInCloud(
           dispatch,
-          { companion },
+          { userId: user.id },
           "onboarding_completed"
         );
-        companionRewardPayload =
+        if (receipt.awardedEvents.includes("onboarding_completed")) companionRewardPayload =
           createCompanionRewardAnalyticsPayload("onboarding_completed");
       } catch {
-        // Profile/onboarding were saved successfully. The sync slice carries
-        // the companion reward failure, so we do not block entry into the app.
+        // The confirmed onboarding remains complete; progress can reconcile on its next read.
       }
 
       trackRuntimeEvent("onboarding_completed", {

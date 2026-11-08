@@ -9,17 +9,12 @@ const recipeSectionSource = () =>
   );
 
 describe("recipe community contract", () => {
-  it("publishes recipes through confirmed community cloud sync", () => {
+  it("does not pretend to publish a recipe through a private community snapshot", () => {
     const source = recipeSectionSource();
-    const publishBlock = source.slice(
-      source.indexOf("const handlePublishRecipe"),
-      source.indexOf("const allRecipes"),
-    );
-
-    expect(publishBlock).toContain("publishCommunityPost");
-    expect(publishBlock).toContain("runMealAction");
-    expect(publishBlock).toContain("applyCommunityActionInCloud");
-    expect(publishBlock).not.toContain("dispatch(\n      publishCommunityPost");
+    expect(source).not.toContain("publishCommunityPost");
+    expect(source).not.toContain("applyCommunityActionInCloud");
+    expect(source).not.toContain("handlePublishRecipe");
+    expect(source).not.toContain("{copy.publishRecipe}");
   });
 
   it("keeps recipe builder actions localized through recipe copy", () => {
@@ -30,13 +25,11 @@ describe("recipe community contract", () => {
     expect(source).toContain("builderTitle");
     expect(source).toContain("recipeNameLabel");
     expect(source).toContain("ingredientSearchLabel");
-    expect(source).toContain("publishRecipe");
     expect(source).toContain("{copy.addRecipeNow}");
     expect(source).toContain("{copy.saveAsReusableRecipe}");
     expect(source).toContain("{copy.builderTitle}");
     expect(source).toContain("label={copy.recipeNameLabel}");
     expect(source).toContain("label={copy.ingredientSearchLabel}");
-    expect(source).toContain("{copy.publishRecipe}");
     expect(source).not.toContain(">Add recipe now<");
     expect(source).not.toContain(">Save as reusable recipe<");
     expect(source).not.toContain(">Custom recipe builder<");

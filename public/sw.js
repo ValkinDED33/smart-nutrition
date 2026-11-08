@@ -55,6 +55,26 @@ self.addEventListener("message", (event) => {
   }
 });
 
+self.addEventListener("notificationclick", (event) => {
+  event.notification.close();
+  let target = new URL("/", self.location.origin);
+  try {
+    const requested = new URL(event.notification.data?.url ?? "/", self.location.origin);
+    if (requested.origin === self.location.origin && ["/", "/meals", "/progress", "/coach", "/recipes", "/reminders"].includes(requested.pathname)) target = requested;
+  } catch { /* Invalid notification links return to the app. */ }
+  event.waitUntil((async () => {
+    const windows = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+    const client = windows.find((window) => new URL(window.url).origin === self.location.origin);
+    if (client?.navigate) {
+      try {
+        const navigated = await client.navigate(target.href);
+        if (navigated) return await navigated.focus();
+      } catch { /* A closed tab can be replaced with a new app window. */ }
+    }
+    return self.clients.openWindow(target.href);
+  })());
+});
+
 self.addEventListener("fetch", (event) => {
   const { request } = event;
   const url = new URL(request.url);
