@@ -1,4 +1,5 @@
 import { DatabaseSync } from "node:sqlite";
+import { createSqliteSupportRepository } from "./supportSqlite.mjs";
 import { createSqliteCommunityRepository } from "./communitySqlite.mjs";
 import { createSqliteAssistantMemoryStorage } from "./assistantMemorySqlite.mjs";
 import { createSqliteCompanionProgress } from "./companionProgressSqlite.mjs";
@@ -53,7 +54,8 @@ const toNullablePositiveNumber = (value) => {
 };
 
 const toBoolean = (value, fallback = false) =>
-  typeof value === "boolean" ? value : value === 1 || value === "1" ? true : fallback;
+  typeof value === "boolean" ? value : value === 1 || value === "1" ? true
+    : value === 0 || value === "0" ? false : fallback;
 
 const isGoal = (value) => value === "cut" || value === "maintain" || value === "bulk";
 const isDietStyle = (value) =>
@@ -2364,6 +2366,7 @@ export const createSqliteStorage = async ({
   }
   const backupWriteTracker = new Map();
   const communityModeration = createSqliteCommunityRepository(database);
+  const support = createSqliteSupportRepository(database);
   const community = communityV2Enabled ? communityModeration : undefined;
   const assistantMemory = createSqliteAssistantMemoryStorage(database);
   const companionProgress = createSqliteCompanionProgress(database, { readSource: (userId) => {
@@ -2899,6 +2902,7 @@ export const createSqliteStorage = async ({
 
     community,
     communityModeration,
+    support,
     assistantMemory,
     companionProgress,
 

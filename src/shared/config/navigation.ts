@@ -1,5 +1,9 @@
 export const navigation = {
   uk: {
+    today: "Сьогодні",
+    more: "Ще",
+    reminders: "Нагадування",
+    closeMenu: "Закрити меню",
     dashboard: "Головна",
     food: "Їжа",
     recipes: "Рецепти",
@@ -21,6 +25,10 @@ export const navigation = {
     accountSettings: "Налаштування акаунта",
   },
   pl: {
+    today: "Dzisiaj",
+    more: "Więcej",
+    reminders: "Przypomnienia",
+    closeMenu: "Zamknij menu",
     dashboard: "Główna",
     food: "Jedzenie",
     recipes: "Przepisy",
@@ -42,6 +50,10 @@ export const navigation = {
     accountSettings: "Ustawienia konta",
   },
   en: {
+    today: "Today",
+    more: "More",
+    reminders: "Reminders",
+    closeMenu: "Close menu",
     dashboard: "Home",
     food: "Food",
     recipes: "Recipes",

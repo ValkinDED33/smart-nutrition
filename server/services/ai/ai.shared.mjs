@@ -1,7 +1,101 @@
 import { AssistantApiError } from "../../lib/domain.mjs";
 import { buildAssistantSystemPrompt } from "./assistantOrchestrationPrompt.mjs";
+import { configuredAssistantProviders, getProviderProfile, resolveAssistantProviders } from "../../lib/aiProviderRegistry.mjs";
 
 export const DEFAULT_PROVIDER_MAX_TOKENS = 512;
+
+export const readProviderPayload = (response) => response.json().catch((error) => {
+  if (error?.name === "SyntaxError") return null;
+  throw error;
+});
+
+export const isTechnicalProviderFailure = (error) => {
+  const status = Number(error?.details?.status);
+  if (Number.isInteger(status) && status > 0) return status === 408 || status === 429 || (status >= 500 && status <= 599);
+  if (error?.name === "AbortError" || error?.name === "TimeoutError") return true;
+  const code = error?.cause?.code ?? error?.code;
+  if (["ECONNRESET", "ECONNREFUSED", "ETIMEDOUT", "ENOTFOUND", "EAI_AGAIN", "ENETUNREACH",
+    "UND_ERR_CONNECT_TIMEOUT", "UND_ERR_HEADERS_TIMEOUT", "UND_ERR_BODY_TIMEOUT", "UND_ERR_SOCKET"].includes(code)) return true;
+  return error instanceof TypeError && /fetch failed|failed to fetch|networkerror|network request failed|terminated/i.test(error.message);
+};
+
+export const buildProviderGenerationConfig = (provider, { temperature = provider.temperature, googleNative = false } = {}) => {
+  if (provider.id === "google" && /^gemini-3\.8(?:-|$)/.test(provider.model)) {
+    return googleNative ? { thinkingConfig: { thinkingLevel: "LOW" } } : { reasoning_effort: "low" };
+  }
+  if (provider.id === "nvidia" && getProviderProfile(provider).known !== false) return { temperature, chat_template_kwargs: { enable_thinking: false } };
+  return { temperature, ...((provider.id === "groq" && provider.model === "openai/gpt-oss-120b") ||
+    (provider.id === "cloudflare" && getProviderProfile(provider).known !== false) ? { reasoning_effort: "low" } : {}) };
+};
+
+const medicalText = /pregnan|postpartum|breastfeed|symptom|diagnos|medication|medical|diabet|allerg|cancer|blood\s*(?:pressure|test)|lab\s*(?:result|report)|беремен|вагіт|симптом|диагноз|діагноз|лекар|лікар|анализ|аналіз|давлен|тиск|діабет|диабет|аллерг|алергі|онкол|cią[żz]|objaw|diagnoz|lek[iuó]|ciśnien|cukrzyc|alerg/iu;
+const hasClinicalData = (value) => {
+  if (!value || typeof value !== "object") return false;
+  const women = value.womenHealth ?? {};
+  return Boolean((women.mode && !["none", "not_applicable"].includes(women.mode)) || women.pregnancyWeek || women.dueDate || women.lastPeriodStartDate || women.notes ||
+    (value.familyLifecycleMode && value.familyLifecycleMode !== "personal") ||
+    [women.symptomHistory, value.symptomHistory, value.bloodPressureHistory, value.medications, value.labs, value.allergies].some((items) => Array.isArray(items) && items.length) ||
+    (value.personalDetails?.bloodGroup && value.personalDetails.bloodGroup !== "unknown"));
+};
+export const resolveAssistantSensitivity = ({ context = {}, profile = {}, question = "", history = [], unknownImage = false } = {}) => {
+  if (unknownImage || context?.dataSensitivity === "sensitive" || hasClinicalData(context) || hasClinicalData(context?.profile) || hasClinicalData(profile)) return "sensitive";
+  const textValues = [question, ...(Array.isArray(history) ? history.map((item) => item?.text) : []),
+    ...[context?.memory, context?.onboarding, context?.personalDetails, profile?.assistant?.onboarding, profile?.personalDetails]
+      .flatMap((value) => value && typeof value === "object" ? Object.values(value).flat() : [])];
+  return textValues.some((value) => typeof value === "string" && medicalText.test(value)) ? "sensitive" : "normal";
+};
+
+const providerRuntimes = new WeakMap();
+export const getProviderRuntime = (config) => {
+  if (providerRuntimes.has(config)) return providerRuntimes.get(config);
+  const states = new Map();
+  const cooldownMs = Math.max(Number(config.assistantRetryCooldownMs) || 0, 0);
+  const stateFor = (id) => {
+    if (!states.has(id)) states.set(id, { lastAttemptedAtMs: null, lastSuccessAtMs: null, lastFailureAtMs: null,
+      consecutiveFailures: 0, lastError: null, lastErrorCode: null, lastErrorStatus: null });
+    return states.get(id);
+  };
+  const cooling = (provider, now = Date.now()) => {
+    const state = stateFor(provider.id);
+    return Boolean(state.lastFailureAtMs && state.consecutiveFailures > 0 && cooldownMs > 0 && state.lastFailureAtMs + cooldownMs > now);
+  };
+  const emit = (event, provider, request, reason = null) => {
+    const entry = { event, requestedCapability: [...(request.capabilities ?? [])], dataSensitivity: request.dataSensitivity ?? "normal",
+      provider: provider?.id ?? null, model: provider?.model && getProviderProfile(provider).known !== false ? provider.model : null, reason };
+    if (config.aiDebugLogging) console.info("[ai.routing]", entry);
+    try { config.onAssistantRoutingEvent?.(entry); } catch { /* Telemetry must not replace a confirmed model response. */ }
+  };
+  const runtime = {
+    stateFor, cooling, emit,
+    resolve: (request) => {
+      const providers = resolveAssistantProviders(configuredAssistantProviders(config), {
+        ...request, sensitiveProviders: config.assistantSensitiveProviders ?? ["google", "groq"],
+      }, (event, provider, reason) => emit(event, provider, request, reason));
+      const ready = [], delayed = [];
+      for (const provider of providers) {
+        if (cooling(provider)) { delayed.push(provider); emit("cooldown", provider, request, "technical_cooldown"); }
+        else ready.push(provider);
+      }
+      return [...ready.filter((provider) => !getProviderProfile(provider).dynamic), ...delayed.filter((provider) => !getProviderProfile(provider).dynamic),
+        ...ready.filter((provider) => getProviderProfile(provider).dynamic), ...delayed.filter((provider) => getProviderProfile(provider).dynamic)];
+    },
+    attempt: (provider, request) => { stateFor(provider.id).lastAttemptedAtMs = Date.now(); emit("selected", provider, request); },
+    success: (provider, request) => {
+      Object.assign(stateFor(provider.id), { lastAttemptedAtMs: Date.now(), lastSuccessAtMs: Date.now(), consecutiveFailures: 0,
+        lastError: null, lastErrorCode: null, lastErrorStatus: null });
+      emit("success", provider, request);
+    },
+    failure: (provider, error, request) => {
+      const state = stateFor(provider.id), technical = isTechnicalProviderFailure(error), now = Date.now();
+      Object.assign(state, { lastAttemptedAtMs: now, lastFailureAtMs: now, consecutiveFailures: technical ? state.consecutiveFailures + 1 : 0,
+        lastError: technical ? "Provider temporarily unavailable." : "Provider request rejected or response invalid.",
+        lastErrorCode: error?.code ?? "ASSISTANT_RUNTIME_FAILED", lastErrorStatus: error?.details?.status ?? null });
+      emit(technical ? "fallback" : "failed", provider, request, error?.details?.status ? `http_${error.details.status}` : technical ? "timeout_or_network" : "invalid_request_or_response");
+    },
+  };
+  providerRuntimes.set(config, runtime);
+  return runtime;
+};
 
 export const normalizeText = (value, { maxLength = 600, fallback = "" } = {}) => {
   const nextValue = String(value ?? "").trim().replace(/\s+/g, " ");
@@ -335,8 +429,12 @@ const extractProviderMessage = (payload) =>
     }
   ) ?? null;
 
-export const createProviderError = (provider, status, payload) =>
-  new AssistantApiError(
+export const createProviderError = (provider, status, payload) => {
+  const providerCode = Number(payload?.errors?.[0]?.code ?? payload?.error?.code);
+  const cloudflareStatuses = new Map([[3007, 408], [3008, 408], [3036, 429], [3040, 429],
+    [5007, 400], [5004, 400], [3003, 400], [5018, 403], [5016, 403], [3023, 403], [3041, 403], [5035, 403], [3042, 404]]);
+  const resolvedStatus = provider.id === "cloudflare" ? cloudflareStatuses.get(providerCode) ?? status : status;
+  return new AssistantApiError(
     "ASSISTANT_RUNTIME_FAILED",
     "The remote assistant provider returned an error.",
     {
@@ -344,7 +442,8 @@ export const createProviderError = (provider, status, payload) =>
       providerLabel: provider.label,
       providerModel: provider.model,
       providerBaseUrl: provider.baseUrl,
-      status,
+      status: resolvedStatus,
       providerMessage: extractProviderMessage(payload),
     }
   );
+};

@@ -33,4 +33,15 @@ describe("SectionTabs", () => {
 
     expect(html).toContain('data-ai-sticky-on-mobile="true"');
   });
+
+  it.each(["meals", "unknown"])("keeps one keyboard entry point when active section is %s", (activeSection) => {
+    const html = renderToString(<SectionTabs sections={[{ id: "today", label: "Today" }, { id: "meals", label: "Meals" }]}
+      activeSection={activeSection} onChange={vi.fn()} workspace />);
+    const tabs = Array.from(html.matchAll(/<button\b[^>]*role="tab"[^>]*>/g), (match) => match[0]);
+    expect(tabs).toHaveLength(2);
+    expect(tabs.filter((tab) => tab.includes('tabindex="0"'))).toHaveLength(1);
+    expect(tabs.filter((tab) => tab.includes('aria-selected="true"'))).toHaveLength(1);
+    expect(tabs.at(activeSection === "unknown" ? 0 : 1)).toContain('tabindex="0"');
+    expect(html).toContain("min-height:44px");
+  });
 });

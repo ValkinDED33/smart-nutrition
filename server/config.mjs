@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { assistantProviderLabels, assistantProviderDefaultModels, assistantProviderPriority, inferAssistantProviderId } from "./lib/aiProviderRegistry.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PROJECT_ROOT = path.resolve(__dirname, "..");
@@ -27,6 +28,9 @@ const SECRET_FILE_ENV_NAMES = [
   "SMART_NUTRITION_OPENROUTER_API_KEY",
   "SMART_NUTRITION_GROQ_API_KEY",
   "SMART_NUTRITION_GOOGLE_API_KEY",
+  "SMART_NUTRITION_NVIDIA_API_KEY",
+  "SMART_NUTRITION_CLOUDFLARE_API_TOKEN",
+  "SMART_NUTRITION_CLOUDFLARE_ACCOUNT_ID",
   "SMART_NUTRITION_USDA_API_KEY",
   "SMART_NUTRITION_RESEND_API_KEY",
   "SMART_NUTRITION_BREVO_API_KEY",
@@ -412,21 +416,6 @@ const readPositiveInteger = (value, fallback, name, errors, { min = 1 } = {}) =>
   return parsed;
 };
 
-const assistantProviderLabels = {
-  openai: "OpenAI",
-  openrouter: "OpenRouter",
-  groq: "Groq",
-  google: "Google AI Studio",
-  custom: "Custom OpenAI-compatible",
-};
-
-const assistantProviderDefaultModels = {
-  openai: "gpt-4.1-mini",
-  openrouter: "openai/gpt-5.4-mini",
-  groq: "llama-3.3-70b-versatile",
-  google: "gemini-2.5-flash",
-};
-
 const getAssistantApiKeyWarning = (providerId, apiKeyName, apiKey) => {
   const normalizedApiKey = toTrimmedString(apiKey);
 
@@ -505,41 +494,13 @@ const normalizeAssistantProviderId = (value) => {
     return "custom";
   }
 
+  if (normalized === "nvidia" || normalized === "cloudflare") return normalized;
+
   return null;
 };
 
 const getAssistantProviderLabel = (providerId) =>
   assistantProviderLabels[providerId] ?? assistantProviderLabels.custom;
-
-const defaultAssistantProviderPriority = [
-  "openrouter",
-  "groq",
-  "google",
-  "openai",
-  "custom",
-];
-
-const inferAssistantProviderId = (baseUrl) => {
-  const normalizedBaseUrl = normalizeBaseUrl(baseUrl, "https://api.openai.com/v1").toLowerCase();
-
-  if (normalizedBaseUrl.includes("openrouter.ai")) {
-    return "openrouter";
-  }
-
-  if (normalizedBaseUrl.includes("api.groq.com")) {
-    return "groq";
-  }
-
-  if (normalizedBaseUrl.includes("generativelanguage.googleapis.com")) {
-    return "google";
-  }
-
-  if (normalizedBaseUrl.includes("api.openai.com")) {
-    return "openai";
-  }
-
-  return "custom";
-};
 
 const parseAssistantProviderOrder = (value, warnings) => {
   const parsedProviders = [];
@@ -554,7 +515,7 @@ const parseAssistantProviderOrder = (value, warnings) => {
 
       if (!normalizedProviderId) {
         warnings.push(
-          `Unknown provider "${item}" in SMART_NUTRITION_ASSISTANT_PROVIDER_ORDER. Supported values: openrouter, groq, google, openai, custom.`
+          `Unknown provider "${item}" in SMART_NUTRITION_ASSISTANT_PROVIDER_ORDER. Supported values: google, groq, nvidia, cloudflare, openrouter, openai, custom.`
         );
         return;
       }
@@ -705,6 +666,9 @@ const resolveConfiguredAssistantProviders = (env, errors, warnings) => {
 
   if (shouldUseExplicitAssistantPair) {
     const providerId = explicitProviderId;
+    if (["nvidia", "cloudflare"].includes(providerId)) {
+      errors.push("Optional NVIDIA/Cloudflare providers require their dedicated credential variables, not SMART_NUTRITION_ASSISTANT_API_KEY. Their official endpoint is configured automatically.");
+    }
     const apiKeyWarning = getAssistantApiKeyWarning(
       providerId,
       "SMART_NUTRITION_ASSISTANT_API_KEY",
@@ -817,6 +781,32 @@ const resolveConfiguredAssistantProviders = (env, errors, warnings) => {
     );
   });
 
+  for (const definition of [
+    { id: "nvidia", key: "SMART_NUTRITION_NVIDIA_API_KEY", baseUrl: "https://integrate.api.nvidia.com/v1" },
+    { id: "cloudflare", key: "SMART_NUTRITION_CLOUDFLARE_API_TOKEN" },
+  ]) {
+    const apiKey = toTrimmedString(env[definition.key]);
+    const accountId = toTrimmedString(env.SMART_NUTRITION_CLOUDFLARE_ACCOUNT_ID);
+    if (!apiKey || (definition.id === "cloudflare" && !accountId)) {
+      if (apiKey || (definition.id === "cloudflare" && accountId)) warnings.push(`${definition.id} is unavailable: optional credentials are incomplete.`);
+      continue;
+    }
+    if (definition.id === "cloudflare" && !/^[a-f0-9]{32}$/i.test(accountId)) {
+      errors.push("SMART_NUTRITION_CLOUDFLARE_ACCOUNT_ID must be a 32-character hexadecimal account ID.");
+      continue;
+    }
+    if (configuredProviders.has(definition.id)) continue;
+    const model = toTrimmedString(env[`SMART_NUTRITION_${definition.id.toUpperCase()}_MODEL`]) || assistantProviderDefaultModels[definition.id];
+    if (model !== assistantProviderDefaultModels[definition.id]) {
+      errors.push(`${definition.id} model is not registered. Register its capabilities before enabling this optional provider.`);
+      continue;
+    }
+    configuredProviders.set(definition.id, createAssistantProviderConfig({ providerId: definition.id, apiKey,
+      model,
+      baseUrl: definition.baseUrl ?? `https://api.cloudflare.com/client/v4/accounts/${accountId}/ai/v1`,
+      timeoutMs: explicitAssistantTimeoutMs, temperature: explicitAssistantTemperature }));
+  }
+
   const configuredProviderIds = [...configuredProviders.keys()];
   const orderedProviderIds = [];
   const seenProviderIds = new Set();
@@ -825,11 +815,11 @@ const resolveConfiguredAssistantProviders = (env, errors, warnings) => {
     warnings
   );
   const defaultOrderedProviderIds = [
-    ...defaultAssistantProviderPriority.filter((providerId) =>
+    ...assistantProviderPriority.filter((providerId) =>
       configuredProviders.has(providerId)
     ),
     ...configuredProviderIds.filter(
-      (providerId) => !defaultAssistantProviderPriority.includes(providerId)
+      (providerId) => !assistantProviderPriority.includes(providerId)
     ),
   ];
   const providerOrderHints =
@@ -1653,6 +1643,7 @@ export const createServerConfig = (rawEnv = process.env) => {
     assistantProviderOrder: assistantProviders.map((provider) => provider.id),
     assistantPrimaryProviderId: primaryAssistantProvider?.id ?? null,
     assistantProviders,
+    assistantSensitiveProviders: toTrimmedString(env.SMART_NUTRITION_ASSISTANT_SENSITIVE_PROVIDERS, "google,groq").split(",").map((value) => value.trim()).filter(Boolean),
     serveStatic,
     staticDir,
   };

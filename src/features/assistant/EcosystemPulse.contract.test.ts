@@ -31,7 +31,6 @@ describe("EcosystemPulse contract", () => {
 
   it("surfaces the ecosystem pulse on key product areas", async () => {
     const pages = [
-      "src/pages/MealBuilderPage.tsx",
       "src/pages/ProgressPage.tsx",
       "src/pages/ProfilePage.tsx",
       "src/pages/AiCompanionPage.tsx",
@@ -46,6 +45,12 @@ describe("EcosystemPulse contract", () => {
         expect(source).toContain("assistantHint=");
       }),
     );
+    const food = await readSource("src/pages/MealBuilderPage.tsx");
+    const command = await readSource("src/features/meal/FoodCommandCenter.tsx");
+    expect(food).toContain("<FoodCommandCenter");
+    expect(command).toContain("state.profile.assistant");
+    expect(command).toContain("variant={assistant.companionKind}");
+    expect(command).toContain("addProductIntakeToCloud");
   });
 
   it("keeps shared assistant access in the layout without crowding private conversations", async () => {

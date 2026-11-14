@@ -25,4 +25,15 @@ describe("auth token URL contracts", () => {
     expect(source).toContain('clearSensitiveSearchParamsFromCurrentUrl(["token"]);');
     expect(source).toContain("verifyRegistration({ token })");
   });
+
+  it("provides canonical resend recovery after unverified login or an expired link", () => {
+    const login = readSource("src/pages/LoginPage.tsx");
+    const verify = readSource("src/pages/VerifyEmailPage.tsx");
+    expect(login).toContain('to="/verify-email"');
+    expect(login).toContain("state={{ email: unverifiedEmail }}");
+    expect(verify).toContain("await resendRegistrationVerification({");
+    expect(verify).toContain("email: recoveryEmail.trim().toLowerCase()");
+    expect(verify).toContain('to="/login"');
+    expect(verify).not.toContain('searchParams.get("email")');
+  });
 });

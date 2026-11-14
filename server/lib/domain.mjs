@@ -171,6 +171,7 @@ export const createSessionToken = ({
       sub: userId,
       exp: Math.floor(expiresAt / 1000),
       iat: Math.floor(Date.now() / 1000),
+      jti: crypto.randomUUID(),
       kind,
       ver: Math.max(Number(tokenVersion) || 0, 0),
     })

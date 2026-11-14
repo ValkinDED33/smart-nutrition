@@ -18,6 +18,9 @@ export const pl = {
   "auth.showPassword": "Pokaż hasło",
   "auth.hidePassword": "Ukryj hasło",
   "auth.notVerified": "Potwierdź email przyciskiem w wiadomości przed logowaniem.",
+  "auth.confirmationRecoveryTitle": "Poproś o email potwierdzający",
+  "auth.confirmationRecoveryBody": "Podaj email konta, aby otrzymać nowy link. Sprawdź też folder spam. Aby się zalogować, musisz potwierdzić email.",
+  "auth.confirmationNotPending": "Dla tego emaila nie ma oczekującego potwierdzenia. Sprawdź adres lub wróć do logowania.",
   "auth.accountBanned": "Konto zostało zablokowane przez administratora.",
   "auth.registrationNote":
     "Utwórz konto i potwierdź email przyciskiem w wiadomości. Potem asystent spokojnie przeprowadzi krótką konfigurację profilu.",

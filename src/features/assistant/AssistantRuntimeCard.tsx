@@ -1,4 +1,5 @@
-import { useEffect, useEffectEvent, useMemo, useState } from "react";
+import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
+import { ArrowUp, Info, Trash2 } from "lucide-react";
 import { useSelector } from "react-redux";
 import { useNavigate } from "react-router-dom";
 import { AnimatePresence, motion } from "framer-motion";
@@ -9,10 +10,19 @@ import {
   Box,
   Button,
   Chip,
+  CircularProgress,
+  Collapse,
+  Dialog,
+  DialogActions,
+  DialogContent,
+  DialogContentText,
+  DialogTitle,
+  IconButton,
   Paper,
   Stack,
   TextField,
   Typography,
+  Tooltip,
 } from "@mui/material";
 import type { RootState } from "../../app/store";
 import {
@@ -45,9 +55,6 @@ import type {
 } from "@domain/assistant/types";
 import {
   assistantSpeechBubbleVariants,
-  assistantSpeechStaggerVariants,
-  fadeUpVariants,
-  pageSectionVariants,
 } from "@shared/ui/motion";
 import type { AppLanguage } from "@shared/types/i18n";
 import { trackRuntimeEvent } from "@integration/runtime/analyticsEvent";
@@ -56,7 +63,6 @@ import { getAssistantDisplayName } from "./assistantDisplayName";
 import { AssistantAvatar } from "../../shared/components/AssistantAvatar";
 
 const REMOTE_CLOUD_MODE = "remote-cloud";
-const ASSISTANT_CENTER_ALIGN = "center";
 const ASSISTANT_START_ALIGN = "flex-start";
 const ASSISTANT_STRETCH_ALIGN = "stretch";
 
@@ -130,6 +136,10 @@ const AssistantMessageMarkdown = ({ text }: { text: string }) => (
 
 const cardCopy = {
   uk: {
+    conversation: "Розмова з помічником",
+    details: "Про відповідь",
+    resetBody: "Видалити повідомлення цієї розмови?",
+    cancel: "Скасувати",
     title: "AI-помічник на зміні",
     subtitle:
       "Один і той самий помічник читає контекст дня, дає харчовому аналізу реальні дані, пам'ятає домовленості, пояснює їжу, воду, ліки, тиск і наступну дію через backend-дані.",
@@ -138,7 +148,7 @@ const cardCopy = {
     ask: "Запитати",
     thinking: "Думаю...",
     loadingHistory: "Підтягуємо попередній діалог...",
-    resetConversation: "Оновити розмову",
+    resetConversation: "Очистити розмову",
     quickTitle: "Швидкі питання",
     followUpTitle: "Що ще можна уточнити",
     quickQuestions: {
@@ -156,6 +166,10 @@ const cardCopy = {
       "Живий діалог тимчасово обмежений, тому я відповів за поточними даними дня.",
   },
   pl: {
+    conversation: "Rozmowa z asystentem",
+    details: "O odpowiedzi",
+    resetBody: "Usunąć wiadomości z tej rozmowy?",
+    cancel: "Anuluj",
     title: "AI asystent na zmianie",
     subtitle:
       "Ten sam asystent czyta kontekst dnia, daje kontekst dla analizy żywienia, pamięta ustalenia i prowadzi jedzenie, wodę, leki, ciśnienie oraz następny krok przez dane z backendu.",
@@ -164,7 +178,7 @@ const cardCopy = {
     ask: "Zapytaj",
     thinking: "Myślę...",
     loadingHistory: "Wczytuję wcześniejszą rozmowę...",
-    resetConversation: "Odśwież rozmowę",
+    resetConversation: "Wyczyść rozmowę",
     quickTitle: "Szybkie pytania",
     followUpTitle: "Co warto dopytać dalej",
     quickQuestions: {
@@ -182,6 +196,10 @@ const cardCopy = {
       "Żywy dialog jest chwilowo ograniczony, więc odpowiedziałem na podstawie dzisiejszych danych.",
   },
   en: {
+    conversation: "Conversation with your assistant",
+    details: "About this answer",
+    resetBody: "Delete the messages in this conversation?",
+    cancel: "Cancel",
     title: "AI assistant on duty",
     subtitle:
       "The same assistant reads today's context, remembers agreements, and works through backend data for food, water, medication, blood pressure, and next steps.",
@@ -190,7 +208,7 @@ const cardCopy = {
     ask: "Ask",
     thinking: "Thinking...",
     loadingHistory: "Loading previous conversation...",
-    resetConversation: "Refresh conversation",
+    resetConversation: "Clear conversation",
     quickTitle: "Quick questions",
     followUpTitle: "What else to ask",
     quickQuestions: {
@@ -294,6 +312,15 @@ export const AssistantRuntimeCard = () => {
   const [question, setQuestion] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [detailsOpen, setDetailsOpen] = useState(false);
+  const [resetOpen, setResetOpen] = useState(false);
+  const transcriptRef = useRef<HTMLDivElement>(null);
+  const followLatestRef = useRef(true);
+
+  useEffect(() => {
+    const transcript = transcriptRef.current;
+    if (transcript && followLatestRef.current) transcript.scrollTop = transcript.scrollHeight;
+  }, [messages, historyReady, loading]);
 
   const coach = useMemo(
     () =>
@@ -452,6 +479,7 @@ export const AssistantRuntimeCard = () => {
 
     setLoading(true);
     setError(null);
+    followLatestRef.current = true;
     const userMessage: AssistantConversationMessage = {
       id: createId("user"),
       role: "user",
@@ -558,270 +586,123 @@ export const AssistantRuntimeCard = () => {
   };
 
   return (
-    <Paper
-      component={motion.div}
-      layout
-      variants={pageSectionVariants}
-      initial="initial"
-      animate="animate"
-      elevation={0}
-      sx={{
-        p: { xs: 2, md: 3 },
-        borderRadius: 1,
-        border: "1px solid var(--sn-border-soft)",
-        background:
-          "radial-gradient(circle at 96% 0%, var(--sn-accent-soft), transparent 34%), linear-gradient(180deg, var(--sn-surface-elevated), var(--sn-surface-glass))",
-        boxShadow: "var(--sn-shadow-soft)",
-        backdropFilter: "blur(20px)",
-      }}
-    >
-      <Stack spacing={2}>
-        <Stack
-          direction={{ xs: "column", md: "row" }}
-          spacing={1.5}
-          justifyContent="space-between"
-          alignItems={{ xs: ASSISTANT_START_ALIGN, md: ASSISTANT_CENTER_ALIGN }}
-        >
-          <Stack spacing={0.6}>
-            <Typography component="h2" variant="h6" sx={{ fontWeight: 800 }}>
-              {copy.title}
-            </Typography>
-            <Typography color="text.secondary">{copy.subtitle}</Typography>
-          </Stack>
-          <Stack direction="row" spacing={1} alignItems={ASSISTANT_CENTER_ALIGN}>
-            <Chip
-              label={getAssistantModeLabel(context, latestAssistantMode)}
-              color={latestAssistantMode === REMOTE_CLOUD_MODE ? "success" : "default"}
-              variant="outlined"
-            />
-            <Button
-              variant="outlined"
-              size="small"
-              disabled={loading || !historyReady}
-              onClick={() => {
-                void handleResetConversation();
-              }}
-              sx={{ textTransform: "none", borderRadius: 999, fontWeight: 700 }}
-            >
-              {copy.resetConversation}
-            </Button>
+    <Paper elevation={0} data-assistant-chat-workspace="true"
+      sx={{ p: { xs: 1.5, md: 2 }, borderRadius: 1, border: "1px solid var(--sn-border-soft)", bgcolor: "var(--sn-surface-elevated)", minWidth: 0 }}>
+      <Stack spacing={1.5}>
+        <Stack direction="row" spacing={1} alignItems="center" justifyContent="space-between">
+          <Box sx={{ minWidth: 0 }}>
+            <Typography component="h2" sx={{ fontSize: 18, fontWeight: 800, overflowWrap: "anywhere" }}>{assistantDisplayName}</Typography>
+            <Chip size="small" label={getAssistantModeLabel(context, latestAssistantMode)}
+              color={latestAssistantMode === REMOTE_CLOUD_MODE ? "success" : "default"} variant="outlined" sx={{ mt: 0.5, maxWidth: "100%" }} />
+          </Box>
+          <Stack direction="row" spacing={0.25} sx={{ flexShrink: 0 }}>
+            <Tooltip title={copy.details}>
+              <IconButton aria-label={copy.details} aria-expanded={detailsOpen} aria-controls="assistant-answer-details"
+                onClick={() => setDetailsOpen((open) => !open)} sx={{ width: 44, height: 44 }}><Info size={19} /></IconButton>
+            </Tooltip>
+            <Tooltip title={copy.resetConversation}>
+              <span><IconButton aria-label={copy.resetConversation} disabled={loading || !historyReady}
+                onClick={() => setResetOpen(true)} sx={{ width: 44, height: 44 }}><Trash2 size={19} /></IconButton></span>
+            </Tooltip>
           </Stack>
         </Stack>
 
-        <Alert severity={latestAssistantMode === REMOTE_CLOUD_MODE ? "success" : "info"}>
-          {honestyNote}
-        </Alert>
+        <Collapse in={detailsOpen}><Alert id="assistant-answer-details" severity="info">{honestyNote}</Alert></Collapse>
 
-        <Stack spacing={1}>
-          <Typography sx={{ fontWeight: 700 }}>{copy.quickTitle}</Typography>
-          <Stack direction="row" spacing={1} useFlexGap flexWrap="wrap">
-            {assistantQuickQuestionIds.map((key) => {
-              const label = getQuickQuestionLabel(copy, key);
-
-              return (
-                <Chip
-                  key={key}
-                  clickable
-                  disabled={loading || !historyReady}
-                  label={label}
-                  onClick={() => {
-                    void handleAsk(label, key);
-                  }}
-                />
-              );
-            })}
-          </Stack>
-        </Stack>
-
-        <Stack
-          component={motion.div}
-          layout
-          variants={assistantSpeechStaggerVariants}
-          initial="initial"
-          animate="animate"
-          spacing={1.2}
-        >
-          {messages.length === 0 ? (
-            <Typography component={motion.p} variants={fadeUpVariants} color="text.secondary">
-              {historyReady ? copy.empty : copy.loadingHistory}
-            </Typography>
-          ) : (
+        <Box ref={transcriptRef} role="log" aria-label={copy.conversation} aria-live="polite" aria-relevant="additions"
+          aria-busy={loading || !historyReady} data-assistant-transcript="true" tabIndex={0}
+          onScroll={(event) => {
+            const element = event.currentTarget;
+            followLatestRef.current = element.scrollHeight - element.scrollTop - element.clientHeight < 48;
+          }}
+          sx={{ height: { xs: "clamp(160px, calc(100dvh - 480px), 420px)", sm: 380 },
+            overflowY: "auto", overscrollBehavior: "contain", scrollbarGutter: "stable", pr: 0.5,
+            overflowWrap: "anywhere", "&:focus-visible": { outline: "2px solid var(--sn-accent)", outlineOffset: 2 } }}>
+          <Stack spacing={1.2}>
+            {!historyReady ? <Typography color="text.secondary" role="status">{copy.loadingHistory}</Typography> : null}
+            {messages.length === 0 && historyReady ? <Typography color="text.secondary">{copy.empty}</Typography> : null}
             <AnimatePresence initial={false}>
               {messages.map((message) => (
-                <Paper
-                  key={message.id}
-                  component={motion.div}
-                  layout
-                  variants={assistantSpeechBubbleVariants}
-                  initial="initial"
-                  animate="animate"
-                  exit="exit"
-                  variant="outlined"
-                  sx={{
-                    p: 1.5,
-                    borderRadius: 1,
-                    alignSelf: message.role === "user" ? "flex-end" : "stretch",
-                    maxWidth:
-                      message.role === "user" ? { xs: "100%", md: "78%" } : "100%",
-                    borderColor:
-                      message.role === "user"
-                        ? "var(--sn-border-strong)"
-                        : "var(--sn-border-soft)",
-                    background:
-                      message.role === "user"
-                        ? "linear-gradient(135deg, var(--sn-accent-soft), var(--sn-surface-elevated))"
-                        : "var(--sn-surface-glass)",
-                    }}
-                  >
-                  <Stack
-                    direction={message.role === "assistant" ? "row" : "column"}
-                    spacing={message.role === "assistant" ? 1.1 : 0.6}
-                    alignItems={
-                      message.role === "assistant"
-                        ? ASSISTANT_START_ALIGN
-                        : ASSISTANT_STRETCH_ALIGN
-                    }
-                    data-assistant-runtime-message-card={message.role}
-                  >
-                    {message.role === "assistant" && (
-                      <Box
-                        data-assistant-runtime-message-avatar="true"
-                        sx={{
-                          mt: 0.2,
-                          width: 38,
-                          height: 38,
-                          borderRadius: 1,
-                          display: "grid",
-                          placeItems: ASSISTANT_CENTER_ALIGN,
-                          flexShrink: 0,
-                          border: "1px solid rgba(94,234,212,0.2)",
-                          background:
-                            "radial-gradient(circle at 50% 28%, rgba(34,211,238,0.24), rgba(20,184,166,0.1) 56%, rgba(15,23,42,0.04))",
-                        }}
-                      >
-                        <AssistantAvatar
-                          name={assistantDisplayName}
-                          variant={profile.assistant.companionKind}
-                          mood={message.mode === REMOTE_CLOUD_MODE ? "happy" : "coach"}
-                          size={30}
-                          active={loading && message.id === latestAssistantMessage?.id}
-                        />
+                <Paper key={message.id} component={motion.div} variants={assistantSpeechBubbleVariants}
+                  initial="initial" animate="animate" exit="exit" variant="outlined"
+                  sx={{ p: 1.25, borderRadius: 1, alignSelf: message.role === "user" ? "flex-end" : "stretch",
+                    maxWidth: message.role === "user" ? "88%" : "100%", minWidth: 0,
+                    borderColor: message.role === "user" ? "var(--sn-border-strong)" : "var(--sn-border-soft)",
+                    bgcolor: message.role === "user" ? "var(--sn-accent-soft)" : "transparent" }}>
+                  <Stack direction={message.role === "assistant" ? "row" : "column"} spacing={1}
+                    alignItems={message.role === "assistant" ? ASSISTANT_START_ALIGN : ASSISTANT_STRETCH_ALIGN}
+                    data-assistant-runtime-message-card={message.role}>
+                    {message.role === "assistant" ? (
+                      <Box data-assistant-runtime-message-avatar="true" sx={{ width: 32, height: 32, flexShrink: 0 }}>
+                        <AssistantAvatar name={assistantDisplayName} variant={profile.assistant.companionKind}
+                          mood={message.mode === REMOTE_CLOUD_MODE ? "happy" : "coach"} size={30}
+                          active={loading && message.id === latestAssistantMessage?.id} />
                       </Box>
-                    )}
-                    <Stack spacing={0.6} sx={{ minWidth: 0, flex: 1 }}>
-                      <Typography
-                        variant="caption"
-                        sx={{
-                          fontWeight: 800,
-                          color:
-                            message.role === "user"
-                              ? "var(--sn-accent)"
-                              : "text.secondary",
-                        }}
-                      >
+                    ) : null}
+                    <Stack spacing={0.5} sx={{ minWidth: 0, flex: 1 }}>
+                      <Typography variant="caption" sx={{ fontWeight: 700, color: "text.secondary", overflowWrap: "anywhere" }}>
                         {message.role === "user" ? user.name : assistantDisplayName}
                       </Typography>
-                      {message.role === "assistant" ? (
-                        <AssistantMessageMarkdown text={message.text} />
-                      ) : (
-                        <Typography
-                          sx={{
-                            color: "text.primary",
-                            whiteSpace: "pre-wrap",
-                          }}
-                        >
-                          {message.text}
-                        </Typography>
-                      )}
+                      {message.role === "assistant" ? <AssistantMessageMarkdown text={message.text} /> :
+                        <Typography sx={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{message.text}</Typography>}
                     </Stack>
                   </Stack>
                 </Paper>
               ))}
             </AnimatePresence>
-          )}
-        </Stack>
+            {loading ? <Stack role="status" direction="row" spacing={1} alignItems="center" sx={{ py: 1 }}>
+              <CircularProgress size={16} /><Typography variant="body2" color="text.secondary">{copy.thinking}</Typography>
+            </Stack> : null}
+          </Stack>
+        </Box>
 
-        <AnimatePresence initial={false}>
-          {followUpQuestionIds.length > 0 && (
-            <Stack
-              key="follow-ups"
-              component={motion.div}
-              layout
-              variants={fadeUpVariants}
-              initial="hidden"
-              animate="visible"
-              exit="exit"
-              spacing={1}
-            >
-              <Typography sx={{ fontWeight: 700 }}>{copy.followUpTitle}</Typography>
-              <Stack direction="row" spacing={1} useFlexGap flexWrap="wrap">
-                {followUpQuestionIds.map((id) => (
-                  <Chip
-                    key={id}
-                    clickable
-                    disabled={loading || !historyReady}
-                    variant="outlined"
-                    label={getQuickQuestionLabel(copy, id)}
-                    onClick={() => handleFollowUpClick(id)}
-                  />
-                ))}
-              </Stack>
-            </Stack>
-          )}
-        </AnimatePresence>
+        {error ? <Alert severity="warning">{error}</Alert> : null}
 
-        <AnimatePresence initial={false}>
-          {error && (
-            <Box
-              key="assistant-runtime-error"
-              component={motion.div}
-              variants={fadeUpVariants}
-              initial="hidden"
-              animate="visible"
-              exit="exit"
-            >
-              <Alert severity="warning">{error}</Alert>
-            </Box>
-          )}
-        </AnimatePresence>
-
-        <Stack direction={{ xs: "column", md: "row" }} spacing={1.2}>
-          <TextField
-            fullWidth
-            label={copy.inputLabel}
-            placeholder={copy.inputPlaceholder}
-            value={question}
-            disabled={!historyReady}
-            onChange={(event) => setQuestion(event.target.value)}
+        <Stack component="form" data-assistant-composer="true" direction="row" spacing={1} alignItems="flex-end"
+          onSubmit={(event) => { event.preventDefault(); void handleAsk(question); }}>
+          <TextField fullWidth label={copy.inputLabel} placeholder={copy.inputPlaceholder} value={question}
+            disabled={!historyReady} onChange={(event) => setQuestion(event.target.value)}
             onKeyDown={(event) => {
-              if (event.key === "Enter" && !event.shiftKey) {
+              if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
                 event.preventDefault();
                 void handleAsk(question);
               }
             }}
-            multiline
-            minRows={2}
-            maxRows={4}
-          />
-          <Button
-            variant="contained"
-            disabled={!question.trim() || loading || !historyReady}
-            onClick={() => {
-              void handleAsk(question);
-            }}
-            sx={{
-              alignSelf: { xs: "stretch", md: "flex-start" },
-              textTransform: "none",
-              fontWeight: 800,
-              borderRadius: 999,
-              minWidth: 140,
-              background: "linear-gradient(135deg, #0f766e 0%, #65a30d 100%)",
-            }}
-          >
-            {loading ? copy.thinking : copy.ask}
-          </Button>
+            multiline minRows={1} maxRows={4} sx={{ minWidth: 0 }}
+            />
+          <Tooltip title={copy.ask}>
+            <span><IconButton type="submit" aria-label={copy.ask} disabled={!question.trim() || loading || !historyReady}
+              sx={{ width: 48, height: 48, borderRadius: 1, bgcolor: "var(--sn-primary)", color: "var(--sn-on-primary)",
+                "&:hover": { bgcolor: "var(--sn-primary-strong)" } }}><ArrowUp size={22} /></IconButton></span>
+          </Tooltip>
         </Stack>
+
+        <Stack direction="row" spacing={0.75} useFlexGap flexWrap="wrap" aria-label={copy.followUpTitle}>
+          {followUpQuestionIds.slice(0, 3).map((id) => (
+            <Chip key={id} clickable disabled={loading || !historyReady} variant="outlined"
+              label={getQuickQuestionLabel(copy, id)} onClick={() => handleFollowUpClick(id)}
+              sx={{ minHeight: 40, maxWidth: "100%", "& .MuiChip-label": { whiteSpace: "normal", py: 0.5 } }} />
+          ))}
+        </Stack>
+        <Box component="details" sx={{ fontSize: 14, color: "text.secondary",
+          "& summary": { cursor: "pointer", minHeight: 44, display: "flex", alignItems: "center", fontWeight: 600 } }}>
+          <summary>{copy.quickTitle}</summary>
+          <Stack direction="row" spacing={0.75} useFlexGap flexWrap="wrap" sx={{ pt: 0.5 }}>
+            {assistantQuickQuestionIds.map((id) => <Chip key={id} clickable disabled={loading || !historyReady}
+              label={getQuickQuestionLabel(copy, id)} onClick={() => handleFollowUpClick(id)}
+              sx={{ minHeight: 40, maxWidth: "100%", "& .MuiChip-label": { whiteSpace: "normal" } }} />)}
+          </Stack>
+        </Box>
       </Stack>
+
+      <Dialog open={resetOpen} onClose={() => setResetOpen(false)} aria-labelledby="assistant-reset-title">
+        <DialogTitle id="assistant-reset-title">{copy.resetConversation}</DialogTitle>
+        <DialogContent><DialogContentText>{copy.resetBody}</DialogContentText></DialogContent>
+        <DialogActions>
+          <Button onClick={() => setResetOpen(false)}>{copy.cancel}</Button>
+          <Button color="error" onClick={() => { setResetOpen(false); void handleResetConversation(); }}>{copy.resetConversation}</Button>
+        </DialogActions>
+      </Dialog>
     </Paper>
   );
 };

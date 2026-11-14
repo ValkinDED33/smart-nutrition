@@ -62,6 +62,13 @@ describe("HomePage contract", () => {
     expect(assistantSectionIndex).toBeGreaterThan(tabsIndex);
     expect(discoveryIndex).toBeGreaterThan(assistantSectionIndex);
     expect(blueprintIndex).toBeGreaterThan(assistantSectionIndex);
+    const focusIndex = source.indexOf('data-today-focus="true"');
+    expect(focusIndex).toBeGreaterThan(-1);
+    expect(focusIndex).toBeLessThan(tabsIndex);
+    expect(source.indexOf("intelligence.primaryAction.label", focusIndex)).toBeLessThan(tabsIndex);
+    expect(source).toContain('activeSection !== "assistant"');
+    expect(source).toContain("<SyncStatusChip />");
+    expect(source).not.toContain("2 x тому");
   });
 
   it("uses recorded pressure and explicit destinations instead of decorative health promises", async () => {

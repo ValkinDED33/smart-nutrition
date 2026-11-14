@@ -229,6 +229,9 @@ const assistantAgentMemorySource = readSource("server/agent/agent.memory.mjs");
 const assistantPromptStackSource = readSource("server/services/ai/assistantPromptStack.mjs");
 const aiServiceSource = readSource("server/services/ai/ai.service.mjs");
 const aiSharedSource = readSource("server/services/ai/ai.shared.mjs");
+const aiProviderRegistrySource = readSource("server/lib/aiProviderRegistry.mjs");
+const aiProviderRoutingTestSource = readSource("server/services/ai/providerRouting.test.mjs");
+const aiCompatibleProviderSource = readSource("server/services/ai/providers/openaiCompatible.provider.mjs");
 const assistantApiSource = readSource("src/shared/api/assistant.ts");
 const aiCompanionPageSource = readSource("src/pages/AiCompanionPage.tsx");
 const ecosystemPulseSource = readSource("src/features/assistant/EcosystemPulse.tsx");
@@ -2463,9 +2466,12 @@ addCheck(
     appLayoutSource.includes('bottom: "max(12px, env(safe-area-inset-bottom, 0px))"') &&
     appLayoutSource.includes("visibleMobileTabs.map") &&
     appLayoutSource.includes("BottomNavigation") &&
-    mealBuilderPageSource.includes('height: "calc(88px + env(safe-area-inset-bottom))"') &&
-    /pb:\s*user[\s\S]*?\?\s*\{\s*xs:\s*16,\s*md:\s*5\s*\}/.test(appLayoutSource),
-  "Mobile pages must reserve bottom safe-area space so fixed navigation does not cover scanner, photo, meal, or profile actions."
+    appLayoutSource.includes('display: { xs: "block", xl: "none" }') &&
+    appLayoutSource.includes('height: 64,') &&
+    /pb:\s*user\s*\?\s*\{\s*xs:\s*"calc\(100px \+ env\(safe-area-inset-bottom, 0px\)\)",\s*xl:\s*5\s*\}/.test(appLayoutSource) &&
+    !mealBuilderPageSource.includes('height: "calc(88px + env(safe-area-inset-bottom))"') &&
+    !homePageSource.includes('pb: "calc(96px + env(safe-area-inset-bottom, 0px))"'),
+  "The shared shell must reserve safe-area space through the same xl breakpoint as the 64px navigation, without duplicate page spacers."
 );
 
 addCheck(
@@ -3185,6 +3191,36 @@ addCheck(
     productionCheckSource.includes("required: config.runtimeInstanceCount > 1") &&
     envExampleSource.includes("SMART_NUTRITION_RUNTIME_INSTANCE_COUNT=1"),
   "A single backend instance may use memory cache/rate limiting, but multi-instance production must require Redis instead of silently drifting into per-instance state."
+);
+
+addCheck(
+  "AI text and vision share capability registry and technical health state",
+  aiSharedSource.includes("const providerRuntimes = new WeakMap()") &&
+    aiSharedSource.includes("resolveAssistantProviders(configuredAssistantProviders(config)") &&
+    aiServiceSource.includes("getProviderRuntime(config)") &&
+    visionAnalysisSource.includes("getProviderRuntime(config)") &&
+    aiProviderRegistrySource.includes('vision: false') &&
+    aiProviderRegistrySource.includes('routes: ["vision"]') &&
+    aiProviderRoutingTestSource.includes("shares technical cooldown across routes"),
+  "Existing modality loops must use one registry and shared health; Groq must remain text-only and NVIDIA enabled only for vision routing."
+);
+
+addCheck(
+  "sensitive AI context never routes through the dynamic free router",
+  aiProviderRegistrySource.includes('dataSensitivity === "sensitive" && (profile.dynamic || !sensitiveProviders.includes(provider.id))') &&
+    aiServiceSource.includes("resolveAssistantSensitivity(") &&
+    aiProviderRoutingTestSource.includes("fails closed for dynamic routing") &&
+    aiCompatibleProviderSource.includes("require_parameters: true"),
+  "Sensitive requests must obey a pinned allowlist; normal free routing must negotiate requested image/JSON capabilities."
+);
+
+addCheck(
+  "optional AI providers have blank template credentials and no paid OpenAI activation",
+  ["SMART_NUTRITION_NVIDIA_API_KEY", "SMART_NUTRITION_CLOUDFLARE_API_TOKEN", "SMART_NUTRITION_CLOUDFLARE_ACCOUNT_ID"]
+    .every((name) => new RegExp(`^${name}=\\r?$`, "m").test(envExampleSource)) &&
+    !/env\.OPENAI_API_KEY/.test(serverConfigSource) &&
+    serverConfigTestSource.includes("boots without complete optional AI credentials"),
+  "Optional provider keys/account IDs must remain blank in the tracked template and absent credentials must not break startup."
 );
 
 const failed = checks.filter((check) => !check.pass);

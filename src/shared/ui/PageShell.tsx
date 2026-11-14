@@ -9,6 +9,7 @@ interface PageShellProps {
   children: ReactNode;
   maxWidth?: number | string;
   compact?: boolean;
+  workspace?: boolean;
 }
 
 const PAGE_SHELL_GRID_BACKGROUND =
@@ -26,7 +27,27 @@ export const PageShell = ({
   children,
   maxWidth = 1120,
   compact = false,
-}: PageShellProps) => (
+  workspace = false,
+}: PageShellProps) => {
+  if (workspace) {
+    return (
+      <Box data-workspace-page="true" sx={{ width: "100%", maxWidth, mx: "auto", minWidth: 0 }}>
+        <Stack spacing={2}>
+          <Stack data-workspace-header="true" direction={{ xs: "column", sm: "row" }} spacing={1.5}
+            alignItems={{ xs: "stretch", sm: "center" }} justifyContent="space-between"
+            sx={{ minWidth: 0, py: 0.5, borderBottom: "1px solid var(--sn-border-soft)", pb: 1.5 }}>
+            <Box sx={{ minWidth: 0 }}>
+              <Typography component="h1" sx={{ fontSize: 24, fontWeight: 800, lineHeight: 1.2, overflowWrap: "anywhere" }}>{title}</Typography>
+              {subtitle ? <Typography color="text.secondary" variant="body2" sx={{ mt: 0.5, overflowWrap: "anywhere" }}>{subtitle}</Typography> : null}
+            </Box>
+            {action ? <Box sx={{ flexShrink: 0 }}>{action}</Box> : null}
+          </Stack>
+          {children}
+        </Stack>
+      </Box>
+    );
+  }
+  return (
   <Box
     data-ai-space-shell="true"
     data-nano-page-shell="true"
@@ -185,4 +206,5 @@ export const PageShell = ({
       {children}
     </Stack>
   </Box>
-);
+  );
+};

@@ -4,6 +4,9 @@ import {
   BarChart3,
   Bot,
   ShieldCheck,
+  House,
+  Ellipsis,
+  Bell,
   Utensils,
   UserRound,
   UsersRound,
@@ -22,6 +25,7 @@ export interface AppNavigationItem {
   labelKey: string;
   access: NavigationAccess;
   icon?: LucideIcon;
+  target?: string;
 }
 
 export const desktopNavigationItems: AppNavigationItem[] = [
@@ -41,23 +45,20 @@ export const desktopNavigationItems: AppNavigationItem[] = [
 ];
 
 export const mobileNavigationItems: AppNavigationItem[] = [
-  {
-    value: "/meals",
-    labelKey: "navigation.food",
-    access: "authenticated",
-    icon: Utensils,
-  },
+  { value: "/dashboard", labelKey: "navigation.today", access: "authenticated", icon: House },
+  { value: "/meals", labelKey: "navigation.food", access: "authenticated", icon: Utensils },
+  { value: "/coach", target: "/coach?section=chat", labelKey: "navigation.coach", access: "authenticated", icon: Bot },
+  { value: "/progress", labelKey: "navigation.progress", access: "authenticated", icon: BarChart3 },
+  { value: "more", labelKey: "navigation.more", access: "authenticated", icon: Ellipsis },
+];
+
+export const mobileMoreNavigationItems: AppNavigationItem[] = [
+  { value: "/reminders", labelKey: "navigation.reminders", access: "authenticated", icon: Bell },
   {
     value: "/recipes",
     labelKey: "navigation.recipes",
     access: "authenticated",
     icon: BookOpen,
-  },
-  {
-    value: "/coach",
-    labelKey: "navigation.coach",
-    access: "authenticated",
-    icon: Bot,
   },
   {
     value: "/women-health",
@@ -72,12 +73,6 @@ export const mobileNavigationItems: AppNavigationItem[] = [
     icon: UsersRound,
   },
   {
-    value: "/progress",
-    labelKey: "navigation.progress",
-    access: "authenticated",
-    icon: BarChart3,
-  },
-  {
     value: "/profile",
     labelKey: "navigation.profile",
     access: "authenticated",
@@ -90,6 +85,10 @@ export const mobileNavigationItems: AppNavigationItem[] = [
     icon: ShieldCheck,
   },
 ];
+
+export const getActiveMobileNavigation = (pathname: string) =>
+  mobileNavigationItems.find((item) => item.value !== "more" &&
+    (pathname === item.value || pathname.startsWith(`${item.value}/`)))?.value ?? "more";
 
 export const adminRouteRoles: UserRole[] = [
   "HELPER",

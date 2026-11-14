@@ -148,6 +148,32 @@ describe("remote API base URL guards", () => {
     );
   });
 
+  it.each(["register", "resend", "password-reset"])("waits for mail failover on %s instead of aborting at 18 seconds", async (operation) => {
+    vi.useFakeTimers();
+    vi.stubGlobal("window", { location: { hostname: loopbackIpv4, origin: "http://127.0.0.1:5173" } });
+    let finish: (response: Response) => void = () => { throw new Error("Request not started"); };
+    let requestSignal: AbortSignal | undefined;
+    const fetchMock = vi.fn((_url: string, init: RequestInit) => new Promise<Response>((resolveResponse, reject) => {
+      finish = resolveResponse;
+      requestSignal = init.signal ?? undefined;
+      requestSignal?.addEventListener("abort", () => reject(new Error("aborted")), { once: true });
+    }));
+    vi.stubGlobal("fetch", fetchMock);
+    const payload = { email: "registration@example.test", name: "QA User", password: "Test1234", age: 30,
+      weight: 70, height: 175, gender: "male" as const, activity: "moderate" as const, goal: "maintain" as const };
+    const pending = operation === "register" ? remoteAuthProvider.register(payload)
+      : operation === "resend" ? remoteAuthProvider.resendRegistrationVerification({ email: payload.email })
+        : remoteAuthProvider.requestPasswordReset(payload.email);
+    await vi.advanceTimersByTimeAsync(26_000);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(requestSignal?.aborted).toBe(false);
+    finish(new Response(JSON.stringify({ ok: true, requiresVerification: true, email: payload.email,
+      maskedTarget: "re***@example.test", delivery: "email", channel: "email" }), { status: 200 }));
+    await expect(pending).resolves.toMatchObject({ ok: true });
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(requestSignal?.aborted).toBe(false);
+  });
+
   it("allows public HTTPS API URLs from deployed browser origins", () => {
     vi.stubGlobal("window", {
       location: {

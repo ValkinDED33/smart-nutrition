@@ -69,6 +69,7 @@ import { useLanguage } from "../shared/language";
 import { useAppColorMode } from "../shared/theme/colorMode";
 import { bottomSheetVariants, fadeUpVariants } from "@shared/ui/motion";
 import { AIMasterBlueprintPanel, SectionCard, SectionTabs } from "@shared/ui";
+import SyncStatusChip from "@widgets/SyncStatusChip";
 import type { AppLanguage } from "@shared/types/i18n";
 
 const COMMON_KCAL_KEY = "common.kcal";
@@ -725,7 +726,6 @@ const HomePage = () => {
         maxWidth: 1280,
         mx: "auto",
         px: { xs: 0.5, sm: 1, md: 0 },
-        pb: "calc(96px + env(safe-area-inset-bottom, 0px))",
         // `clip` keeps decorative overflow contained without creating a
         // scrollport, so the sticky section tabs can pin below the toolbar.
         overflowX: "clip",
@@ -755,6 +755,63 @@ const HomePage = () => {
           {waterActionError}
         </Alert>
       ) : null}
+      {activeSection !== "assistant" ? (
+        <Box data-workspace-page="today" data-today-focus="true" sx={{ py: 1, minWidth: 0 }}>
+          <Stack spacing={2}>
+            <Stack direction="row" spacing={1.5} justifyContent="space-between" alignItems="center">
+              <Box sx={{ minWidth: 0 }}>
+                <Typography variant="body2" color="text.secondary" sx={{ mb: 0.5 }}>
+                  {new Intl.DateTimeFormat(appLanguage, { weekday: "long", day: "numeric", month: "short" }).format(new Date())}
+                </Typography>
+                <Typography component="h1" sx={{ fontSize: 24, fontWeight: 800, lineHeight: 1.25, overflowWrap: "anywhere" }}>
+                  {copy.greeting.replace("{name}", assistant.onboarding.preferredName || user.name)}
+                </Typography>
+              </Box>
+              <Box sx={{ width: 72, height: 72, flexShrink: 0 }}>
+                <AssistantAvatar name={assistantDisplayName} variant={assistant.companionKind}
+                  mood={dailyContext.primaryFocus === "steady" ? "happy" : "coach"} size={72} active />
+              </Box>
+            </Stack>
+            <Box sx={{ borderLeft: "3px solid var(--sn-accent)", pl: 1.5 }}>
+              <Typography sx={{ fontWeight: 700, mb: 0.5 }}>{intelligence.headline}</Typography>
+              <Typography variant="body2" color="text.secondary" sx={{ overflowWrap: "anywhere" }}>{intelligence.message}</Typography>
+            </Box>
+            <Button variant="contained" onClick={() => runAssistantAction(intelligence.primaryAction)}
+              disabled={intelligence.primaryAction.kind === "water" && savingWater}
+              sx={{ minHeight: 48, justifyContent: "space-between", textTransform: "none", borderRadius: 1, fontWeight: 700, px: 2, whiteSpace: "normal" }}>
+              {intelligence.primaryAction.label}<Plus size={18} aria-hidden="true" style={{ flexShrink: 0 }} />
+            </Button>
+            <Box sx={{ display: "grid", gridTemplateColumns: THREE_COLUMN_GRID, gap: 1, py: 1.5, borderBlock: "1px solid var(--sn-border-soft)" }}>
+              {statusMetrics.map((metric) => (
+                <Box key={metric.label} data-today-metric="true" sx={{ minWidth: 0 }}>
+                  <Stack direction="row" spacing={0.6} alignItems="center"><metric.icon size={16} color={metric.color} />
+                    <Typography variant="caption" color="text.secondary" sx={{ overflowWrap: "anywhere" }}>{metric.label}</Typography>
+                  </Stack>
+                  <Typography sx={{ fontWeight: 800, fontSize: 16, mt: 0.5, overflowWrap: "anywhere" }}>{metric.value}</Typography>
+                </Box>
+              ))}
+            </Box>
+            <Stack direction="row" spacing={1} useFlexGap flexWrap="wrap">
+              <Button startIcon={<Plus size={18} />} onClick={() => setQuickAddOpen(true)} sx={{ minHeight: 44, textTransform: "none" }}>{copy.quickAddTitle}</Button>
+              <Button startIcon={<Droplets size={18} />} disabled={savingWater} onClick={addWaterFromHome} sx={{ minHeight: 44, textTransform: "none" }}>{copy.water}</Button>
+              <Button startIcon={<MessageSquare size={18} />} onClick={() => navigate("/coach?section=chat")} sx={{ minHeight: 44, textTransform: "none" }}>{copy.assistant}</Button>
+              {canSeeWomenHealthCenter ? <Button startIcon={<Baby size={18} />} onClick={() => navigate(WOMEN_HEALTH_ROUTE)}
+                data-home-women-health-entrypoint="home-women-health-entrypoint" sx={{ minHeight: 44, textTransform: "none" }}>{copy.womenHealth}</Button> : null}
+            </Stack>
+          </Stack>
+        </Box>
+      ) : null}
+
+      <SectionTabs
+        sections={sections}
+        activeSection={activeSection}
+        onChange={(sectionId) => setActiveSection(sectionId as HomeSection)}
+        ariaLabel={copy.sectionsAriaLabel}
+        stickyOnMobile
+        workspace
+      />
+
+      {activeSection === "assistant" ? (
       <Paper
         className="sn-companion-panel"
         data-ai-worker-command-center="true"
@@ -874,12 +931,7 @@ const HomePage = () => {
             );
           })}
           <Box sx={{ flex: 1 }} />
-          <Stack spacing={0.3} sx={{ px: 1, color: heroMutedColor }}>
-            <Typography variant="caption" sx={{ fontWeight: 900, color: "#34d399" }}>
-              {copy.synced}
-            </Typography>
-            <Typography variant="caption">2 x тому</Typography>
-          </Stack>
+          <Box sx={{ px: 1 }}><SyncStatusChip /></Box>
         </Box>
 
         <Box
@@ -1497,14 +1549,7 @@ const HomePage = () => {
           />
         </Box>
       </Paper>
-
-      <SectionTabs
-        sections={sections}
-        activeSection={activeSection}
-        onChange={(sectionId) => setActiveSection(sectionId as HomeSection)}
-        ariaLabel={copy.sectionsAriaLabel}
-        stickyOnMobile
-      />
+      ) : null}
 
       {activeSection === "assistant" ? (
         <Stack spacing={{ xs: 1, md: 2 }}>

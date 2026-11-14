@@ -3,9 +3,11 @@ import {
   DEFAULT_PROVIDER_MAX_TOKENS,
   buildGoogleNativeContents,
   buildGoogleSystemInstruction,
+  buildProviderGenerationConfig,
   createProviderError,
   extractAssistantText,
   normalizeText,
+  readProviderPayload,
 } from "../ai.shared.mjs";
 
 const isGoogleHostedProvider = (provider) =>
@@ -65,14 +67,14 @@ export const callGoogleNativeProvider = async ({
         quickQuestionId,
       }),
       generationConfig: {
-        temperature: provider.temperature,
+        ...buildProviderGenerationConfig(provider, { googleNative: true }),
         maxOutputTokens: provider.maxTokens ?? DEFAULT_PROVIDER_MAX_TOKENS,
       },
     }),
     signal,
   });
 
-  const payload = await response.json().catch(() => null);
+  const payload = await readProviderPayload(response);
 
   if (!response.ok) {
     throw createProviderError(provider, response.status, payload);

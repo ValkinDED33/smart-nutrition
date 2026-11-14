@@ -1,4 +1,5 @@
 import sharp from "sharp";
+import { resolveAssistantSensitivity } from "./ai/ai.shared.mjs";
 import { StateApiError } from "../lib/domain.mjs";
 import { createFallbackPhotoAnalysis } from "./photo/fallbackDraft.mjs";
 import { tryAnalyzeWithVisionProvider } from "./photo/visionAnalysis.mjs";
@@ -154,6 +155,7 @@ export const createPhotoAnalysisService = ({ config = {} } = {}) => ({
       dietStyle,
       blockedTokens,
       language,
+      dataSensitivity: resolveAssistantSensitivity({ context: requestBody, profile: profileState }),
     });
 
     if (visionAnalysis) {

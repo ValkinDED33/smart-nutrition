@@ -31,7 +31,11 @@ describe("Smart Nutrition visual system coverage", () => {
     expect(assistantPage).toContain('assistantHint={<EcosystemPulse focus="assistant" />}');
     expect(communityPage).toContain("<PageShell title={copy.title} compact>");
     expect(communityPage).toContain("<CommunityHubCard />");
-    expect(foodPage).toContain('assistantHint={<EcosystemPulse focus="food" />}');
+    expect(foodPage).toContain("workspace");
+    expect(foodPage).toContain("<FoodCommandCenter");
+    const foodWorker = await readSource("../../features/meal/FoodCommandCenter.tsx");
+    expect(foodWorker).toContain('data-food-command-assistant-worker="true"');
+    expect(foodWorker).toContain("state.profile.assistant");
     expect(profilePage).toContain('assistantHint={<EcosystemPulse focus="profile" />}');
     expect(progressPage).toContain('assistantHint={<EcosystemPulse focus="progress" />}');
     expect(recipesPage).toContain('assistantHint={<EcosystemPulse focus="recipes" />}');

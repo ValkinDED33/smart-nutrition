@@ -1,6 +1,7 @@
 import { StateApiError } from "../lib/domain.mjs";
 import { normalizePhotoPayload } from "./photoAnalysisService.mjs";
 import { tryAnalyzeVisionJson } from "./photo/visionAnalysis.mjs";
+import { resolveAssistantSensitivity } from "./ai/ai.shared.mjs";
 
 const maxPhotoDataUrlLength = 1_700_000;
 const safePhotoDataUrlPattern = /^data:image\/(?:jpeg|jpg|png|webp);base64,/i;
@@ -181,6 +182,7 @@ export const createTelegramPhotoIntakeService = ({
     const caption = normalizeText(requestBody.caption, "", 500);
     const genericAnalysis = await tryAnalyzeVisionJson({
       config,
+      dataSensitivity: resolveAssistantSensitivity({ profile: profileState, question: caption, unknownImage: true }),
       normalizedPhoto,
       maxOutputTokens: 1_400,
       systemPrompt:

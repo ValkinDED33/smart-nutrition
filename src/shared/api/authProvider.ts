@@ -46,6 +46,7 @@ export interface AccountBackupPayload extends AccountBackupSummary {
 }
 
 export interface AccountExportPayload {
+  support?: unknown;
   exportedAt: string;
   mode: "remote-cloud";
   user: User;

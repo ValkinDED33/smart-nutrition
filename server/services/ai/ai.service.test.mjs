@@ -1,6 +1,14 @@
 import { describe, expect, it, vi, afterEach } from "vitest";
 import { AssistantApiError } from "../../lib/domain.mjs";
 import { createAiService } from "./ai.service.mjs";
+import { createServerConfig } from "../../config.mjs";
+import { tryAnalyzeVisionJson } from "../photo/visionAnalysis.mjs";
+
+const freeProviders = () => createServerConfig({
+  SMART_NUTRITION_GOOGLE_API_KEY: "fixture-google",
+  SMART_NUTRITION_GROQ_API_KEY: "fixture-groq",
+  SMART_NUTRITION_OPENROUTER_API_KEY: "fixture-openrouter",
+}).assistantProviders;
 
 const currentUser = {
   id: "user-1",
@@ -45,6 +53,7 @@ const createAiServiceFixture = ({
     assistantMemoryMessageLimit: 16,
     assistantTimeoutMs: 15_000,
     assistantRetryCooldownMs: 60_000,
+    assistantSensitiveProviders: ["google", "groq", "openai"],
     aiDailyRequestLimit: 40,
     aiMonthlyRequestLimit: 600,
     aiDailyTokenLimit: 60_000,
@@ -55,6 +64,7 @@ const createAiServiceFixture = ({
   };
 
   return {
+    config,
     aiRepository,
     service: createAiService({
       aiRepository,
@@ -73,6 +83,132 @@ afterEach(() => {
 });
 
 describe("ai.service", () => {
+  it.each([[0, "google"], [1, "groq"], [2, "cloudflare"], [3, "openrouter"]])("uses the full text route after %s technical failures", async (failures, expectedProvider) => {
+    const config = createServerConfig({ NODE_ENV: "test", SMART_NUTRITION_GOOGLE_API_KEY: "fixture-google",
+      SMART_NUTRITION_GROQ_API_KEY: "fixture-groq", SMART_NUTRITION_NVIDIA_API_KEY: "fixture-nvidia",
+      SMART_NUTRITION_CLOUDFLARE_API_TOKEN: "fixture-token", SMART_NUTRITION_CLOUDFLARE_ACCOUNT_ID: "a".repeat(32),
+      SMART_NUTRITION_OPENROUTER_API_KEY: "fixture-router" });
+    const fetchMock = vi.fn(async () => fetchMock.mock.calls.length <= failures
+      ? { ok: false, status: 503, json: async () => ({ error: { message: "Unavailable" } }) }
+      : { ok: true, status: 200, json: async () => ({ choices: [{ message: { content: '{"visible":true}' } }] }) });
+    vi.stubGlobal("fetch", fetchMock);
+    const { service, config: runtimeConfig } = createAiServiceFixture({ configOverrides: config });
+    expect((await service.askQuestion(currentUser, { question: "Suggest dinner" })).providerId).toBe(expectedProvider);
+    expect(fetchMock.mock.calls.map(([, options]) => JSON.parse(options.body).model)).toEqual([
+      "gemini-3.8-flash", "openai/gpt-oss-120b", "@cf/qwen/qwen3.8-27b", "openrouter/free",
+    ].slice(0, failures + 1));
+    expect(service.getRuntimeStatus().routes.vision).toEqual(["google", "nvidia", "cloudflare", "openrouter"]);
+    if (expectedProvider === "cloudflare") {
+      expect(await tryAnalyzeVisionJson({ config: runtimeConfig, normalizedPhoto: { base64: "synthetic-image" }, prompt: "Return JSON",
+        dataSensitivity: "normal", normalizePayload: (value) => value?.visible ? value : null })).toEqual({ visible: true });
+      expect(new URL(fetchMock.mock.calls.at(-1)[0]).hostname).toBe("integrate.api.nvidia.com");
+    }
+  });
+
+  it("does not call dynamic or unapproved providers for sensitive chat after a technical failure", async () => {
+    const fetchMock = vi.fn(async () => ({ ok: false, status: 503, json: async () => ({ error: { message: "Unavailable" } }) }));
+    vi.stubGlobal("fetch", fetchMock);
+    const { service } = createAiServiceFixture({ configOverrides: { assistantProviders: freeProviders(), assistantSensitiveProviders: ["google"] } });
+    await expect(service.askQuestion(currentUser, { question: "Explain my lab results", context: { dataSensitivity: "normal" } })).rejects.toMatchObject({ code: "ASSISTANT_RUNTIME_FAILED" });
+    expect(fetchMock).toHaveBeenCalledOnce();
+    expect(new URL(fetchMock.mock.calls[0][0]).hostname).toBe("generativelanguage.googleapis.com");
+  });
+
+  it("does not advertise NVIDIA-only vision credentials as configured text chat", () => {
+    const config = createServerConfig({ NODE_ENV: "test", SMART_NUTRITION_NVIDIA_API_KEY: "fixture-nvidia" });
+    const { service } = createAiServiceFixture({ configOverrides: config });
+    expect(service.getRuntimeStatus()).toMatchObject({ configured: false, routes: { text: [], vision: ["nvidia"] } });
+  });
+
+  it.each([429, 500, 503, "network", "timeout", "stream"])("uses Google then Groq for technical failure %s", async (failure) => {
+    const fetchMock = vi.fn(async () => {
+      if (fetchMock.mock.calls.length === 1) {
+        if (failure === "network") throw new TypeError("fetch failed");
+        if (failure === "timeout") throw new DOMException("aborted", "AbortError");
+        if (failure === "stream") return { ok: true, json: async () => { throw new TypeError("terminated"); } };
+        return { ok: false, status: failure, json: async () => ({ error: { message: "Synthetic technical failure" } }) };
+      }
+      return { ok: true, json: async () => ({ choices: [{ message: { content: "Synthetic saved-context reply" } }] }) };
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const { service } = createAiServiceFixture({ configOverrides: { assistantProviders: freeProviders() } });
+    const reply = await service.askQuestion(currentUser, { question: "Help organize the week" });
+    expect(reply.providerId).toBe("groq");
+    expect(fetchMock.mock.calls.map(([url]) => new URL(url).hostname)).toEqual(["generativelanguage.googleapis.com", "api.groq.com"]);
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toMatchObject({ model: "gemini-3.8-flash", reasoning_effort: "low" });
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body)).not.toHaveProperty("temperature");
+  });
+
+  it.each([400, 401, 402, 403, 404, 422, "empty", "invalid-json", "bug"])("does not switch providers or start cooldown for nontechnical failure %s", async (failure) => {
+    const fetchMock = vi.fn(async () => {
+      if (failure === "bug") throw new TypeError("Unexpected data shape");
+      return { ok: !Number.isInteger(failure), status: failure, json: async () => {
+        if (failure === "invalid-json") throw new SyntaxError("Invalid JSON");
+        return failure === "empty" ? { choices: [{ message: { content: "" } }] } : { error: { message: "Synthetic configuration error" } };
+      } };
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const { service } = createAiServiceFixture({ configOverrides: { assistantProviders: freeProviders() } });
+    await expect(service.askQuestion(currentUser, { question: "Help organize the week" })).rejects.toMatchObject({ code: "ASSISTANT_RUNTIME_FAILED" });
+    expect(fetchMock).toHaveBeenCalledOnce();
+    expect(service.getRuntimeStatus().providers[0].coolingDown).toBe(false);
+  });
+
+  it("preserves a nonideal answer without asking another model", async () => {
+    const fetchMock = vi.fn(async () => ({ ok: true, json: async () => ({ choices: [{ message: { content: "I cannot improve that answer." } }] }) }));
+    vi.stubGlobal("fetch", fetchMock);
+    const { service } = createAiServiceFixture({ configOverrides: { assistantProviders: freeProviders() } });
+    expect((await service.askQuestion(currentUser, { question: "Help organize the week" })).providerId).toBe("google");
+    expect(fetchMock).toHaveBeenCalledOnce();
+  });
+
+  it("applies the existing request deadline and falls back without delay/retry loops", async () => {
+    vi.useFakeTimers();
+    const fetchMock = vi.fn().mockImplementationOnce((_url, { signal }) => new Promise((_resolve, reject) => {
+      signal.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")), { once: true });
+    })).mockResolvedValue({ ok: true, json: async () => ({ choices: [{ message: { content: "Bounded fallback" } }] }) });
+    vi.stubGlobal("fetch", fetchMock);
+    const { service } = createAiServiceFixture({ configOverrides: { assistantProviders: freeProviders().map((provider) => ({ ...provider, timeoutMs: 50 })) } });
+    const pending = service.askQuestion(currentUser, { question: "Help organize the week" });
+    await vi.advanceTimersByTimeAsync(50);
+    expect((await pending).providerId).toBe("groq");
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("uses cooldown only after technical failures and returns to Google after it expires", async () => {
+    vi.useFakeTimers();
+    const fetchMock = vi.fn().mockResolvedValueOnce({ ok: false, status: 429, json: async () => ({ error: { message: "Synthetic rate limit" } }) })
+      .mockResolvedValue({ ok: true, json: async () => ({ choices: [{ message: { content: "Contextual reply" } }] }) });
+    vi.stubGlobal("fetch", fetchMock);
+    const { service } = createAiServiceFixture({ configOverrides: { assistantProviders: freeProviders() } });
+    expect((await service.askQuestion(currentUser, { question: "Help organize the week" })).providerId).toBe("groq");
+    expect((await service.askQuestion(currentUser, { question: "Help organize tomorrow" })).providerId).toBe("groq");
+    await vi.advanceTimersByTimeAsync(60_001);
+    expect((await service.askQuestion(currentUser, { question: "Help organize a list" })).providerId).toBe("google");
+    expect(fetchMock).toHaveBeenCalledTimes(4);
+  });
+
+  it("recognizes technical OpenRouter errors returned inside an HTTP 200 payload", async () => {
+    const providers = freeProviders();
+    const fetchMock = vi.fn().mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ error: { code: 503, message: "Upstream unavailable" } }) })
+      .mockResolvedValue({ ok: true, json: async () => ({ choices: [{ message: { content: "Technical recovery" } }] }) });
+    vi.stubGlobal("fetch", fetchMock);
+    const { service } = createAiServiceFixture({ configOverrides: { assistantProviders: [providers[2]] } });
+    await expect(service.askQuestion(currentUser, { question: "Help organize the week" })).rejects.toMatchObject({ details: { providerErrors: [expect.objectContaining({ status: 503 })] } });
+    expect(fetchMock).toHaveBeenCalledOnce();
+  });
+
+  it("keeps OpenRouter as the last fallback and never adds paid-model fallback IDs", async () => {
+    const fetchMock = vi.fn(async () => fetchMock.mock.calls.length < 3
+      ? { ok: false, status: 503, json: async () => ({ error: { message: "Synthetic unavailable" } }) }
+      : { ok: true, json: async () => ({ choices: [{ message: { content: "Free router reply" } }] }) });
+    vi.stubGlobal("fetch", fetchMock);
+    const { service } = createAiServiceFixture({ configOverrides: { assistantProviders: freeProviders() } });
+    expect((await service.askQuestion(currentUser, { question: "Help organize the week" })).providerId).toBe("openrouter");
+    expect(fetchMock.mock.calls.map(([, options]) => JSON.parse(options.body).model)).toEqual(["gemini-3.8-flash", "openai/gpt-oss-120b", "openrouter/free"]);
+    expect(fetchMock.mock.calls.every(([, options]) => !JSON.parse(options.body).models)).toBe(true);
+  });
   it("lets the assistant agent execute safe tool actions before calling remote AI", async () => {
     const fetchMock = vi.fn();
     vi.stubGlobal("fetch", fetchMock);
@@ -514,13 +650,13 @@ describe("ai.service", () => {
 
   it("falls back to the next configured provider when the primary provider fails", async () => {
     const fetchMock = vi.fn(async (url) => {
-      if (String(url).includes("openrouter.ai")) {
+      if (String(url).includes("api.groq.com")) {
         return {
           ok: false,
-          status: 401,
+          status: 429,
           json: async () => ({
             error: {
-              message: "Missing Authentication header",
+              message: "Rate limit exceeded",
             },
           }),
         };
@@ -532,7 +668,7 @@ describe("ai.service", () => {
           choices: [
             {
               message: {
-                content: "OK from Groq fallback.",
+                content: "OK from OpenRouter fallback.",
               },
             },
           ],
@@ -548,7 +684,7 @@ describe("ai.service", () => {
             id: "openrouter",
             label: "OpenRouter",
             apiKey: "router-key",
-            model: "openai/gpt-5.4-mini",
+            model: "openrouter/free",
             baseUrl: "https://openrouter.ai/api/v1",
             apiPath: "/chat/completions",
             timeoutMs: 15_000,
@@ -560,7 +696,7 @@ describe("ai.service", () => {
             id: "groq",
             label: "Groq",
             apiKey: "groq-key",
-            model: "llama-3.3-70b-versatile",
+            model: "openai/gpt-oss-120b",
             baseUrl: "https://api.groq.com/openai/v1",
             apiPath: "/chat/completions",
             timeoutMs: 15_000,
@@ -577,16 +713,16 @@ describe("ai.service", () => {
 
     const runtimeStatus = service.getRuntimeStatus();
 
-    expect(result.text).toContain("Groq fallback");
-    expect(result.providerId).toBe("groq");
+    expect(result.text).toContain("OpenRouter fallback");
+    expect(result.providerId).toBe("openrouter");
     expect(fetchMock).toHaveBeenCalledTimes(2);
-    expect(fetchMock.mock.calls[0][1].headers["HTTP-Referer"]).toBe(
+    expect(fetchMock.mock.calls[1][1].headers["HTTP-Referer"]).toBe(
       "https://smart-nutrition-topaz.vercel.app"
     );
-    expect(fetchMock.mock.calls[0][1].headers["X-Title"]).toBe("Smart Nutrition");
-    expect(runtimeStatus.providers[0].lastFailureAt).not.toBeNull();
-    expect(runtimeStatus.providers[0].coolingDown).toBe(true);
-    expect(runtimeStatus.providers[1].lastSuccessAt).not.toBeNull();
+    expect(fetchMock.mock.calls[1][1].headers["X-Title"]).toBe("Smart Nutrition");
+    expect(runtimeStatus.providers.find((provider) => provider.id === "groq").lastFailureAt).not.toBeNull();
+    expect(runtimeStatus.providers.find((provider) => provider.id === "groq").coolingDown).toBe(true);
+    expect(runtimeStatus.providers.find((provider) => provider.id === "openrouter").lastSuccessAt).not.toBeNull();
   });
 
   it("falls back to native Gemini when Google OpenAI-compatible auth fails", async () => {
@@ -623,7 +759,7 @@ describe("ai.service", () => {
     const { service } = createAiServiceFixture({
       configOverrides: {
         assistantApiKey: "google-key",
-        assistantModel: "gemini-2.5-flash",
+        assistantModel: "gemini-3.8-flash",
         assistantBaseUrl: "https://generativelanguage.googleapis.com/v1beta/openai",
       },
     });
@@ -642,9 +778,11 @@ describe("ai.service", () => {
       "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions"
     );
     expect(fetchMock.mock.calls[1][0]).toBe(
-      "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent"
+      "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent"
     );
     expect(fetchMock.mock.calls[1][1].headers["x-goog-api-key"]).toBe("google-key");
     expect(fetchMock.mock.calls[1][1].headers.Authorization).toBeUndefined();
+    expect(JSON.parse(fetchMock.mock.calls[1][1].body).generationConfig).toMatchObject({ thinkingConfig: { thinkingLevel: "LOW" } });
+    expect(JSON.parse(fetchMock.mock.calls[1][1].body).generationConfig).not.toHaveProperty("temperature");
   });
 });

@@ -928,9 +928,10 @@ const AiCompanionPage = () => {
   return (
     <PageShell
       title={copy.title}
-      subtitle={copy.subtitle}
+      subtitle={activeSection === "chat" ? undefined : copy.subtitle}
       assistantHint={<EcosystemPulse focus="assistant" />}
       compact
+      workspace={activeSection === "chat"}
     >
       <SectionTabs
         sections={sections}
@@ -938,6 +939,7 @@ const AiCompanionPage = () => {
         onChange={(sectionId) => setActiveSection(sectionId as AiCompanionSection)}
         ariaLabel={copy.sectionsAriaLabel}
         stickyOnMobile
+        workspace={activeSection === "chat"}
       />
 
       {activeSection === "companion" ? (

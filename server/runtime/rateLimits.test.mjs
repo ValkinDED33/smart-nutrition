@@ -25,3 +25,16 @@ describe("community rate limits", () => {
     expect((await consume("a", "/api/community/reports", "POST")).allowed).toBe(false);
   });
 });
+
+describe("support rate limits", () => {
+  it("separates ticket creation, replies, account identities and unrelated routes", async () => {
+    const { consumeSupportRateLimit: consume } = makeLimiters();
+    for (let index = 0; index < 5; index++) expect((await consume("a", "/api/support/tickets", "POST")).allowed).toBe(true);
+    expect((await consume("a", "/api/support/tickets", "POST")).allowed).toBe(false);
+    expect((await consume("b", "/api/support/tickets", "POST")).allowed).toBe(true);
+    for (let index = 0; index < 30; index++) expect((await consume("a", "/api/support/tickets/id/messages", "POST")).allowed).toBe(true);
+    expect((await consume("a", "/api/support/tickets/id/messages", "POST")).allowed).toBe(false);
+    expect(await consume("a", "/api/support/tickets", "GET")).toBeNull();
+    expect(await consume("a", "/api/community/requests", "POST")).toBeNull();
+  });
+});

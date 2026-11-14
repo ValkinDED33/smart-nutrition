@@ -1,3 +1,7 @@
+import { buildProviderGenerationConfig, createProviderError, getProviderRuntime, isTechnicalProviderFailure, readProviderPayload } from "../ai/ai.shared.mjs";
+import { requestCompatibleProvider } from "../ai/providers/openaiCompatible.provider.mjs";
+import { AssistantApiError } from "../../lib/domain.mjs";
+
 const maxVisionResponseLength = 16_000;
 const maxVisionTimeoutMs = 18_000;
 const photoDraftSummaryPrefix =
@@ -198,15 +202,6 @@ const getGoogleNativeGenerateContentUrl = (provider) => {
   )}:generateContent`;
 };
 
-const isVisionCapableProvider = (provider) =>
-  ["google", "openrouter", "openai", "custom"].includes(provider?.id);
-
-const selectVisionProviders = (config) => {
-  const providers = Array.isArray(config?.assistantProviders) ? config.assistantProviders : [];
-
-  return providers.filter(isVisionCapableProvider);
-};
-
 export const buildVisionPrompt = ({ mealType, dietStyle, blockedTokens, language = "en" }) => `
 You are Smart Nutrition photo meal analyzer. Return ONLY valid JSON.
 
@@ -290,100 +285,52 @@ const callGoogleVisionProvider = async ({
         },
       ],
       generationConfig: {
-        temperature: 0.1,
+        ...buildProviderGenerationConfig(provider, { temperature: 0.1, googleNative: true }),
         maxOutputTokens,
         responseMimeType: "application/json",
       },
     }),
     signal,
   });
-  const payload = await response.json().catch(() => null);
+  const payload = await readProviderPayload(response);
 
   if (!response.ok) {
-    throw new Error(`VISION_PROVIDER_FAILED_${response.status}`);
+    throw createProviderError(provider, response.status, payload);
   }
 
   return extractProviderText(payload);
 };
 
-const callOpenAiCompatibleVisionProvider = async ({
-  provider,
-  prompt,
-  normalizedPhoto,
-  signal,
-  maxOutputTokens = 1_800,
-  systemPrompt =
-    "You return strict JSON for Smart Nutrition photo meal analysis. Never claim certainty. User confirmation is mandatory.",
-}) => {
-  const headers = {
-    Accept: "application/json",
-    "Content-Type": "application/json",
-    Authorization: `Bearer ${provider.apiKey}`,
-  };
-
-  if (provider.id === "openrouter") {
-    if (provider.httpReferer) {
-      headers["HTTP-Referer"] = provider.httpReferer;
-    }
-
-    if (provider.title) {
-      headers["X-Title"] = provider.title;
-    }
-  }
-
-  const response = await fetch(`${provider.baseUrl}${provider.apiPath}`, {
-    method: "POST",
-    headers,
-    body: JSON.stringify({
-      model: provider.model,
-      temperature: 0.1,
-      max_tokens: maxOutputTokens,
-      response_format: { type: "json_object" },
-      messages: [
-        {
-          role: "system",
-          content: systemPrompt,
-        },
-        {
-          role: "user",
-          content: [
-            { type: "text", text: prompt },
-            {
-              type: "image_url",
-              image_url: {
-                url: `data:image/jpeg;base64,${normalizedPhoto.base64}`,
-              },
-            },
-          ],
-        },
-      ],
-    }),
-    signal,
-  });
-  const payload = await response.json().catch(() => null);
-
-  if (!response.ok) {
-    throw new Error(`VISION_PROVIDER_FAILED_${response.status}`);
-  }
-
-  return extractProviderText(payload);
-};
+const callOpenAiCompatibleVisionProvider = ({
+  provider, prompt, normalizedPhoto, signal, maxOutputTokens = 1_800,
+  systemPrompt = "You return strict JSON for Smart Nutrition photo meal analysis. Never claim certainty. User confirmation is mandatory.",
+}) => requestCompatibleProvider({ provider, signal, maxTokens: maxOutputTokens, temperature: 0.1,
+  responseFormat: { type: "json_object" }, messages: [
+    { role: "system", content: systemPrompt },
+    { role: "user", content: [{ type: "text", text: prompt },
+      { type: "image_url", image_url: { url: `data:image/jpeg;base64,${normalizedPhoto.base64}` } }] },
+  ],
+});
 
 export const tryAnalyzeVisionJson = async ({
-  config,
+  config = {},
   normalizedPhoto,
   prompt,
   maxOutputTokens = 1_800,
   systemPrompt,
   normalizePayload = (payload) => payload,
+  dataSensitivity = "sensitive",
 }) => {
-  const providers = selectVisionProviders(config);
+  const providerRuntime = getProviderRuntime(config);
+  const request = { capabilities: ["vision", "structured"], dataSensitivity };
+  const providers = providerRuntime.resolve(request);
 
   if (providers.length === 0) {
     return null;
   }
 
   for (const provider of providers) {
+    providerRuntime.attempt(provider, request);
     const controller = new AbortController();
     const timeoutId = setTimeout(
       () => controller.abort(),
@@ -411,11 +358,15 @@ export const tryAnalyzeVisionJson = async ({
       const payload = extractJsonObject(text.slice(0, maxVisionResponseLength));
       const analysis = normalizePayload(payload);
 
-      if (analysis) {
-        return analysis;
+      if (!analysis) {
+        providerRuntime.failure(provider, new AssistantApiError("ASSISTANT_RESPONSE_INVALID", "Vision response did not pass application validation."), request);
+        return null;
       }
-    } catch {
-      // Try the next configured vision provider before returning an honest unavailable state.
+      providerRuntime.success(provider, request);
+      return analysis;
+    } catch (error) {
+      providerRuntime.failure(provider, error, request);
+      if (!isTechnicalProviderFailure(error)) return null;
     } finally {
       clearTimeout(timeoutId);
     }
@@ -488,6 +439,7 @@ export const tryAnalyzeWithVisionProvider = async ({
   dietStyle,
   blockedTokens,
   language,
+  dataSensitivity = "sensitive",
 }) => {
   const prompt = buildVisionPrompt({ mealType, dietStyle, blockedTokens, language });
 
@@ -496,5 +448,6 @@ export const tryAnalyzeWithVisionProvider = async ({
     normalizedPhoto,
     prompt,
     normalizePayload: normalizeVisionAnalysis,
+    dataSensitivity,
   });
 };

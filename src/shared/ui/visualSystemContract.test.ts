@@ -102,6 +102,7 @@ describe("Smart Nutrition visual system contract", () => {
       readSource(HOME_PAGE_SOURCE),
       readSource("../../features/assistant/assistantDisplayName.ts"),
     ]);
+    const appLayoutSource = await readSource("../../app/layouts/AppLayout.tsx");
 
     expect(source).toContain("useAppColorMode");
     expect(source).toContain("heroBackground");
@@ -111,7 +112,8 @@ describe("Smart Nutrition visual system contract", () => {
     expect(source).not.toContain('"Smart Nutrition AI"');
     expect(assistantDisplayNameSource).toContain("legacyAssistantNameKeys");
     expect(assistantDisplayNameSource).toContain("normalizeAssistantNameKey");
-    expect(source).toContain("env(safe-area-inset-bottom");
+    expect(appLayoutSource).toContain('xs: "calc(100px + env(safe-area-inset-bottom, 0px))", xl: 5');
+    expect(source).not.toContain('pb: "calc(96px + env(safe-area-inset-bottom, 0px))"');
     expect(source).toContain('className="sn-companion-panel"');
     expect(source).toContain('data-ai-worker-home-center="true"');
     expect(source).toContain('data-ai-worker-tool-grid="true"');

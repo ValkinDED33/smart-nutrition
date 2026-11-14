@@ -43,6 +43,9 @@ export const en = {
   "auth.showPassword": "Show password",
   "auth.hidePassword": "Hide password",
   "auth.notVerified": "Confirm your email with the button in the message before logging in.",
+  "auth.confirmationRecoveryTitle": "Request a confirmation email",
+  "auth.confirmationRecoveryBody": "Enter your account email to request a new link. Also check your spam folder. Your email must be confirmed before you can log in.",
+  "auth.confirmationNotPending": "There is no pending confirmation for this email. Check the address or go back to login.",
   "auth.accountBanned": "This account has been blocked by an administrator.",
   "auth.registrationNote":
     "Create an account and confirm your email with the button in the message. Then the assistant will gently guide a short profile setup.",

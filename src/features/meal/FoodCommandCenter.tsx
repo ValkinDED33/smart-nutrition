@@ -7,6 +7,8 @@ import {
   Button,
   Chip,
   CircularProgress,
+  IconButton,
+  Tooltip,
   Paper,
   Stack,
   TextField,
@@ -489,7 +491,7 @@ export const FoodCommandCenter = ({
       className="sn-premium-panel"
       elevation={0}
       sx={{
-        p: { xs: 2, md: 3 },
+        p: { xs: 1.5, md: 2 },
         borderRadius: 1,
         border: "1px solid var(--sn-border-soft)",
       }}
@@ -520,10 +522,9 @@ export const FoodCommandCenter = ({
             />
           </Box>
           <Stack spacing={0.4} sx={{ minWidth: 0 }}>
-            <Typography component="h2" variant="h5" sx={{ fontWeight: 950 }}>
+            <Typography component="h2" sx={{ fontSize: 18, fontWeight: 800 }}>
               {copy.title}
             </Typography>
-            <Typography color="text.secondary">{copy.subtitle}</Typography>
           </Stack>
         </Stack>
 
@@ -531,8 +532,8 @@ export const FoodCommandCenter = ({
           sx={{
             display: "grid",
             gridTemplateColumns: {
-              xs: "1fr",
-              md: "minmax(0, 1fr) auto 150px auto",
+              xs: "minmax(0, 1fr) 48px",
+              md: "minmax(0, 1fr) 48px 150px auto",
             },
             gap: 1,
             alignItems: "start",
@@ -559,15 +560,17 @@ export const FoodCommandCenter = ({
               },
             }}
           />
-          <Button
-            variant={isListening ? "contained" : "outlined"}
-            startIcon={<Mic size={18} />}
+          <Tooltip title={isListening ? copy.listening : copy.voice}>
+          <IconButton
+            aria-label={isListening ? copy.listening : copy.voice}
+            aria-pressed={isListening}
             onClick={startVoiceInput}
             data-food-command-voice-action="speech-recognition"
-            sx={{ minHeight: 56, px: 2.4 }}
+            sx={{ width: 48, height: 56, borderRadius: 1, border: "1px solid var(--sn-border-soft)", color: isListening ? "primary.main" : "text.primary" }}
           >
-            {isListening ? copy.listening : copy.voice}
-          </Button>
+            <Mic size={20} />
+          </IconButton>
+          </Tooltip>
           <TextField
             type="text"
             label={selectedProduct ? `${selectedProduct.unit}` : copy.grams}
@@ -592,12 +595,13 @@ export const FoodCommandCenter = ({
           />
           <Button
             variant="contained"
-            startIcon={<Plus size={18} />}
+            aria-label={copy.title}
             onClick={() => void addSelectedProduct()}
             disabled={!selectedProduct || selectedQuantity === null || isSaving}
-            sx={{ minHeight: 56, px: 2.4 }}
+            sx={{ minHeight: 56, minWidth: 48, px: 1.5, gap: 0.8, borderRadius: 1 }}
           >
-            {copy.title}
+            <Plus size={18} aria-hidden="true" />
+            <Box component="span" sx={{ display: { xs: "none", md: "inline" } }}>{copy.title}</Box>
           </Button>
         </Box>
 

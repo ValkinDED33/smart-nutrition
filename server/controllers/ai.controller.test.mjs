@@ -20,7 +20,7 @@ const diagnosticStatus = {
   configured: true,
   providerCount: 2,
   fallbackEnabled: true,
-  model: "openai/gpt-5.4-mini",
+  model: "openrouter/free",
   baseUrl: "https://openrouter.ai/api/v1",
   primaryProviderId: "openrouter",
   primaryProviderLabel: "OpenRouter",
@@ -33,7 +33,7 @@ const diagnosticStatus = {
     {
       id: "openrouter",
       label: "OpenRouter",
-      model: "openai/gpt-5.4-mini",
+      model: "openrouter/free",
       baseUrl: "https://openrouter.ai/api/v1",
       priority: 1,
       primary: true,
@@ -101,7 +101,7 @@ describe("ai controller runtime status", () => {
     expect(payload.primaryProviderId).toBe("openrouter");
     expect(payload.providers[0]).toMatchObject({
       id: "openrouter",
-      model: "openai/gpt-5.4-mini",
+      model: "openrouter/free",
       lastError: "upstream provider stack trace",
     });
   });

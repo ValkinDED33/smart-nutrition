@@ -14,6 +14,7 @@ interface SectionTabsProps {
   onChange: (sectionId: string) => void;
   ariaLabel?: string;
   stickyOnMobile?: boolean;
+  workspace?: boolean;
 }
 
 export const SectionTabs = ({
@@ -22,12 +23,19 @@ export const SectionTabs = ({
   onChange,
   ariaLabel = "Page sections",
   stickyOnMobile = false,
-}: SectionTabsProps) => (
+  workspace = false,
+}: SectionTabsProps) => {
+  const activeId = sections.some((section) => section.id === activeSection)
+    ? activeSection
+    : sections.at(0)?.id;
+
+  return (
   <Box
     data-ai-morphing-tabs="true"
     data-nano-section-tabs="true"
     data-ai-shared-element-transition="section-tabs"
     data-ai-sticky-on-mobile={stickyOnMobile ? "true" : undefined}
+    data-workspace-tabs={workspace ? "true" : undefined}
     sx={{
       width: "100%",
       overflowX: "auto",
@@ -58,18 +66,18 @@ export const SectionTabs = ({
       spacing={0.8}
       sx={{
         minWidth: "max-content",
-        p: { xs: 0.35, md: 0.5 },
+        p: workspace ? 0 : { xs: 0.35, md: 0.5 },
         borderRadius: 1,
-        border: "1px solid var(--sn-border-soft)",
-        bgcolor: "var(--sn-surface-glass)",
-        boxShadow: "var(--sn-shadow-soft)",
-        backdropFilter: "blur(18px)",
-        backgroundImage: "var(--sn-nano-grid)",
+        border: workspace ? 0 : "1px solid var(--sn-border-soft)",
+        bgcolor: workspace ? "transparent" : "var(--sn-surface-glass)",
+        boxShadow: workspace ? "none" : "var(--sn-shadow-soft)",
+        backdropFilter: workspace ? "none" : "blur(18px)",
+        backgroundImage: workspace ? "none" : "var(--sn-nano-grid)",
         backgroundSize: "26px 26px",
       }}
     >
-      {sections.map((section) => {
-        const active = section.id === activeSection;
+      {sections.map((section, index) => {
+        const active = section.id === activeId;
 
         return (
           <ButtonBase
@@ -78,9 +86,21 @@ export const SectionTabs = ({
             role="tab"
             aria-selected={active}
             aria-current={active ? "page" : undefined}
+            tabIndex={active ? 0 : -1}
             onClick={() => onChange(section.id)}
+            onKeyDown={(event) => {
+              if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+              event.preventDefault();
+              const nextIndex = event.key === "Home" ? 0 : event.key === "End" ? sections.length - 1
+                : (index + (event.key === "ArrowRight" ? 1 : -1) + sections.length) % sections.length;
+              const next = sections.at(nextIndex);
+              if (next) {
+                onChange(next.id);
+                event.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>('[role="tab"]').item(nextIndex)?.focus();
+              }
+            }}
             sx={{
-              minHeight: { xs: 34, sm: 42 },
+              minHeight: workspace ? 44 : { xs: 34, sm: 42 },
               minWidth: { xs: 76, sm: 118 },
               px: { xs: 0.9, sm: 1.6 },
               borderRadius: 1,
@@ -88,12 +108,13 @@ export const SectionTabs = ({
               borderColor: active ? "var(--sn-border-strong)" : "transparent",
               color: active ? "var(--sn-accent)" : "text.secondary",
               bgcolor: active ? "var(--sn-accent-soft)" : "transparent",
-              boxShadow: active ? "var(--sn-glow)" : "none",
+              boxShadow: active && !workspace ? "var(--sn-glow)" : "none",
               position: "relative",
               overflow: "hidden",
               transition:
                 "background-color 140ms ease, border-color 140ms ease, box-shadow 140ms ease, transform 140ms ease",
               "&::after": {
+                display: workspace ? "none" : "block",
                 content: '""',
                 position: "absolute",
                 left: 14,
@@ -109,6 +130,7 @@ export const SectionTabs = ({
                 transition: "opacity 160ms ease, transform 160ms ease",
               },
               "&::before": {
+                display: workspace ? "none" : "block",
                 content: '""',
                 position: "absolute",
                 inset: 4,
@@ -165,4 +187,5 @@ export const SectionTabs = ({
       })}
     </Stack>
   </Box>
-);
+  );
+};

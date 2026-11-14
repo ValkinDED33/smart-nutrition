@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { createEmailService } from "./emailService.mjs";
 
 const createConfig = (overrides = {}) => ({
@@ -50,6 +50,53 @@ const createService = ({
 });
 
 describe("email service", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  it("passes the timeout signal and stable idempotency header through the installed Resend SDK", async () => {
+    vi.useFakeTimers();
+    const fetchMock = vi.fn((_url, { signal }) => new Promise((_resolveFetch, reject) => {
+      signal.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError")), { once: true });
+    }));
+    vi.stubGlobal("fetch", fetchMock);
+    const service = createEmailService({ config: createConfig(), logger: createLogger(),
+      providerTimeoutMs: 8000, retryDelaysMs: [0, 0, 0], wait: vi.fn() });
+    const pending = service.sendRegistrationVerificationEmail({
+      to: "registration@example.test", name: "QA",
+      verificationUrl: "https://app.example.test/verify-email?token=fixture", expiresAt: new Date(),
+    });
+    await vi.advanceTimersByTimeAsync(24_000);
+    await expect(pending).resolves.toMatchObject({ ok: false, attempts: 3 });
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    const keys = fetchMock.mock.calls.map((call) => call[1].headers.get("Idempotency-Key"));
+    expect(keys[0]).toBeTruthy();
+    expect(new Set(keys).size).toBe(1);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("bounds Resend timeouts and reuses one idempotency key across retries", async () => {
+    vi.useFakeTimers();
+    const send = vi.fn((_payload, { signal }) => new Promise((resolveSend) => {
+      signal.addEventListener("abort", () => resolveSend({
+        data: null, error: { name: "application_error", statusCode: null },
+      }), { once: true });
+    }));
+    const { service } = createService({ send, providerTimeoutMs: 8000 });
+    const result = service.sendRegistrationVerificationEmail({
+      to: "registration@example.test", name: "QA",
+      verificationUrl: "https://app.example.test/verify-email?token=fixture",
+      expiresAt: new Date(),
+    });
+    await vi.advanceTimersByTimeAsync(24_000);
+    await expect(result).resolves.toMatchObject({ ok: false, code: "EMAIL_SEND_FAILED", attempts: 3 });
+    expect(send).toHaveBeenCalledTimes(3);
+    const options = send.mock.calls.map((call) => call[1]);
+    expect(options.every((option) => option.signal.aborted)).toBe(true);
+    expect(new Set(options.map((option) => option.idempotencyKey)).size).toBe(1);
+    expect(vi.getTimerCount()).toBe(0);
+  });
   it("sends a successful email once", async () => {
     const send = vi.fn().mockResolvedValue({
       data: { id: "email-1" },
@@ -334,7 +381,8 @@ describe("email service", () => {
         subject: "Join your Smart Nutrition family space",
         text: expect.stringContaining("SN-ABC123"),
         html: expect.stringContaining("SN-ABC123"),
-      })
+      }),
+      expect.objectContaining({ signal: expect.any(AbortSignal), idempotencyKey: expect.any(String) })
     );
     expect(send.mock.calls[0][0].text).toContain("private profile data are not shared");
   });

@@ -57,8 +57,10 @@ import {
   isWomenHealthVisibleForGender,
 } from "@domain/profile/womenHealth";
 import { hasActivePregnancyPartnerLink } from "@domain/profile/familyLifecycle";
+import { getSupportCopy } from "@features/support/supportCopy";
 
 const PROFILE_CARD_BORDER = "1px solid var(--sn-border-soft)";
+const SupportCard = lazy(() => import("@features/support/SupportCard").then((module) => ({ default: module.SupportCard })));
 const PROFILE_GLASS_BACKGROUND = "var(--sn-surface-glass)";
 const PROFILE_ALIGN_START = "flex-start";
 const PROFILE_ACCENT_COLOR = "var(--sn-accent)";
@@ -1055,6 +1057,13 @@ const ProfilePage = () => {
         "Telegram",
         <LoadingSkeleton cards={1} bodyRows={2} />,
         <TelegramConnectionCard />
+      )}
+
+      {renderLazySection(
+        "support",
+        getSupportCopy(appLanguage).title,
+        <LoadingSkeleton cards={1} bodyRows={2} />,
+        <SupportCard key={user.id} ownerId={user.id} language={appLanguage} />
       )}
 
       <ProfileSectionTabs

@@ -1,4 +1,6 @@
 import crypto from "node:crypto";
+import { createPostgresSupportRepository } from "./supportPostgres.mjs";
+import { SUPPORT_SQL_V1, SUPPORT_POSTGRES_DELETE_TRIGGER } from "./supportSql.mjs";
 import { createPostgresCommunityRepository } from "./communityPostgres.mjs";
 import { createPostgresAssistantMemoryStorage } from "./assistantMemoryPostgres.mjs";
 import { ASSISTANT_MEMORY_SQL_V1 } from "./assistantMemorySql.mjs";
@@ -651,6 +653,7 @@ export const POSTGRES_SCHEMA_MIGRATIONS = [
   { id: "202611060001", name: "community_report_moderation_index",
     sql: "CREATE INDEX IF NOT EXISTS community_reports_status ON community_reports((data_json::jsonb->>'status'), id);" },
   { id: "202611080001", name: "canonical_companion_progress", sql: COMPANION_PROGRESS_SQL_V1 },
+  { id: "202611140001", name: "technical_support_tickets", sql: `${SUPPORT_SQL_V1}\n${SUPPORT_POSTGRES_DELETE_TRIGGER}` },
 ];
 
 export const POSTGRES_SCHEMA_VERSION =
@@ -806,6 +809,7 @@ export const createPostgresStorage = async ({
     throw error;
   }
   const community = communityV2Enabled ? communityModeration : undefined;
+  const support = createPostgresSupportRepository(pool);
   const assistantMemory = createPostgresAssistantMemoryStorage(pool);
   const companionProgress = createPostgresCompanionProgress(pool, { readSource: async (connection, userId, row) => {
     const user = mapUserRow(row);
@@ -1227,6 +1231,7 @@ export const createPostgresStorage = async ({
 
     community,
     communityModeration,
+    support,
     assistantMemory,
     companionProgress,
 

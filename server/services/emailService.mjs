@@ -1,4 +1,5 @@
 import { Resend } from "resend";
+import { randomUUID } from "node:crypto";
 
 const RESEND_PROVIDER = "resend";
 const BREVO_PROVIDER = "brevo";
@@ -308,18 +309,23 @@ export const createEmailService = ({
 
     let lastError = null;
     let attemptsUsed = 0;
+    const idempotencyKey = randomUUID();
 
     for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
       attemptsUsed = attempt;
+      const timeoutSignal = createTimeoutSignal(providerTimeoutMs);
 
       try {
-        const { data, error } = await resend.emails.send({
-          from,
-          to: [to],
-          subject,
-          html,
-          text,
-        });
+        const { data, error } = await resend.emails.send(
+          { from, to: [to], subject, html, text },
+          { signal: timeoutSignal.signal, idempotencyKey }
+        );
+
+        if (timeoutSignal.signal?.aborted) {
+          const timeoutError = new Error("Email provider request timed out.");
+          timeoutError.code = "ETIMEDOUT";
+          throw timeoutError;
+        }
 
         if (error) {
           throw error;
@@ -346,6 +352,8 @@ export const createEmailService = ({
         }
 
         await wait(retryDelaysMs[attempt - 1] ?? retryDelaysMs.at(-1) ?? 0);
+      } finally {
+        timeoutSignal.cancel();
       }
     }
 

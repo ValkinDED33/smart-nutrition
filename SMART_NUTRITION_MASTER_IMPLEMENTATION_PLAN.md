@@ -1,14 +1,225 @@
 # Smart Nutrition Master Implementation Plan
 
-Last audit: 2026-08-22  
-Scope: repository audit against the Smart Nutrition Master Product Spec  
-Rule: this document is the source of truth for what exists, what works, what is incomplete, and what must be finished before new feature expansion.
+Last full historical audit: 2026-08-22
+
+Current finishing checkpoint: 2026-11-14 (local pilot and Support verification; visual acceptance deferred by owner)
+
+Scope: finish the existing product against the accepted specification and visual references.
+
+Rule: dated implementation evidence takes precedence over historical module verdicts; local verification is not production acceptance.
 
 Audit source: current local repository snapshot on 2026-08-22, including the visible uncommitted working tree. Production deployment may lag behind this plan until Vercel/Render redeploy plus browser smoke checks prove the same behavior live.
 
-## Current Verification Checkpoint
+## Product Finishing Plan (2026-11-10, First Batch Approved)
 
-This checkpoint is the current truth for the next implementation decision. Do not treat local contract tests as proof of production readiness.
+Owner intent: polish the ENTIRE existing product, including mobile compactness,
+visual consistency, useful navigation, connected features and a reason to return.
+The owner required a concrete plan before broad changes, then approved the shared
+navigation and Today/Food/chat pilot package. That approval does not authorize a
+blind redesign of every remaining screen. The existing AI and auth implementation
+is preserved. No commit, push, deployment or feature-flag rollout was performed.
+
+This is the current execution sequence within the existing master plan, not a
+second roadmap or a restart of completed work. Sections below the historical
+checkpoint retain their original dated findings, not current defect assertions.
+
+Review roles: chief/brain protect scope and canonical contracts; production auditor
+separates verified defects from acceptance gaps; mobile guardian owns compactness,
+keyboard/camera/PWA; nutrition engineer protects intake; AI architect protects
+memory/actions/privacy; release guardian and knowledge curator own evidence and
+dated status. These are applied specialist checklists, not additional spawned agents.
+
+### Baseline And Evidence Limits
+
+- The last completed local AI gate passed 232 files / 1608 tests, 177 contract
+  checks, lint, build and all quality audits. This is the 2026-11-10 AI milestone,
+  not acceptance of every screen, device or production deployment.
+- All five AI credentials are recognized locally. Text uses Google -> Groq ->
+  Cloudflare -> OpenRouter; vision uses Google -> NVIDIA -> Cloudflare ->
+  OpenRouter. Shared health, backend action ownership and sensitivity policy stay.
+- Google generation returned technical failures during the last smoke; the
+  configured primary remains unchanged and working fallbacks are verified.
+- Completed memory, daily-journey, community V1, data-safety, rewards and AI work
+  must be reviewed using their November implementation ledgers, not reimplemented
+  from the August/June audit descriptions.
+  Relevant evidence: [product audit](docs/PRODUCT_EXPERIENCE_AUDIT_2026-11-05.md),
+  [product connections](docs/PRODUCT_CONNECTIONS_IMPLEMENTATION_2026-11-07.md),
+  [approved community V1](docs/COMMUNITY_PLAN_2026-10-31.md), and
+  [AI activation](docs/AI_CAPABILITY_ROUTING_2026-11-09.md#owner-key-activation-2026-11-10).
+- Browser/mobile/device acceptance and actual external delivery are separate
+  evidence. Existing browser restrictions must not be retried or bypassed through
+  another automation channel. No current screenshots or real-device pass is claimed.
+- Dedicated native Mongo replica-set/PostgreSQL test instances are unavailable.
+  Contract doubles and temporary SQLite must never be called native DB acceptance.
+
+### Pre-Pilot Findings (2026-11-10, Not Current Defect Assertions)
+
+The findings below describe the baseline before the approved first package. In
+particular, the mobile navigation list in item 1 has since been replaced by the
+five-item pilot. Current implementation evidence is linked at the checkpoint below.
+
+1. `src/app/navigation/appNavigation.ts` defines 6 ordinary mobile destinations,
+   plus women-health and admin destinations when allowed. `AppLayout.tsx` maps all
+   visible entries directly into the fixed bottom navigation. Today/dashboard is
+   absent from that mobile list. Crowding is a concrete layout risk; actual text
+   overlap still needs screenshot/device verification.
+2. `PageShell.tsx` and `SectionCard.tsx` apply hero/panel/decorative treatment to
+   shared work surfaces. Refining the existing primitives has a broad impact and
+   needs pilots plus regression checks before a global rollout.
+3. `HomePage.tsx` includes visible copy about avoiding long scrolling. Replace
+   descriptions of the interface with useful day-specific content during the
+   copy pass; copy alone is not evidence of a compact journey.
+4. `App.tsx` schedules preloading of all authenticated routes after initialization.
+   Measure post-login work on constrained devices before adjusting this policy;
+   this finding does not prove that the lazy Three.js bundle is eagerly loaded.
+5. Historical product statuses are stale relative to the November ledgers. Do
+   not reopen fixed persistence bugs or mark unfinished external gates complete.
+
+### Outcome And Design Contract
+
+Primary journey: enter -> understand today's priority -> perform one useful action
+-> see the backend-confirmed result -> receive a relevant next step -> return to
+continued context tomorrow. A feature counts as integrated only when it has an
+appropriate entry, comprehensible value, real action, recovery and useful result.
+Do not expose every module to every user or publish private data for engagement.
+
+- Keep the accepted friendly assistant identity and premium technological feel.
+  Use existing MUI/Lucide/theme/component systems and real assistant/media assets;
+  no replacement UI framework, decorative orb layers or arbitrary visual theme.
+- Neutral readable work surfaces, restrained brand accents and distinct semantic
+  colors for food/water/health/family; no all-purple or all-slate color wash.
+- Dark AND light themes; fixed, readable type sizes, consistent spacing, focus
+  states and icon controls. Cards only for actual items/framed tools, up to 8px
+  radius. Page sections are not nested floating cards or marketing heroes.
+- Mobile navigation proposal: Today / Food / Assistant / Progress / More.
+  Keep existing paths, query deep links, browser back behavior and role checks.
+  More gives direct access to recipes, reminders, family, community, profile and
+  permitted administration. Relevant women/family entry also stays visible on
+  Today and Profile; it must not become an undiscoverable hidden feature.
+- Compact means less repeated content and progressive disclosure, not tiny text,
+  missing information or hiding required actions. Never paginate a short form
+  unnecessarily. Real histories may grow, using bounded lists/search/pagination.
+- One dominant task per initial screen. Common actions should be reachable within
+  two navigation decisions; exact flows and unavoidable permissions are recorded
+  in the acceptance checklist rather than hidden in a blanket speed promise.
+
+### Execution Order And Acceptance
+
+| Batch | Scope And Existing Owners | Exit Evidence |
+| --- | --- | --- |
+| 0. Baseline | Inventory every route, nested tab, overlay, role and empty/error state using `App.tsx`, appNavigation and the November ledgers. Separate code defects, usability candidates and unverified gates. | Route/state checklist with before evidence and canonical data owner; no duplicate module backlog. |
+| 1. Shared shell + three pilots | Refine existing theme/PageShell/SectionCard/SectionTabs and AppLayout. Pilot Today (`HomePage`), Food (`MealsPage`/existing intake), and Assistant chat (`AiCompanionPage`). Implement the proposed five-item mobile navigation without changing domain contracts. | Before/after desktop/mobile evidence, readable primary task, no duplicate assistant overlays, preserved deep links. Owner reviews this visual checkpoint BEFORE propagation to every screen. |
+| 2. Daily food loop | Food search, barcode, photo, manual add, portions, diary edits, recipes, saved food, fridge and shopping links through the current intake/planner contracts. | Unknown barcode/camera denial/provider outage/empty catalog recover honestly; one confirmed meal updates diary and totals and survives refresh/relogin. Recipe/fridge partial success is explicit. |
+| 3. Assistant and return loop | Existing chat, long-term memory controls, onboarding projection, daily next step, recommendations, weekly reports, learning and canonical reminders. | Synthetic persona differences affect the appropriate advice/next step; pending/confirmed/error states are distinct; forgetting/disabled memory is respected. Report links lead to a real action; no diagnostic/model details in ordinary UI. |
+| 4. Health, women/family, partner, Telegram | Existing lifecycle surfaces, pressure/weight history, relevant stage entry, partner invite/consent/permissions/revocation, Telegram connect/status and reminders. | Relevant data is visible without exposing it to another user; failed/revoked links recover clearly; permission boundaries tested with separate synthetic identities. Real delivery requires separately authorized test destinations and delivery evidence. No medical certainty. |
+| 5. Remaining screens and trust | Public landing, language/auth/verification/reset/onboarding, Progress, Profile/settings/privacy/export/backup, companion studio/shop, Community V1/archive and role-scoped Admin. Apply the accepted shell and copy patterns. | Each route has a defined job and usable loading/empty/error/success state. Canonical cosmetic ownership/receipts remain; no invented activity, billing, live monitoring or public community. Feature flags remain unchanged without separate approval. |
+| 6. Acceptance and handoff | Device/browser/PWA/keyboard/camera, all supported languages/themes, accessibility, performance, full quality and production configuration checks. | Evidence-based pass/failed/blocked checklist; no open verified P0/P1 defects. Local-ready and production-accepted remain separate labels. Publication stays with the owner. |
+
+Batch 1 is one coherent local package, not a commit per screen or per button.
+Later batches reuse the accepted pilot patterns and may only change contracts
+where a demonstrated defect requires the smallest canonical extension. Newly
+discovered cross-module/release-blocking scope is reported before expansion.
+
+### Screen Coverage Checklist
+
+No row is visually accepted yet by this plan:
+
+| Surface | Required Coverage |
+| --- | --- |
+| Public and account entry | Landing, language, login/register, email verification, forgot/reset password, invalid/expired links, partner-invite entry, not-found. |
+| Onboarding | Every actual step, continue/finish choice, returning incomplete account, conflicts/retry, name/goals/frictions/support styles, women/family branches. |
+| Today and shared shell | Relevant primary action, day summary, quick food/water, reminders, assistant presence, More menu, normal and privileged roles. |
+| Food | Search/recent/saved/manual, builder, scanner/photo aliases and modal states, portions, add/edit/delete, empty diary and restored diary. |
+| Recipes and inventory | Recipe detail/cook/save, templates, fridge, missing ingredients, shopping transitions and partial-success recovery. |
+| Assistant | Companion/chat/memory/settings/progress, global assistant overlay, studio/name/skin selection, shop/owned/pending/error. |
+| Progress and health | Water/weight/body/trends, empty/partial history, units/date ranges, report-to-action, pressure/pulse without invented data. |
+| Women and family | Relevant supported lifecycle stages, measurements, partner support, invite/accept/decline/revoke, permission changes. |
+| Reminders and Telegram | Create/edit/complete/delete, timezone/overdue/disabled, connection/reconnection/expired code, disconnected and delivery-failed state. |
+| Community | Existing approved V1 search/request/accept/messages/block/report and private archive, with flag-off/flag-on permission respected; no public-feed expansion. |
+| Profile and operations | Personal settings, integrations, memory/privacy/export/backup/delete/logout, admin role gates/catalog/reports/moderation and no old assistant identity. |
+
+### Measurement And Release Gates
+
+- Before/after viewports: 320, 360, 390, 768, 1280 and 1440px; short-height and
+  keyboard cases; Ukrainian, Polish and English; both themes, reduced motion and
+  low-power fallback. Primary controls should not need horizontal page scrolling.
+- At reference phone size 390x844, Today/Food/chat should expose their primary
+  action without scrolling past a decorative intro. Measure scroll/click budgets
+  on actual screens, not the number of CSS lines removed.
+- Controls, labels, focus, sheets, toasts, bottom navigation and camera controls
+  must not overlap. Design for at least 44px touch targets; preserve visible
+  validation and keyboard access. No font-size reduction as a layout workaround.
+- All saved mutations require backend confirmation and refresh/relogin evidence.
+  Network loss, auth expiry, 409 conflict and provider failure must allow recovery
+  without false success, repeated writes or loss of the user's draft.
+- Use existing analytics/telemetry to distinguish entry, attempted action and
+  confirmed completion. Do not log prompts, images or private health data.
+  Adoption and D1/D7 return require actual consented observations after release;
+  they cannot be declared improved by a local UI change or a unit test.
+- Run targeted tests per batch and the unchanged full `npm run quality`,
+  `npm run server:check`, `git diff --check` at handoff. Preserve bundle/SEO/security/
+  dependency/cycle/dead-code/architecture/contract audits and public/auth SEO rules.
+- Browser/device checks blocked by access remain BLOCKED, not passed by static
+  rendering or API tests. No use of production DBs for race/migration/failure
+  tests; provision isolated native instances only through a separately accepted step.
+- No commit, push, deployment, real Telegram/email send, billing enablement,
+  unapproved community rollout, new module, new UI kit, second store/runtime or
+  unrequested migration is authorized by this plan. No API keys enter tracked files.
+- Production acceptance follows owner publication of the exact code/env revision,
+  deployment fingerprint/CORS/PWA check and authorized live smoke. Local green
+  checks are not a statement that the already-deployed product has changed.
+
+### Approval Status And Current Checkpoint
+
+The owner approved the first package (shared shell + Today/Food/Assistant pilots).
+The local pilot now has five fixed primary destinations, a permission-scoped More
+sheet, compact daily focus and food entry, and a bounded chat transcript/composer.
+Existing backend data owners, permissions and deep links remain unchanged.
+
+On 2026-11-14 the pre-push pass found and fixed a real MUI responsive cascade bug:
+`py.md` overrode the mobile safe-area padding while the bar remained visible until
+`xl`. The shell now uses `pt` plus one explicit bottom reservation. Duplicate Home
+padding and Food spacers were removed. Actual rendered MUI CSS is regression-tested
+for the shared breakpoint, safe-area budget, themes and localized five-item bar.
+
+The owner explicitly deferred visual review until after push. This is a deferred
+acceptance gate, not a browser/device pass or permission already exercised to push.
+Do not propagate the pilot style to remaining pages before that visual checkpoint.
+
+Current evidence: [registration check](docs/REGISTRATION_CHECK_2026-11-14.md) and
+[release checkpoint](docs/RELEASE_CHECK_2026-11-14.md). Native Mongo/PostgreSQL QA,
+real camera/WebView/keyboard/PWA testing and production acceptance retain the
+separate boundaries stated above.
+
+Pre-Support local `npm run release:gate` passed on 2026-11-14: 236 files / 1645 tests,
+177 contracts, 19 SEO checks, lint without warnings, build, bundle/dependencies/
+security/cycles/dead-code/architecture and backend config (0 required failures).
+The local package is technically ready for owner push; visual acceptance remains
+deferred, and no production-ready claim for all pages is implied.
+
+### Technical Support Package (2026-11-14, Separately Requested)
+
+The owner supplied a dedicated end-to-end Support specification after the pilot
+checkpoint. This is explicit new scope, not unapproved propagation of the visual
+redesign or a replacement for Community. Profile now exposes UK/PL ticket creation,
+own history/thread and durable unread state. Admin Center has a separate Support
+tab for ADMIN/OWNER/legacy SUPER_ADMIN, with filters/search/counters/replies/status.
+
+Support uses the existing authenticated requestRemote/router/storage chain, separate
+ticket/message persistence in all three engines, transactional admin audits, bounded
+pagination, retry deduplication, deletion/anonymization and existing account export.
+No new production keys, client transport, store, runtime, uploads or polling loop.
+
+Current full local gate: 242 files / 1697 tests, lint without warnings, build and
+all canonical quality/config audits passed. Independent HTTP smoke through the
+real local server and temporary SQLite passed the user/admin/relogin/export path.
+Native Mongo/PostgreSQL and rendered mobile/browser acceptance remain unverified;
+no commit, push or deploy was performed. Full file/API/test/release boundaries:
+[Support implementation evidence](docs/SUPPORT_MODULE_2026-11-14.md).
+
+## Historical Verification Checkpoint (2026-08-22)
+
+This checkpoint records the August evidence only. Use the dated finishing-plan baseline and linked November ledgers for the current implementation decision. Do not treat local contract tests as proof of production readiness.
 
 ### Locally Proven
 

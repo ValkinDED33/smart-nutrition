@@ -1,7 +1,7 @@
-import { lazy, Suspense, useEffect } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 import { Outlet, Link, useLocation, useNavigate } from "react-router-dom";
 import { useDispatch, useSelector } from "react-redux";
-import { LogOut, Moon, Sun } from "lucide-react";
+import { LogOut, Moon, Sun, X } from "lucide-react";
 import {
   AppBar,
   Avatar,
@@ -11,6 +11,11 @@ import {
   Button,
   ButtonBase,
   Container,
+  Drawer,
+  List,
+  ListItemButton,
+  ListItemIcon,
+  ListItemText,
   IconButton,
   Paper,
   Stack,
@@ -53,6 +58,8 @@ import {
   desktopNavigationItems,
   getVisibleNavigationItems,
   mobileNavigationItems,
+  mobileMoreNavigationItems,
+  getActiveMobileNavigation,
 } from "@app/navigation/appNavigation";
 
 const GlobalAssistantLayer = lazy(() => import("@widgets/GlobalAssistantLayer"));
@@ -124,6 +131,7 @@ const Layout = () => {
   const logoutLabel = t("nav.logout");
   const profileActionCopy = getProfileCloudActionCopy(appLanguage);
   const languageProfileAction = useProfileCloudAction(profileActionCopy);
+  const [moreOpen, setMoreOpen] = useState(false);
 
   useEffect(() => {
     if (!location.hash) {
@@ -223,7 +231,8 @@ const Layout = () => {
   };
 
   const isLandingRoute = location.pathname === "/";
-  const hideGlobalAssistantLayer = shouldHideAssistantLayer(location.pathname);
+  const hideGlobalAssistantLayer = shouldHideAssistantLayer(location.pathname) || moreOpen ||
+    (location.pathname === "/coach" && new URLSearchParams(location.search).get("section") === "chat");
   const contentMaxWidth = isLandingRoute ? false : user ? "xl" : "sm";
   const landingTabs = getLandingNavigationItems(appLanguage);
   const canSeeWomenHealthNavigation =
@@ -242,14 +251,9 @@ const Layout = () => {
     user?.role,
     navigationContext
   );
+  const visibleMoreItems = getVisibleNavigationItems(mobileMoreNavigationItems, user?.role, navigationContext);
   const activeNavigationPath = `${location.pathname}${location.hash}`;
-  const activeMobileTab =
-    visibleMobileTabs.find((tab) =>
-      tab.value.includes("#")
-        ? activeNavigationPath === tab.value
-        : location.pathname.startsWith(tab.value)
-    )
-      ?.value ?? "/dashboard";
+  const activeMobileTab = moreOpen ? "more" : getActiveMobileNavigation(location.pathname);
 
   return (
     <Box
@@ -318,7 +322,7 @@ const Layout = () => {
                     height: { xs: 34, sm: 40 },
                     borderRadius: "14px",
                     background: BRAND_GRADIENT,
-                    display: "grid",
+                    display: { xs: "none", sm: "grid" },
                     placeItems: "center",
                     color: "#ffffff",
                     fontWeight: 900,
@@ -369,11 +373,12 @@ const Layout = () => {
             {user && (
               <Stack
                 component="nav"
+                data-desktop-navigation="true"
                 aria-label={t("navigation.primaryAria")}
                 direction="row"
                 spacing={0.5}
                 alignItems="center"
-                sx={{ display: { xs: "none", md: "flex" } }}
+                sx={{ display: { xs: "none", xl: "flex" } }}
               >
                 {visibleDesktopTabs.map((tab) => {
                   const selected = tab.value.includes("#")
@@ -478,8 +483,8 @@ const Layout = () => {
                       : t("navigation.switchToDark")
                   }
                   sx={{
-                    width: 40,
-                    height: 40,
+                    width: 44,
+                    height: 44,
                     color: isDarkMode ? "#e5eef7" : "#0f766e",
                     border: "1px solid",
                     borderColor: isDarkMode
@@ -502,10 +507,11 @@ const Layout = () => {
                 ariaLabel={t("navigation.languageAria")}
                 onChange={handleLanguageSelect}
                 disabled={languageProfileAction.saving}
+                sx={{ height: 44 }}
               />
 
               {user ? (
-                <Stack direction="row" spacing={1} alignItems="center">
+                <Stack direction="row" spacing={1} alignItems="center" sx={{ display: { xs: "none", sm: "flex" } }}>
                   <Box sx={{ display: { xs: "none", lg: "block" } }}>
                     <SyncStatusChip />
                   </Box>
@@ -528,30 +534,12 @@ const Layout = () => {
                       </Avatar>
                     </IconButton>
                   </Tooltip>
-                  <Tooltip title={logoutLabel}>
-                    <IconButton
-                      aria-label={logoutLabel}
-                      onClick={handleLogout}
-                      size="small"
-                      sx={{
-                        display: { xs: "inline-flex", sm: "none" },
-                        width: 38,
-                        height: 38,
-                        color: isDarkMode ? "#5eead4" : "#0f766e",
-                        border: isDarkMode
-                          ? "1px solid rgba(94, 234, 212, 0.28)"
-                          : "1px solid rgba(15, 118, 110, 0.24)",
-                      }}
-                    >
-                      <LogOut size={18} />
-                    </IconButton>
-                  </Tooltip>
                   <Button
                     onClick={handleLogout}
                     size="small"
                     variant="outlined"
                     sx={{
-                      display: { xs: "none", sm: "inline-flex" },
+                      display: { xs: "none", xl: "inline-flex" },
                       color: isDarkMode ? "#5eead4" : "#0f766e",
                       borderColor: isDarkMode
                         ? "rgba(94, 234, 212, 0.28)"
@@ -596,13 +584,14 @@ const Layout = () => {
 
       <Container
         component="main"
+        data-app-content="true"
         maxWidth={contentMaxWidth}
         disableGutters={isLandingRoute}
         sx={{
           px: isLandingRoute ? 0 : { xs: 1.25, sm: 3 },
-          py: isLandingRoute ? 0 : { xs: 1.15, md: 4 },
+          pt: isLandingRoute ? 0 : { xs: 1.15, md: 4 },
           pb: user
-            ? { xs: 16, md: 5 }
+            ? { xs: "calc(100px + env(safe-area-inset-bottom, 0px))", xl: 5 }
             : isLandingRoute
               ? 0
               : { xs: 3, md: 5 },
@@ -623,16 +612,17 @@ const Layout = () => {
       {user && (
         <Paper
           component="nav"
+          data-mobile-navigation="true"
           aria-label={t("navigation.mobileAria")}
           elevation={0}
           sx={{
-            display: { xs: "block", md: "none" },
+            display: { xs: "block", xl: "none" },
             position: "fixed",
             left: 12,
             right: 12,
             bottom: "max(12px, env(safe-area-inset-bottom, 0px))",
             zIndex: 1200,
-            borderRadius: 999,
+            borderRadius: 1,
             overflow: "hidden",
             border: NAV_SOFT_BORDER,
             backdropFilter: NAV_BACKDROP_FILTER,
@@ -645,22 +635,30 @@ const Layout = () => {
           }}
         >
           <BottomNavigation
+            data-mobile-navigation-actions="true"
             aria-label={t("navigation.mobilePrimaryAria")}
             showLabels
             value={activeMobileTab}
             onChange={(_, nextValue) => {
               if (typeof nextValue === "string") {
+                if (nextValue === "more") {
+                  setMoreOpen(true);
+                  return;
+                }
                 trackRuntimeEvent("mobile_navigation_selected", {
                   path: nextValue,
                 });
-                navigate(nextValue);
+                const item = mobileNavigationItems.find((tab) => tab.value === nextValue);
+                navigate(item?.target ?? nextValue);
               }
             }}
             sx={{
-              height: 68,
+              height: 64,
               bgcolor: "transparent",
               "& .MuiBottomNavigationAction-root": {
                 minWidth: 0,
+                minHeight: 48,
+                flex: "1 1 0",
               },
               "& .Mui-selected": {
                 color: "var(--sn-primary)",
@@ -675,6 +673,9 @@ const Layout = () => {
                   key={tab.value}
                   value={tab.value}
                   label={t(tab.labelKey)}
+                  aria-current={tab.value !== "more" && getActiveMobileNavigation(location.pathname) === tab.value ? "page" : undefined}
+                  aria-haspopup={tab.value === "more" ? "dialog" : undefined}
+                  aria-expanded={tab.value === "more" ? moreOpen : undefined}
                   icon={
                     Icon ? (
                       <Icon size={21} strokeWidth={2.2} aria-hidden="true" />
@@ -693,6 +694,65 @@ const Layout = () => {
           </BottomNavigation>
         </Paper>
       )}
+
+      {user ? (
+        <Drawer
+          anchor="bottom"
+          open={moreOpen}
+          onClose={() => setMoreOpen(false)}
+          slotProps={{
+            paper: {
+              role: "dialog",
+              "aria-modal": true,
+              "aria-labelledby": "mobile-more-heading",
+              sx: {
+                maxWidth: 560,
+                width: "100%",
+                mx: "auto",
+                borderRadius: "8px 8px 0 0",
+                maxHeight: "85dvh",
+                pb: "max(12px, env(safe-area-inset-bottom, 0px))",
+                bgcolor: "var(--sn-bg-app)",
+              },
+            },
+          }}
+        >
+          <Stack direction="row" alignItems="center" justifyContent="space-between" sx={{ px: 2, pt: 1 }}>
+            <Typography component="h2" id="mobile-more-heading" variant="h6" sx={{ fontWeight: 800 }}>
+              {t("navigation.more")}
+            </Typography>
+            <Tooltip title={t("navigation.closeMenu")}>
+              <IconButton aria-label={t("navigation.closeMenu")} onClick={() => setMoreOpen(false)} sx={{ width: 44, height: 44 }}>
+                <X size={20} aria-hidden="true" />
+              </IconButton>
+            </Tooltip>
+          </Stack>
+          <List component="nav" aria-label={t("navigation.mobileAria")}>
+            {visibleMoreItems.map((item) => {
+              const Icon = item.icon;
+              return (
+                <ListItemButton
+                  key={item.value}
+                  component={Link}
+                  to={item.target ?? item.value}
+                  selected={location.pathname === item.value}
+                  onClick={() => setMoreOpen(false)}
+                  sx={{ minHeight: 52, px: 2.5 }}
+                >
+                  <ListItemIcon sx={{ minWidth: 36, color: "var(--sn-accent)" }}>
+                    {Icon ? <Icon size={21} aria-hidden="true" /> : null}
+                  </ListItemIcon>
+                  <ListItemText primary={t(item.labelKey)} slotProps={{ primary: { sx: { overflowWrap: "anywhere", fontWeight: 600 } } }} />
+                </ListItemButton>
+              );
+            })}
+            <ListItemButton onClick={() => { setMoreOpen(false); void handleLogout(); }} sx={{ minHeight: 52, px: 2.5 }}>
+              <ListItemIcon sx={{ minWidth: 36 }}><LogOut size={21} aria-hidden="true" /></ListItemIcon>
+              <ListItemText primary={logoutLabel} />
+            </ListItemButton>
+          </List>
+        </Drawer>
+      ) : null}
 
       <ProfileLanguageAgent />
       <HabitReminderAgent />

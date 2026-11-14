@@ -32,6 +32,8 @@ import {
 import { createHealthController } from "./routes/health.routes.mjs";
 import { createPartnerController } from "./routes/partner.routes.mjs";
 import { createCommunityController } from "./routes/community.routes.mjs";
+import { createSupportController } from "./routes/support.routes.mjs";
+import { createSupportService } from "./services/supportService.mjs";
 import { createReminderController } from "./routes/reminder.routes.mjs";
 import { createTelegramController } from "./routes/telegram.routes.mjs";
 import { createAiService } from "./services/ai/ai.service.mjs";
@@ -126,6 +128,7 @@ const productLookupService = createProductLookupService({
 const authService = createAuthService({
   authRepository,
   communityRepository: storage.communityModeration,
+  supportRepository: storage.support,
   assistantMemoryRepository,
   stateRepository,
   emailService,
@@ -201,6 +204,7 @@ const {
   consumeAiRateLimit,
   consumeAuthRateLimit,
   consumeCommunityRateLimit,
+  consumeSupportRateLimit,
   isAiMutationRoute,
 } = createRateLimiters({
   redisCache,
@@ -305,6 +309,10 @@ const publicApiRouter = createApiRouter({
   authRouteScope: "public",
 });
 const apiRouter = createApiRouter({
+  supportController: createSupportController({
+    supportService: createSupportService({ supportRepository: storage.support }),
+    bodyLimitBytes: serverConfig.bodyLimitBytes,
+  }),
   authController,
   authRouteScope: "protected",
   accountController,
@@ -448,6 +456,12 @@ const routeRequest = async (request, response) => {
     }
 
     const communityLimit = auth ? await consumeCommunityRateLimit(auth.user.id, pathname, request.method) : null;
+    const supportLimit = auth ? await consumeSupportRateLimit(auth.user.id, pathname, request.method) : null;
+    if (supportLimit && !supportLimit.allowed) {
+      response.setHeader("Retry-After", String(Math.ceil((supportLimit.resetAt - Date.now()) / 1000)));
+      sendError(response, 429, "SUPPORT_RATE_LIMITED", "Too many support requests. Try again later.");
+      return;
+    }
     if (communityLimit && !communityLimit.allowed) {
       response.setHeader("Retry-After", String(Math.ceil((communityLimit.resetAt - Date.now()) / 1000)));
       sendError(response, 429, "COMMUNITY_RATE_LIMITED", "Too many community requests. Try again later.");

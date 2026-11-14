@@ -373,7 +373,7 @@ const RegisterPage = () => {
       z
         .object({
           name: z.string().trim().min(2, t("validation.nameMin")),
-          email: z.string().email(t("validation.invalidEmail")),
+          email: z.string().trim().email(t("validation.invalidEmail")),
           password: z
             .string()
             .min(8, t("validation.passwordMin"))
@@ -751,6 +751,7 @@ const RegisterPage = () => {
       navigate("/onboarding/choice");
     } catch (error) {
       if (error instanceof AuthApiError && error.code === "EMAIL_IN_USE") {
+        setRegistrationStep("email");
         setError("email", {
           type: "manual",
           message: t(availabilityTranslationKeys.emailInUse),
@@ -760,6 +761,7 @@ const RegisterPage = () => {
           state: "taken",
         });
       } else if (error instanceof AuthApiError && error.code === "NAME_IN_USE") {
+        setRegistrationStep("name");
         setError("name", {
           type: "manual",
           message: t(availabilityTranslationKeys.nameInUse),

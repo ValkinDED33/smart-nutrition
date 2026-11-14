@@ -59,6 +59,9 @@ export const canAccessAdminCenter = (role: UserRole | null | undefined) =>
   role === "NUTRITIONIST" ||
   hasUserRoleAtLeast(role, "MODERATOR");
 
+export const canManageSupport = (role: UserRole | null | undefined) =>
+  role === "ADMIN" || isOwnerRole(role);
+
 export const canModerateCommunity = (role: UserRole | null | undefined) =>
   role === "NUTRITIONIST" || hasUserRoleAtLeast(role, "MODERATOR");
 

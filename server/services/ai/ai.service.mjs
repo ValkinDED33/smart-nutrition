@@ -1,6 +1,7 @@
 import { AssistantApiError, createId } from "../../lib/domain.mjs";
 import { callAiProvider } from "./providers/index.mjs";
-import { normalizeText } from "./ai.shared.mjs";
+import { getProviderRuntime, isTechnicalProviderFailure, normalizeText, resolveAssistantSensitivity } from "./ai.shared.mjs";
+import { configuredAssistantProviders, getProviderProfile, resolveAssistantProviders } from "../../lib/aiProviderRegistry.mjs";
 import { assistantProfileMemoryView, loadCanonicalAssistantProfile, normalizeAssistantOnboardingContext, personalizedAssistantFollowUps, withCanonicalAssistantProfile } from "./assistantProfileContext.mjs";
 
 const assistantFollowUps = {
@@ -745,91 +746,13 @@ const normalizeContext = (payload, currentUser) => {
   };
 };
 
-const inferProviderIdFromBaseUrl = (baseUrl) => {
-  const normalizedBaseUrl = String(baseUrl ?? "").toLowerCase();
-
-  if (normalizedBaseUrl.includes("openrouter.ai")) {
-    return "openrouter";
-  }
-
-  if (normalizedBaseUrl.includes("api.groq.com")) {
-    return "groq";
-  }
-
-  if (normalizedBaseUrl.includes("generativelanguage.googleapis.com")) {
-    return "google";
-  }
-
-  if (normalizedBaseUrl.includes("api.openai.com")) {
-    return "openai";
-  }
-
-  return "custom";
-};
-
-const getProviderLabel = (providerId) => {
-  if (providerId === "openrouter") {
-    return "OpenRouter";
-  }
-
-  if (providerId === "groq") {
-    return "Groq";
-  }
-
-  if (providerId === "google") {
-    return "Google AI Studio";
-  }
-
-  if (providerId === "openai") {
-    return "OpenAI";
-  }
-
-  return "Custom OpenAI-compatible";
-};
-
-const buildConfiguredProviderList = (config) => {
-  if (Array.isArray(config.assistantProviders) && config.assistantProviders.length > 0) {
-    return config.assistantProviders;
-  }
-
-  if (!config.assistantRuntimeConfigured || !config.assistantApiKey || !config.assistantModel) {
-    return [];
-  }
-
-  const providerId = inferProviderIdFromBaseUrl(config.assistantBaseUrl);
-
-  return [
-    {
-      id: providerId,
-      label: getProviderLabel(providerId),
-      apiKey: config.assistantApiKey,
-      model: config.assistantModel,
-      baseUrl: config.assistantBaseUrl,
-      apiPath: config.assistantApiPath,
-      timeoutMs: config.assistantTimeoutMs,
-      temperature: config.assistantTemperature,
-      httpReferer: null,
-      title: providerId === "openrouter" ? "Smart Nutrition" : null,
-    },
-  ];
-};
-
-const createProviderState = () => ({
-  lastAttemptedAtMs: null,
-  lastSuccessAtMs: null,
-  lastFailureAtMs: null,
-  consecutiveFailures: 0,
-  lastError: null,
-  lastErrorCode: null,
-  lastErrorStatus: null,
-});
 
 const toIsoString = (value) => (value ? new Date(value).toISOString() : null);
 
 const formatProviderErrorForState = (error) => {
   if (error instanceof AssistantApiError) {
     return {
-      message: normalizeText(error.details?.providerMessage ?? error.message, {
+      message: normalizeText(error.message, {
         maxLength: 240,
         fallback: error.message,
       }),
@@ -874,23 +797,12 @@ export const createAiService = ({
   stateService = null,
   config,
 }) => {
-  const configuredProviders = buildConfiguredProviderList(config);
-  const providerRuntimeState = new Map(
-    configuredProviders.map((provider) => [provider.id, createProviderState()])
-  );
+  const configuredProviders = configuredAssistantProviders(config);
+  const textProviders = resolveAssistantProviders(configuredProviders);
+  const providerRuntime = getProviderRuntime(config);
+  const getProviderState = providerRuntime.stateFor;
   const retryCooldownMs = Math.max(Number(config.assistantRetryCooldownMs) || 0, 0);
   const aiGuard = getAiGuardConfig(config);
-  const debugLoggingEnabled = Boolean(config.aiDebugLogging);
-  const debugLog = (...args) => {
-    if (debugLoggingEnabled) {
-      console.log(...args);
-    }
-  };
-  const debugError = (...args) => {
-    if (debugLoggingEnabled) {
-      console.error(...args);
-    }
-  };
 
   const getHistoryLimit = (limit) =>
     Math.min(
@@ -898,53 +810,6 @@ export const createAiService = ({
       config.assistantMemoryMessageLimit
     );
 
-  const getProviderState = (providerId) => {
-    if (!providerRuntimeState.has(providerId)) {
-      providerRuntimeState.set(providerId, createProviderState());
-    }
-
-    return providerRuntimeState.get(providerId);
-  };
-
-  const markProviderAttempt = (provider) => {
-    const state = getProviderState(provider.id);
-    state.lastAttemptedAtMs = Date.now();
-  };
-
-  const markProviderSuccess = (provider) => {
-    const state = getProviderState(provider.id);
-    const now = Date.now();
-
-    state.lastAttemptedAtMs = now;
-    state.lastSuccessAtMs = now;
-    state.consecutiveFailures = 0;
-    state.lastError = null;
-    state.lastErrorCode = null;
-    state.lastErrorStatus = null;
-  };
-
-  const markProviderFailure = (provider, error) => {
-    const state = getProviderState(provider.id);
-    const now = Date.now();
-    const formattedError = formatProviderErrorForState(error);
-
-    state.lastAttemptedAtMs = now;
-    state.lastFailureAtMs = now;
-    state.consecutiveFailures += 1;
-    state.lastError = formattedError.message;
-    state.lastErrorCode = formattedError.code;
-    state.lastErrorStatus = formattedError.status;
-  };
-
-  const isProviderCoolingDown = (provider, now = Date.now()) => {
-    const state = getProviderState(provider.id);
-
-    if (!state.lastFailureAtMs || state.consecutiveFailures === 0 || retryCooldownMs <= 0) {
-      return false;
-    }
-
-    return state.lastFailureAtMs + retryCooldownMs > now;
-  };
 
   const calculateEstimatedCostUsd = (totalTokens) =>
     Number(((toNonNegativeInteger(totalTokens) / 1000) * aiGuard.estimatedUsdPer1kTokens).toFixed(6));
@@ -1173,30 +1038,17 @@ export const createAiService = ({
     }
   };
 
-  const getProviderAttemptOrder = () => {
-    const now = Date.now();
-    const readyProviders = [];
-    const coolingProviders = [];
-
-    configuredProviders.forEach((provider) => {
-      if (isProviderCoolingDown(provider, now)) {
-        coolingProviders.push(provider);
-      } else {
-        readyProviders.push(provider);
-      }
-    });
-
-    return [...readyProviders, ...coolingProviders];
-  };
 
   const getRuntimeStatus = () => ({
-    configured: configuredProviders.length > 0,
+    configured: textProviders.length > 0,
     providerCount: configuredProviders.length,
-    fallbackEnabled: configuredProviders.length > 1,
-    model: configuredProviders[0]?.model ?? null,
-    baseUrl: configuredProviders[0]?.baseUrl ?? null,
-    primaryProviderId: configuredProviders[0]?.id ?? null,
-    primaryProviderLabel: configuredProviders[0]?.label ?? null,
+    fallbackEnabled: textProviders.length > 1,
+    model: textProviders[0]?.model ?? null,
+    baseUrl: textProviders[0]?.baseUrl ?? null,
+    primaryProviderId: textProviders[0]?.id ?? null,
+    primaryProviderLabel: textProviders[0]?.label ?? null,
+    routes: { text: textProviders.map((provider) => provider.id),
+      vision: resolveAssistantProviders(configuredProviders, { capabilities: ["vision", "structured"] }).map((provider) => provider.id) },
     memoryMessageLimit: config.assistantMemoryMessageLimit,
     dataProvider: config.aiDataProvider ?? "primary",
     retryCooldownMs,
@@ -1222,7 +1074,8 @@ export const createAiService = ({
         model: provider.model,
         baseUrl: provider.baseUrl,
         priority: index + 1,
-        primary: index === 0,
+        primary: provider.id === textProviders[0]?.id,
+        capabilities: getProviderProfile(provider).capabilities,
         coolingDown: Boolean(coolingDownUntilMs && coolingDownUntilMs > Date.now()),
         coolingDownUntil: toIsoString(coolingDownUntilMs),
         lastAttemptedAt: toIsoString(state.lastAttemptedAtMs),
@@ -1238,14 +1091,10 @@ export const createAiService = ({
 
   const callRemoteAi = async ({ question, quickQuestionId, context, history }) => {
     const providerErrors = [];
+    const request = { capabilities: ["text"], dataSensitivity: context.dataSensitivity };
 
-    for (const provider of getProviderAttemptOrder()) {
-      markProviderAttempt(provider);
-      debugLog("AI REQUEST");
-      debugLog("Provider:", provider.label);
-      debugLog("Provider ID:", provider.id);
-      debugLog("Model:", provider.model);
-      debugLog("Base URL:", provider.baseUrl);
+    for (const provider of providerRuntime.resolve(request)) {
+      providerRuntime.attempt(provider, request);
 
       const controller = new AbortController();
       const timeoutId = setTimeout(() => controller.abort(), provider.timeoutMs);
@@ -1261,11 +1110,12 @@ export const createAiService = ({
         });
 
         clearTimeout(timeoutId);
-        markProviderSuccess(provider);
-        debugLog("AI provider success:", provider.label, provider.model);
+        providerRuntime.success(provider, request);
         return { text, provider };
       } catch (error) {
         clearTimeout(timeoutId);
+
+        const technicalFailure = isTechnicalProviderFailure(error);
 
         const resolvedError =
           error instanceof Error && error.name === "AbortError"
@@ -1292,23 +1142,9 @@ export const createAiService = ({
                   }
                 );
 
-        markProviderFailure(provider, resolvedError);
-        debugError("AI provider failed");
-        debugError("Provider:", provider.label);
-        debugError("Model:", provider.model);
-        debugError(
-          "Error:",
-          resolvedError instanceof AssistantApiError
-            ? resolvedError.details?.providerMessage ?? resolvedError.message
-            : resolvedError instanceof Error
-              ? resolvedError.message
-              : "Unknown error"
-        );
-        if (resolvedError instanceof AssistantApiError) {
-          debugError("Code:", resolvedError.code);
-          debugError("Status:", resolvedError.details?.status ?? "n/a");
-        }
+        providerRuntime.failure(provider, error, request);
         providerErrors.push(toProviderFailureSummary(provider, resolvedError));
+        if (!technicalFailure) throw resolvedError;
       }
     }
 
@@ -1317,6 +1153,7 @@ export const createAiService = ({
       "All configured assistant providers failed.",
       {
         providerErrors,
+        reason: providerErrors.length ? "providers_unavailable" : "no_eligible_provider",
       }
     );
   };
@@ -1438,6 +1275,8 @@ export const createAiService = ({
         config.assistantMemoryMessageLimit
       );
       const history = context.memory.historyCutoffAt ? storedHistory.filter((message) => Date.parse(message.createdAt) > Date.parse(context.memory.historyCutoffAt)) : storedHistory;
+      context.dataSensitivity = resolveAssistantSensitivity({ context: { ...context, dataSensitivity: payload?.context?.dataSensitivity },
+        profile: canonicalProfile, question, history });
       const promptTokens = estimatePromptTokens({
         question,
         quickQuestionId,

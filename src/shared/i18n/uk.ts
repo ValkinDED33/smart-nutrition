@@ -18,6 +18,9 @@ export const uk = {
   "auth.showPassword": "Показати пароль",
   "auth.hidePassword": "Сховати пароль",
   "auth.notVerified": "Підтвердіть email кнопкою в листі перед входом.",
+  "auth.confirmationRecoveryTitle": "Запросити лист підтвердження",
+  "auth.confirmationRecoveryBody": "Введіть email акаунта, щоб отримати нове посилання. Також перевірте папку зі спамом. Для входу потрібно підтвердити email.",
+  "auth.confirmationNotPending": "Для цього email немає незавершеного підтвердження. Перевірте адресу або поверніться до входу.",
   "auth.accountBanned": "Акаунт заблоковано адміністратором.",
   "auth.registrationNote":
     "Створіть акаунт і підтвердіть email кнопкою в листі. Далі помічник м'яко проведе коротке налаштування профілю.",

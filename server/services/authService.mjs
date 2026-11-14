@@ -29,6 +29,7 @@ export const createAuthService = ({
   brevoService = null,
   assistantMemoryRepository = null,
   communityRepository = null,
+  supportRepository = null,
   config,
   logger = console,
 }) => {
@@ -306,12 +307,18 @@ export const createAuthService = ({
     }
   };
 
-  const buildAuthResponse = async (user, accessToken, refreshToken = undefined) => ({
-    user: toPublicUser(user),
-    token: accessToken,
-    refreshToken,
-    snapshot: await stateRepository.getSnapshotByUserId(user.id, user),
-  });
+  const buildAuthResponse = async (user, accessToken, refreshToken = undefined) => {
+    const snapshot = await stateRepository.getSnapshotByUserId(user.id, user);
+    return {
+      user: toPublicUser({
+        ...user,
+        languagePreference: snapshot?.profile?.languagePreference ?? user.languagePreference,
+      }),
+      token: accessToken,
+      refreshToken,
+      snapshot,
+    };
+  };
   const getUserById = (userId) => authRepository.findUserById(userId);
 
   const buildPasswordResetResponse = () => ({
@@ -1183,6 +1190,14 @@ export const createAuthService = ({
 
     exportAccountData: async (currentUser) => {
       try {
+        let support;
+        if (supportRepository) {
+          const data = await supportRepository.exportForUser(currentUser.id);
+          if (!data || [data.tickets, data.messages].some((rows) => !Array.isArray(rows) || rows.length > 10000)) {
+            throw new AuthApiError("ACCOUNT_EXPORT_UNAVAILABLE", "A complete account export is temporarily unavailable.");
+          }
+          support = data;
+        }
         let community;
         if (communityRepository) {
           const data = await communityRepository.exportForUser(currentUser.id);
@@ -1207,7 +1222,7 @@ export const createAuthService = ({
           snapshot: await stateRepository.getSnapshotByUserId(currentUser.id, currentUser),
           ...(assistantMemoryRepository ? { assistantMemory: await assistantMemoryRepository.findByUserId(currentUser.id) } : {}),
           ...(typeof stateRepository.exportCompanionProgress === "function" ? { companionProgress: await stateRepository.exportCompanionProgress(currentUser.id) } : {}),
-          ...(community ? { community } : {}), backups: (await authRepository.listUserBackups?.(currentUser.id)) ?? [] };
+          ...(community ? { community } : {}), ...(support ? { support } : {}), backups: (await authRepository.listUserBackups?.(currentUser.id)) ?? [] };
       } catch (error) {
         if (error instanceof AuthApiError) throw error;
         logger.warn?.("[account-export] canonical export failed", { code: "ACCOUNT_EXPORT_UNAVAILABLE" });

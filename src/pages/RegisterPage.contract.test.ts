@@ -4,10 +4,11 @@ import { describe, expect, it } from "vitest";
 
 const readSource = (relativePath: string) =>
   readFileSync(resolve(process.cwd(), relativePath), "utf8");
+const registerPagePath = "src/pages/RegisterPage.tsx";
 
 describe("RegisterPage contract", () => {
   it("keeps password confirmation on the password step without early mismatch errors", () => {
-    const source = readSource("src/pages/RegisterPage.tsx");
+    const source = readSource(registerPagePath);
 
     expect(source).toContain('type RegistrationStep =');
     expect(source).toContain('"password"');
@@ -23,7 +24,7 @@ describe("RegisterPage contract", () => {
   });
 
   it("keeps the UI password policy aligned with the backend contract", () => {
-    const registerSource = readSource("src/pages/RegisterPage.tsx");
+    const registerSource = readSource(registerPagePath);
     const resetSource = readSource("src/pages/ResetPasswordPage.tsx");
     const domainSource = readSource("server/lib/domain.mjs");
 
@@ -38,5 +39,12 @@ describe("RegisterPage contract", () => {
 
     expect(domainSource).toContain("(?=.*[A-Z])(?=.*\\d).{8,10}");
     expect(domainSource).toContain("Password must be 8 to 10 characters");
+  });
+
+  it("returns to the affected field when final registration detects a concurrent duplicate", () => {
+    const source = readSource(registerPagePath);
+    expect(source).toMatch(/error\.code === "EMAIL_IN_USE"\) \{\s*setRegistrationStep\("email"\)/);
+    expect(source).toMatch(/error\.code === "NAME_IN_USE"\) \{\s*setRegistrationStep\("name"\)/);
+    expect(source).toContain('email: z.string().trim().email(');
   });
 });

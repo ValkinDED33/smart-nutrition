@@ -169,7 +169,7 @@ describe("photoAnalysisService", () => {
             {
               id: "google",
               apiKey: "test-key",
-              model: "gemini-test",
+              model: "gemini-3.8-flash",
               baseUrl: "https://generativelanguage.googleapis.com/v1beta/openai",
               timeoutMs: 1_000,
             },
@@ -195,7 +195,7 @@ describe("photoAnalysisService", () => {
     }
   });
 
-  it("tries the next real vision provider instead of returning a template when the first one fails", async () => {
+  it("tries the next real vision provider after a technical outage instead of returning a template", async () => {
     const originalFetch = globalThis.fetch;
     const calls = [];
 
@@ -203,8 +203,8 @@ describe("photoAnalysisService", () => {
       calls.push(String(url));
 
       if (calls.length === 1) {
-        return new Response(JSON.stringify({ error: "model does not support images" }), {
-          status: 400,
+        return new Response(JSON.stringify({ error: "provider temporarily unavailable" }), {
+          status: 503,
           headers: { "Content-Type": "application/json" },
         });
       }
@@ -264,7 +264,7 @@ describe("photoAnalysisService", () => {
             {
               id: "openrouter",
               apiKey: "openrouter-key",
-              model: "text-only-test",
+              model: "openrouter/free",
               baseUrl: "https://openrouter.ai/api/v1",
               apiPath: "/chat/completions",
               timeoutMs: 1_000,
@@ -280,7 +280,7 @@ describe("photoAnalysisService", () => {
             {
               id: "google",
               apiKey: "google-key",
-              model: "gemini-test",
+              model: "gemini-3.8-flash",
               baseUrl: "https://generativelanguage.googleapis.com/v1beta/openai",
               timeoutMs: 1_000,
             },
@@ -293,8 +293,8 @@ describe("photoAnalysisService", () => {
       );
 
       expect(calls).toHaveLength(2);
-      expect(calls[0]).toContain("openrouter.ai");
-      expect(calls[1]).toContain("generativelanguage.googleapis.com");
+      expect(calls[0]).toContain("generativelanguage.googleapis.com");
+      expect(calls[1]).toContain("openrouter.ai");
       expect(calls.join(" ")).not.toContain("groq.com");
       expect(result.items).toHaveLength(1);
       expect(result.recognitionStatus).toBe("needs_better_photo");

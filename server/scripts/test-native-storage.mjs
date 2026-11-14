@@ -12,6 +12,7 @@ import { createCommunityService } from "../services/communityService.mjs";
 import { createPlatformService } from "../services/platformService.mjs";
 import { createPlatformRepository } from "../repositories/platformRepository.mjs";
 import { createInitialProfileState } from "../lib/domain.mjs";
+import { createSupportService } from "../services/supportService.mjs";
 import { companionCatalog } from "../services/companionProgressPolicy.mjs";
 
 const fail = (code) => { const error = new Error(code); error.code = code; throw error; };
@@ -181,6 +182,25 @@ const runNativeStorageAcceptance = async (target) => {
     assert.equal((await first.companionProgress.find(a.id)).appearanceKind, paidAppearance.companionKind);
     assert.equal((await first.communityModeration.exportForUser(b.id)).messages.length, 12);
     await assert.rejects(async () => first.upsertCommunityState(a.id, { messages: [] }), { code: "COMMUNITY_UPGRADE_REQUIRED" });
+    step = "support-two-connections-and-concurrent-replies";
+    await first.updateUserRole({ userId: moderator.id, role: "ADMIN" });
+    const supportAdmin = { ...moderator, role: "ADMIN" };
+    const support = createSupportService({ supportRepository: first.support, logger: quiet });
+    const otherSupport = createSupportService({ supportRepository: second.support, logger: quiet });
+    const { ticket: supportTicket } = await support.create(a, { category: "bug", language: "uk", subject: "Synthetic native QA",
+      message: "Synthetic isolated support QA only.", clientRequestId: `native-support-${randomUUID()}` });
+    await Promise.all(Array.from({ length: 6 }, (_, index) => (index % 2 ? support : otherSupport).reply(supportAdmin, supportTicket.id, {
+      message: `Synthetic support reply ${index}`, clientRequestId: `native-support-reply-${index}`,
+    }, true)));
+    const supportThread = await otherSupport.get(a, supportTicket.id);
+    assert.equal(supportThread.messages.length, 7);
+    assert.equal(new Set(supportThread.messages.map((message) => message.sequence)).size, 7);
+    assert.equal(supportThread.ticket.unread, true);
+    await support.markRead(a, supportTicket.id, { sequence: supportThread.messages.at(-1).sequence });
+    assert.equal((await otherSupport.get(a, supportTicket.id)).ticket.unread, false);
+    await support.updateStatus(supportAdmin, supportTicket.id, { status: "closed" });
+    await assert.rejects(() => otherSupport.reply(a, supportTicket.id, { message: "Closed support ticket must reject this." }), { code: "SUPPORT_CLOSED" });
+    await first.updateUserRole({ userId: moderator.id, role: "MODERATOR" });
     step = "deletion-race-and-redaction";
     await Promise.allSettled([otherMemories.upsert({ userId: a.id, goals: ["racing deletion"] }), second.companionProgress.reconcile(a.id), first.deleteUser(a.id)]);
     assert.equal(await first.findUserById(a.id), null);
@@ -189,8 +209,11 @@ const runNativeStorageAcceptance = async (target) => {
     assert.equal(await second.companionProgress.reconcile(a.id), null);
     assert.deepEqual(await second.companionProgress.exportForUser(a.id), { progress: null, receipts: [] });
     assert.ok((await first.communityModeration.exportForUser(b.id)).messages.every((message) => message.senderId !== a.id || message.deleted && message.text === ""));
+    assert.equal(await second.support.ticket(supportTicket.id), null);
+    assert.deepEqual((await second.support.exportForUser(a.id)), { tickets: [], messages: [] });
     result = { provider: target.provider, passed: true, independentConnections: 2, concurrentMemoryWrites: 12, concurrentMessages: 12,
-      rollback: true, restart: true, forgetting: true, deletionRace: true, companionRewards: true, companionConcurrentPurchase: true, productionUsed: false };
+      rollback: true, restart: true, forgetting: true, deletionRace: true, companionRewards: true, companionConcurrentPurchase: true,
+      supportConcurrentReplies: 6, supportReadPersistence: true, supportDeletion: true, productionUsed: false };
   } catch (error) {
     const safe = new Error(`NATIVE_ACCEPTANCE_FAILED at ${step}`);
     safe.code = "NATIVE_ACCEPTANCE_FAILED"; safe.step = step; safe.driverCode = String(error.code ?? "ASSERTION_OR_STORAGE_FAILURE").slice(0, 60);

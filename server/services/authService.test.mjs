@@ -7,7 +7,7 @@ import {
 } from "../lib/domain.mjs";
 import { createAuthService } from "./authService.mjs";
 
-const createAuthServiceFixture = ({ configOverrides = {} } = {}) => {
+const createAuthServiceFixture = ({ configOverrides = {}, supportRepository = null } = {}) => {
   const authRepository = {
     findUserByEmail: vi.fn(),
     findUserById: vi.fn(),
@@ -92,6 +92,7 @@ const createAuthServiceFixture = ({ configOverrides = {} } = {}) => {
     service: createAuthService({
       authRepository,
       stateRepository,
+      supportRepository,
       emailService,
       brevoService,
       config,
@@ -1555,5 +1556,14 @@ describe("authService", () => {
     expect(result.user.email).toBe(currentUser.email);
     expect(result.snapshot).toEqual(snapshot);
     expect(result.backups).toEqual(backups);
+  });
+  it.each(["unavailable", "truncated"])("rejects an incomplete support export when %s", async (reason) => {
+    const supportRepository = { exportForUser: vi.fn(async () => {
+      if (reason === "unavailable") throw new Error("Private storage details must stay private");
+      return { tickets: [], messages: Array(10001).fill({}) };
+    }) };
+    const { service } = createAuthServiceFixture({ supportRepository });
+    await expect(service.exportAccountData({ id: "export-support-owner" })).rejects.toMatchObject({ code: "ACCOUNT_EXPORT_UNAVAILABLE" });
+    expect(supportRepository.exportForUser).toHaveBeenCalledWith("export-support-owner");
   });
 });

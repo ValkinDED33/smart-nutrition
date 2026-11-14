@@ -81,6 +81,19 @@ export const createRateLimiters = ({ redisCache, serverConfig, getClientAddress 
     }
   };
 
+  const supportCreateLimiter = createRateLimiter({ keyPrefix: "smart-nutrition-support-create", points: 5, duration: 60 });
+  const supportMessageLimiter = createRateLimiter({ keyPrefix: "smart-nutrition-support-write", points: 30, duration: 60 });
+  const consumeSupportRateLimit = async (userId, pathname, method) => {
+    if (!/^\/api\/(?:admin\/)?support\/tickets(?:\/|$)/.test(pathname) || !["POST", "PATCH"].includes(method)) return null;
+    const limiter = pathname === "/api/support/tickets" && method === "POST" ? supportCreateLimiter : supportMessageLimiter;
+    try {
+      const result = await limiter.consume(userId);
+      return { allowed: true, remaining: Math.max(result.remainingPoints, 0), resetAt: Date.now() + result.msBeforeNext };
+    } catch (result) {
+      return { allowed: false, remaining: 0, resetAt: Date.now() + Number(result?.msBeforeNext ?? 60_000) };
+    }
+  };
+
   const consumeRateLimit = async (request) => {
     const clientAddress = getClientAddress(request);
 
@@ -161,6 +174,7 @@ export const createRateLimiters = ({ redisCache, serverConfig, getClientAddress 
     consumeAiRateLimit,
     consumeAuthRateLimit,
     consumeCommunityRateLimit,
+    consumeSupportRateLimit,
     isAiMutationRoute,
   };
 };

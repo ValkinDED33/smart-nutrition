@@ -10,15 +10,16 @@
 ## Шаг 1: Создай `.env`
 
 Если у тебя чистый checkout, файла `.env` еще нет.
+Существующий `.env` не перезаписывай: ключи сохраняем без изменений.
 
 Windows:
 ```bash
-copy .env.example .env
+copy render.env.example .env
 ```
 
 macOS / Linux:
 ```bash
-cp .env.example .env
+cp render.env.example .env
 ```
 
 ## Шаг 2: Заполни базовые переменные
@@ -67,12 +68,12 @@ SMART_NUTRITION_ASSISTANT_API_KEY=
 SMART_NUTRITION_ASSISTANT_MODEL=
 ```
 
-Остальные поля можно оставить из `.env.example` по умолчанию:
+Остальные поля можно оставить из `render.env.example` по умолчанию:
 
 ```env
 SMART_NUTRITION_ASSISTANT_BASE_URL=https://api.openai.com/v1
 SMART_NUTRITION_ASSISTANT_API_PATH=/chat/completions
-SMART_NUTRITION_ASSISTANT_PROVIDER_ORDER=openrouter,groq,google
+SMART_NUTRITION_ASSISTANT_PROVIDER_ORDER=google,groq,nvidia,cloudflare,openrouter
 SMART_NUTRITION_ASSISTANT_TEMPERATURE=0.4
 SMART_NUTRITION_ASSISTANT_MEMORY_LIMIT=16
 SMART_NUTRITION_ASSISTANT_TIMEOUT_MS=20000
@@ -92,7 +93,7 @@ SMART_NUTRITION_ASSISTANT_BASE_URL=https://api.openai.com/v1
 ### OpenRouter
 ```env
 SMART_NUTRITION_ASSISTANT_API_KEY=sk-or-...
-SMART_NUTRITION_ASSISTANT_MODEL=openai/gpt-5.4-mini
+SMART_NUTRITION_ASSISTANT_MODEL=openrouter/free
 SMART_NUTRITION_ASSISTANT_PROVIDER=openrouter
 SMART_NUTRITION_ASSISTANT_BASE_URL=https://openrouter.ai/api/v1
 ```
@@ -100,39 +101,42 @@ SMART_NUTRITION_ASSISTANT_BASE_URL=https://openrouter.ai/api/v1
 ### Groq
 ```env
 SMART_NUTRITION_ASSISTANT_API_KEY=gsk_...
-SMART_NUTRITION_ASSISTANT_MODEL=llama-3.1-8b-instant
+SMART_NUTRITION_ASSISTANT_MODEL=openai/gpt-oss-120b
 SMART_NUTRITION_ASSISTANT_BASE_URL=https://api.groq.com/openai/v1
 ```
 
 ### Google AI Studio (OpenAI-compatible endpoint)
 ```env
 SMART_NUTRITION_ASSISTANT_API_KEY=AIza...
-SMART_NUTRITION_ASSISTANT_MODEL=gemini-2.5-flash
+SMART_NUTRITION_ASSISTANT_MODEL=gemini-3.8-flash
 SMART_NUTRITION_ASSISTANT_BASE_URL=https://generativelanguage.googleapis.com/v1beta/openai
 ```
 
-## Recommended priority for 3 providers
+## Capability-Aware Provider Priority
 
 If you want:
 
-- primary: OpenRouter
+- primary: Google AI Studio
 - secondary: Groq
-- tertiary: Gemini
+- last-resort: OpenRouter Free Router
+
+Optional NVIDIA (vision) and Cloudflare (text/vision) fit before OpenRouter.
+Their variables and sensitive-context restrictions are documented in
+[AI integration](AI_INTEGRATION_SETUP.md#3b-add-optional-nvidia--cloudflare-credentials).
 
 use:
 
 ```env
-SMART_NUTRITION_ASSISTANT_API_KEY=sk-or-...
-SMART_NUTRITION_ASSISTANT_MODEL=openai/gpt-5.4-mini
-SMART_NUTRITION_ASSISTANT_PROVIDER=openrouter
-SMART_NUTRITION_ASSISTANT_BASE_URL=https://openrouter.ai/api/v1
-SMART_NUTRITION_ASSISTANT_PROVIDER_ORDER=openrouter,groq,google
+SMART_NUTRITION_ASSISTANT_PROVIDER_ORDER=google,groq,nvidia,cloudflare,openrouter
 
-SMART_NUTRITION_GROQ_API_KEY=gsk_...
-SMART_NUTRITION_GROQ_MODEL=llama-3.3-70b-versatile
+SMART_NUTRITION_OPENROUTER_API_KEY=REUSE_EXISTING_OPENROUTER_KEY
+SMART_NUTRITION_OPENROUTER_MODEL=openrouter/free
 
-SMART_NUTRITION_GOOGLE_API_KEY=AIza...
-SMART_NUTRITION_GOOGLE_MODEL=gemini-2.5-flash
+SMART_NUTRITION_GROQ_API_KEY=REUSE_EXISTING_GROQ_KEY
+SMART_NUTRITION_GROQ_MODEL=openai/gpt-oss-120b
+
+SMART_NUTRITION_GOOGLE_API_KEY=REUSE_EXISTING_GOOGLE_KEY
+SMART_NUTRITION_GOOGLE_MODEL=gemini-3.8-flash
 ```
 
 ## Шаг 5: Перезапусти backend
@@ -150,12 +154,12 @@ docker compose up -d
 
 PowerShell:
 ```powershell
-Invoke-RestMethod https://smart-nutrition-sk5r.onrender.com/api/health | Select-Object -ExpandProperty ai
+Invoke-RestMethod https://smart-nutrition-sk5r.onrender.com/api/ai/status -WebSession $session
 ```
 
 `curl`:
 ```bash
-curl https://smart-nutrition-sk5r.onrender.com/api/health
+curl --cookie "$COOKIE_JAR" https://smart-nutrition-sk5r.onrender.com/api/ai/status
 ```
 
 Ожидаемый результат:

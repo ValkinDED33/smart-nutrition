@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useDispatch } from "react-redux";
-import { Link, useNavigate, useSearchParams } from "react-router-dom";
-import { Alert, Button, CircularProgress, Stack, Typography } from "@mui/material";
+import { Link, useLocation, useNavigate, useSearchParams } from "react-router-dom";
+import { Alert, Button, CircularProgress, Stack, TextField, Typography } from "@mui/material";
 import type { AppDispatch } from "../app/store";
 import { setCredentials } from "../features/auth/authSlice";
 import {
@@ -19,6 +19,7 @@ import { useProfileCloudAction } from "../features/profile/useProfileCloudAction
 import {
   AuthApiError,
   getAuthRuntimeInfo,
+  resendRegistrationVerification,
   verifyRegistration,
 } from "../shared/api/auth";
 import { writeAuthIdentityHint } from "@features/auth/authIdentity";
@@ -31,11 +32,19 @@ import { AuthSurface } from "@shared/ui";
 const VerifyEmailPage = () => {
   const dispatch = useDispatch<AppDispatch>();
   const navigate = useNavigate();
+  const location = useLocation();
   const [searchParams] = useSearchParams();
   const { t, appLanguage } = useLanguage();
   const [token] = useState(() => searchParams.get("token")?.trim() ?? "");
-  const [status, setStatus] = useState<"pending" | "success" | "error">("pending");
+  const [status, setStatus] = useState<"pending" | "success" | "error">(token ? "pending" : "error");
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [recoveryEmail, setRecoveryEmail] = useState(() => {
+    const email = (location.state as { email?: unknown } | null)?.email;
+    return typeof email === "string" ? email.trim() : "";
+  });
+  const [resending, setResending] = useState(false);
+  const [recoveryError, setRecoveryError] = useState<string | null>(null);
+  const [sentTarget, setSentTarget] = useState<string | null>(null);
   const verificationRequestRef = useRef<ReturnType<typeof verifyRegistration> | null>(null);
   const verificationContextRef = useRef({ appLanguage, t });
   const profileActionCopy = getProfileCloudActionCopy(appLanguage);
@@ -62,7 +71,6 @@ const VerifyEmailPage = () => {
       const { appLanguage, t } = verificationContextRef.current;
       if (!token) {
         setStatus("error");
-        setErrorMessage(t("auth.invalidConfirmationLink"));
         return;
       }
 
@@ -169,6 +177,34 @@ const VerifyEmailPage = () => {
     };
   }, [dispatch, navigate, token]);
 
+  const handleResend = async () => {
+    if (resending) return;
+    setResending(true);
+    setRecoveryError(null);
+    setSentTarget(null);
+
+    try {
+      const result = await resendRegistrationVerification({
+        email: recoveryEmail.trim().toLowerCase(),
+      });
+      setSentTarget(result.maskedTarget);
+    } catch (error) {
+      setRecoveryError(
+        error instanceof AuthApiError && error.code === "INVALID_VERIFICATION_LINK"
+          ? t("auth.confirmationNotPending")
+          : error instanceof AuthApiError && error.code === "TOO_MANY_ATTEMPTS"
+            ? t("error.tooManyAttempts")
+            : error instanceof AuthApiError && error.code === "ACCOUNT_BANNED"
+              ? t("auth.accountBanned")
+              : error instanceof AuthApiError && error.code === "REMOTE_API_UNAVAILABLE"
+                ? t("error.backendUnavailable")
+                : t("auth.deliveryUnavailable")
+      );
+    } finally {
+      setResending(false);
+    }
+  };
+
   return (
     <AuthSurface maxWidth={520} minHeight="70vh">
         <Stack spacing={2.5} alignItems="flex-start">
@@ -176,10 +212,10 @@ const VerifyEmailPage = () => {
             {t("brand.name")}
           </Typography>
           <Typography component="h1" variant="h4" sx={{ fontWeight: 900 }}>
-            {t("auth.verifyTitle")}
+            {t(status === "error" ? "auth.confirmationRecoveryTitle" : "auth.verifyTitle")}
           </Typography>
           <Typography color="text.secondary" sx={{ lineHeight: 1.7 }}>
-            {t("auth.verifyBody")}
+            {t(status === "error" ? "auth.confirmationRecoveryBody" : "auth.verifyBody")}
           </Typography>
 
           {status === "pending" && <CircularProgress size={28} />}
@@ -190,11 +226,51 @@ const VerifyEmailPage = () => {
           )}
           {status === "error" && (
             <>
-              <Alert severity="error" sx={{ width: "100%", borderRadius: 3 }}>
-                {errorMessage}
-              </Alert>
-              <Button component={Link} to="/register" variant="contained">
-                {t("auth.backToRegister")}
+              {errorMessage && (
+                <Alert severity="error" sx={{ width: "100%", borderRadius: 1 }}>
+                  {errorMessage}
+                </Alert>
+              )}
+              {recoveryError && <Alert severity="error">{recoveryError}</Alert>}
+              {sentTarget && (
+                <Alert severity="success" role="status">
+                  {t("auth.confirmationSent", { target: sentTarget })}
+                </Alert>
+              )}
+              <Stack
+                component="form"
+                spacing={2}
+                sx={{ width: "100%" }}
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  void handleResend();
+                }}
+              >
+                <TextField
+                  label={t("form.email")}
+                  type="email"
+                  autoComplete="email"
+                  required
+                  fullWidth
+                  value={recoveryEmail}
+                  disabled={resending}
+                  onChange={(event) => {
+                    setRecoveryEmail(event.target.value);
+                    setRecoveryError(null);
+                    setSentTarget(null);
+                  }}
+                />
+                <Button
+                  type="submit"
+                  variant="contained"
+                  disabled={resending || !recoveryEmail.trim()}
+                  startIcon={resending ? <CircularProgress size={18} color="inherit" /> : undefined}
+                >
+                  {t("auth.resend")}
+                </Button>
+              </Stack>
+              <Button component={Link} to="/login">
+                {t("auth.backToLogin")}
               </Button>
             </>
           )}

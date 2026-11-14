@@ -6,6 +6,7 @@ import {
   StateApiError,
 } from "../lib/domain.mjs";
 import { sendError } from "../lib/http.mjs";
+import { SupportApiError } from "../lib/support.mjs";
 
 const authErrorMessages = {
   ACCOUNT_BANNED: "This account cannot be used right now.",
@@ -172,6 +173,10 @@ const getPublicStateDetails = (code, details) => {
 };
 
 export const handleRouteError = (error, response) => {
+  if (error instanceof SupportApiError) {
+    sendError(response, error.status, error.code, "Support request could not be completed.");
+    return true;
+  }
   if (error instanceof AuthApiError) {
     const statusCode =
       error.code === "INVALID_PROFILE"

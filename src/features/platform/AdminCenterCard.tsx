@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 import { useSelector } from "react-redux";
 import {
   Alert,
@@ -35,6 +35,7 @@ import type { UserRole } from "@domain/user/types";
 import {
   type AssignableUserRole,
   canAccessAdminCenter,
+  canManageSupport,
   getAssignableRolesForActor,
   isProtectedOwnerRole,
   roleLabels as userRoleLabels,
@@ -57,8 +58,12 @@ import type { AIMasterBlueprintPattern } from "../../shared/ui";
 import { getNutrientLabel } from "@domain/meal/nutrients";
 import { EcosystemPulse } from "@features/assistant/EcosystemPulse";
 import { AdminReportsPanel } from "./AdminReportsPanel";
+import { LazyModuleBoundary, LoadingSkeleton } from "@shared/ui";
+import { getSupportCopy } from "@features/support/supportCopy";
 
-type AdminTab = "reports" | "queue" | "stats" | "users" | "audit" | "system";
+const AdminSupportPanel = lazy(() => import("@features/support/AdminSupportPanel").then((module) => ({ default: module.AdminSupportPanel })));
+
+type AdminTab = "reports" | "support" | "queue" | "stats" | "users" | "audit" | "system";
 
 const ADMIN_CENTER_TITLE = "Admin Center";
 const ANALYTICS_LABEL = "Analytics";
@@ -96,6 +101,7 @@ const adminCopy = {
       "Хмарні дані тимчасово недоступні, тому адмін-центр зараз не може підвантажити інформацію.",
     tabs: {
       reports: "Скарги",
+      support: "Підтримка",
       queue: "Модерація",
       stats: "Статистика",
       users: UK_USERS_LABEL,
@@ -175,6 +181,7 @@ const adminCopy = {
       "Dane w chmurze są chwilowo niedostępne, więc centrum administracyjne nie może teraz pobrać informacji.",
     tabs: {
       reports: PL_REPORTS_LABEL,
+      support: "Wsparcie",
       queue: "Moderacja",
       stats: "Statystyka",
       users: PL_USERS_LABEL,
@@ -255,6 +262,7 @@ const adminCopy = {
       "Cloud data is temporarily unavailable, so Admin Center cannot load information right now.",
     tabs: {
       reports: "Reports",
+      support: "Підтримка",
       queue: "Moderation",
       stats: "Stats",
       users: "Users",
@@ -362,6 +370,8 @@ const getAdminTabLabel = (
   tabId: AdminTab,
 ) => {
   switch (tabId) {
+    case "support":
+      return tabs.support;
     case "reports":
       return tabs.reports;
     case "queue":
@@ -429,6 +439,7 @@ const getVisibleAdminTabs = (access: AccessOverview | null): AdminTab[] => {
 
   return [
     access.permissions.reviewReports ? "reports" : null,
+    canManageSupport(access.role) ? "support" : null,
     access.permissions.reviewCatalog ? "queue" : null,
     access.permissions.manageSystem ? "stats" : null,
     access.permissions.manageModerators || access.permissions.manageAdmins
@@ -803,6 +814,15 @@ const AdminCenterContent = () => {
               />
             ))}
           </Tabs>
+        )}
+
+        {activeTab === "support" && canManageSupport(access?.role) && (
+          <LazyModuleBoundary resetKey="admin:support" errorTitle={getSupportCopy(appLanguage).title}
+            errorBody={getSupportCopy(appLanguage).unavailable} reloadLabel={getSupportCopy(appLanguage).refresh}>
+            <Suspense fallback={<LoadingSkeleton cards={1} bodyRows={3} />}>
+              <AdminSupportPanel key={`${currentUser.id}:${currentUser.role}`} ownerId={currentUser.id} language={appLanguage} />
+            </Suspense>
+          </LazyModuleBoundary>
         )}
 
         {activeTab === "stats" && access?.permissions.manageSystem && (

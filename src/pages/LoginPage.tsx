@@ -44,6 +44,7 @@ const LoginPage = () => {
   const [serverError, setServerError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [passwordVisible, setPasswordVisible] = useState(false);
+  const [unverifiedEmail, setUnverifiedEmail] = useState<string | null>(null);
   const identityHint = useMemo(() => readAuthIdentityHint(), []);
   const loginNotice =
     typeof (location.state as { notice?: unknown } | null)?.notice === "string"
@@ -53,7 +54,7 @@ const LoginPage = () => {
   const schema = useMemo(
     () =>
       z.object({
-        email: z.string().email(t("validation.invalidEmail")),
+        email: z.string().trim().email(t("validation.invalidEmail")),
         password: z.string().min(1, t("validation.passwordRequired")),
       }),
     [t]
@@ -74,6 +75,7 @@ const LoginPage = () => {
   const onSubmit = async (data: FormData) => {
     setSubmitting(true);
     setServerError(null);
+    setUnverifiedEmail(null);
 
     try {
       const { user, snapshot } = await loginApi(data.email, data.password);
@@ -105,6 +107,7 @@ const LoginPage = () => {
           setServerError(t("error.tooManyAttempts"));
         } else if (error.code === "REGISTRATION_NOT_VERIFIED") {
           setServerError(t("auth.notVerified"));
+          setUnverifiedEmail(data.email.trim().toLowerCase());
         } else if (error.code === "ACCOUNT_BANNED") {
           setServerError(t("auth.accountBanned"));
         } else if (error.code === "REMOTE_API_UNAVAILABLE") {
@@ -137,7 +140,19 @@ const LoginPage = () => {
 
           {serverError && (
             <Alert severity="error" sx={{ borderRadius: 3 }}>
-              {serverError}
+              <Stack spacing={1}>
+                <span>{serverError}</span>
+                {unverifiedEmail && (
+                  <Button
+                    component={Link}
+                    to="/verify-email"
+                    state={{ email: unverifiedEmail }}
+                    variant="outlined"
+                  >
+                    {t("auth.resend")}
+                  </Button>
+                )}
+              </Stack>
             </Alert>
           )}
           {loginNotice && (

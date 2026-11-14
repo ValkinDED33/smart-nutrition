@@ -34,7 +34,6 @@ import {
   SectionCard,
   SectionTabs,
 } from "@shared/ui";
-import { EcosystemPulse } from "@features/assistant/EcosystemPulse";
 import { getAssistantDisplayName } from "@features/assistant/assistantDisplayName";
 import {
   createFoodCommandFocusQuery,
@@ -150,6 +149,7 @@ const mealInputCopy = {
       recommendations: "Поради",
     },
     addTools: {
+      quick: "Швидко",
       search: "Пошук",
       favorites: "Обране",
       composer: "Конструктор",
@@ -192,6 +192,7 @@ const mealInputCopy = {
       recommendations: "Rekomendacje",
     },
     addTools: {
+      quick: "Szybko",
       search: "Szukaj",
       favorites: "Ulubione",
       composer: "Konstruktor",
@@ -234,6 +235,7 @@ const mealInputCopy = {
       recommendations: "Tips",
     },
     addTools: {
+      quick: "Quick add",
       search: "Search",
       favorites: "Favorites",
       composer: "Builder",
@@ -314,7 +316,7 @@ const getMealEntriesForType = (
 };
 
 type MealSection = MealWorkspaceSection;
-type AddTool = "search" | "favorites" | "composer" | "scanner";
+type AddTool = "quick" | "search" | "favorites" | "composer" | "scanner";
 
 const MealBuilderPage = () => {
   const [searchParams, setSearchParams] = useSearchParams();
@@ -342,7 +344,7 @@ const MealBuilderPage = () => {
     if (section === "scan") next.set("mode", "barcode");
     return next;
   });
-  const [activeAddTool, setActiveAddTool] = useState<AddTool>("search");
+  const [activeAddTool, setActiveAddTool] = useState<AddTool>("quick");
   const isDirectCaptureMode = isDirectMealCapture(activeSection, inputMode);
   const displayedMealType = commandFocus === "protein" && !searchParams.has("mealType") ? "lunch" : mealType;
   const displayedActiveSection =
@@ -432,6 +434,7 @@ const MealBuilderPage = () => {
     { id: "recommendations", label: copy.sections.recommendations },
   ];
   const addToolSections = [
+    { id: "quick", label: copy.addTools.quick },
     { id: "search", label: copy.addTools.search },
     { id: "favorites", label: copy.addTools.favorites },
     { id: "composer", label: copy.addTools.composer },
@@ -641,8 +644,7 @@ const MealBuilderPage = () => {
   return (
     <PageShell
       title={t("mealBuilder.title")}
-      subtitle={t("mealBuilder.subtitle")}
-      assistantHint={<EcosystemPulse focus="food" />}
+      workspace
       action={
         <Button
           variant="contained"
@@ -684,29 +686,18 @@ const MealBuilderPage = () => {
           onChange={(sectionId) => setActiveSection(sectionId as MealSection)}
           ariaLabel={copy.sectionsAriaLabel}
           stickyOnMobile
+          workspace
         />
       ) : null}
 
       {displayedActiveSection === "add" && !isDirectCaptureMode ? (
         <Stack spacing={{ xs: 1.25, md: 3 }} sx={{ minWidth: 0 }}>
-          <AIMasterBlueprintPanel
-            eyebrow="Smart Nutrition Food"
-            title={copy.advancedTitle}
-            description={copy.advancedSubtitle}
-            patterns={mealBlueprintPatterns}
-            assistantName={assistantDisplayName}
-            assistantVariant={assistant.companionKind}
-          />
-          <FoodCommandCenter
-            mealType={displayedMealType}
-            initialQuery={commandFocusQuery}
-            onOpenTarget={openFoodCommandTarget}
-          />
           <SectionTabs
             sections={addToolSections}
             activeSection={displayedActiveAddTool}
             onChange={(sectionId) => setActiveAddTool(sectionId as AddTool)}
             ariaLabel={copy.addToolsAriaLabel}
+            workspace
           />
           {mealTypeSelector}
 
@@ -728,6 +719,9 @@ const MealBuilderPage = () => {
       >
         <Stack spacing={3} sx={{ minWidth: 0 }}>
           <Stack spacing={2} sx={{ minWidth: 0 }}>
+            {displayedActiveAddTool === "quick" ? (
+              <FoodCommandCenter mealType={displayedMealType} initialQuery={commandFocusQuery} onOpenTarget={openFoodCommandTarget} />
+            ) : null}
             {displayedActiveAddTool === "search"
               ? renderLazyModule(copy.addTools.search, (
                   <ProductSearch key={`${displayedMealType}:${commandFocusQuery}`} mealType={displayedMealType} initialQuery={commandFocusQuery} />
@@ -804,6 +798,15 @@ const MealBuilderPage = () => {
       ) : null}
 
       {displayedActiveSection === "templates" ? (
+      <>
+      <AIMasterBlueprintPanel
+        eyebrow="Smart Nutrition Food"
+        title={copy.advancedTitle}
+        description={copy.advancedSubtitle}
+        patterns={mealBlueprintPatterns}
+        assistantName={assistantDisplayName}
+        assistantVariant={assistant.companionKind}
+      />
       <SectionCard
         title={copy.advancedTitle}
         description={copy.advancedSubtitle}
@@ -832,6 +835,7 @@ const MealBuilderPage = () => {
           </Stack>
         ))}
       </SectionCard>
+      </>
       ) : null}
 
       {displayedActiveSection === "recommendations" ? (
@@ -839,13 +843,6 @@ const MealBuilderPage = () => {
           <SmartRecommendations />
         ))
       ) : null}
-      <Box
-        aria-hidden="true"
-        sx={{
-          display: { xs: "block", md: "none" },
-          height: "calc(88px + env(safe-area-inset-bottom))",
-        }}
-      />
     </PageShell>
   );
 };

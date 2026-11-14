@@ -1,11 +1,30 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   assertPasswordPolicy,
   createInitialCommunityState,
   createInitialProfileState,
+  createSessionToken,
+  verifySessionToken,
   normalizeBloodPressureHistory,
   normalizeWomenHealthState,
 } from "./domain.mjs";
+
+describe("session token uniqueness", () => {
+  it("issues distinct valid tokens for the same user within one second", () => {
+    const now = Date.now();
+    const clock = vi.spyOn(Date, "now").mockReturnValue(now);
+    try {
+      const input = { userId: "registration-qa", expiresAt: now + 900_000, secret: "qa-secret", kind: "refresh" };
+      const first = createSessionToken(input);
+      const second = createSessionToken(input);
+      expect(first).not.toBe(second);
+      expect(verifySessionToken(first, input.secret)).toMatchObject({ userId: input.userId, kind: "refresh" });
+      expect(verifySessionToken(second, input.secret)).toEqual(verifySessionToken(first, input.secret));
+    } finally {
+      clock.mockRestore();
+    }
+  });
+});
 
 describe("domain profile defaults", () => {
   it("does not assign an assistant name before the user chooses one", () => {

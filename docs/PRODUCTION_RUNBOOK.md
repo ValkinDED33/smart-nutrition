@@ -101,8 +101,21 @@ SMART_NUTRITION_GROQ_API_KEY=
 SMART_NUTRITION_GROQ_MODEL=
 SMART_NUTRITION_GOOGLE_API_KEY=
 SMART_NUTRITION_GOOGLE_MODEL=
-SMART_NUTRITION_ASSISTANT_PROVIDER_ORDER=
+SMART_NUTRITION_ASSISTANT_PROVIDER_ORDER=google,groq,nvidia,cloudflare,openrouter
 ```
+
+With the existing matching provider keys, set the model values to
+`gemini-3.8-flash` (Google), `openai/gpt-oss-120b` (Groq), and `openrouter/free`
+(OpenRouter). Do not set a model for a missing key. Local `.env` changes do not
+update Render environment settings. See `AI_INTEGRATION_SETUP.md` for technical
+fallback conditions, vision/JSON limitations, and Free Tier quota/data-use caveats.
+Optional `SMART_NUTRITION_NVIDIA_API_KEY` enables the pinned vision fallback;
+Cloudflare requires `SMART_NUTRITION_CLOUDFLARE_API_TOKEN` and
+`SMART_NUTRITION_CLOUDFLARE_ACCOUNT_ID`. Model IDs are in `render.env.example`.
+Incomplete optional credentials do not block bootstrap. Review the
+`SMART_NUTRITION_ASSISTANT_SENSITIVE_PROVIDERS` policy before clinical use;
+dynamic OpenRouter free is never eligible for sensitive requests. See
+[routing verification](AI_CAPABILITY_ROUTING_2026-11-09.md) before release.
 
 Note: cookie env names are `SMART_NUTRITION_AUTH_COOKIE_SAME_SITE` and `SMART_NUTRITION_AUTH_COOKIE_SECURE`.
 

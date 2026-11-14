@@ -277,6 +277,8 @@ const REMOTE_STARTUP_HEALTH_TIMEOUT_MS = 2_000;
 const REMOTE_AUTH_REFRESH_TIMEOUT_MS = 12_000;
 const REMOTE_REQUEST_TIMEOUT_MS = 18_000;
 const REMOTE_LONG_REQUEST_TIMEOUT_MS = 45_000;
+// Both mail providers can take three 8s attempts plus retry backoff (50.4s).
+const REMOTE_EMAIL_REQUEST_TIMEOUT_MS = 60_000;
 const REQUEST_ID_HEADER = "X-Request-Id";
 const PUBLIC_FRONTEND_HOSTNAMES = new Set([
   "www.smart-nutrition.club",
@@ -1709,7 +1711,8 @@ export const remoteAuthProvider: AuthProvider = {
       {
         method: "POST",
         body: JSON.stringify(payload),
-      }
+      },
+      { timeoutMs: REMOTE_EMAIL_REQUEST_TIMEOUT_MS }
     ).catch((error) => {
       const authError = toAuthApiError(error);
       throw authError ?? error;
@@ -1763,7 +1766,8 @@ export const remoteAuthProvider: AuthProvider = {
         {
           method: "POST",
           body: JSON.stringify(payload),
-        }
+        },
+        { timeoutMs: REMOTE_EMAIL_REQUEST_TIMEOUT_MS }
       ).catch((error) => {
         const authError = toAuthApiError(error);
         throw authError ?? error;
@@ -1791,7 +1795,8 @@ export const remoteAuthProvider: AuthProvider = {
       {
         method: "POST",
         body: JSON.stringify({ email }),
-      }
+      },
+      { timeoutMs: REMOTE_EMAIL_REQUEST_TIMEOUT_MS }
     ).catch((error) => {
       const authError = toAuthApiError(error);
       throw authError ?? error;

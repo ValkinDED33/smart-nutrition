@@ -1,5 +1,6 @@
 import { MongoClient } from "mongodb";
 import { createMongoCommunityRepository } from "./communityMongo.mjs";
+import { createMongoSupportRepository } from "./supportMongo.mjs";
 import { createMongoAssistantMemoryStorage } from "./assistantMemoryMongo.mjs";
 import { createMongoCompanionProgress } from "./companionProgressMongo.mjs";
 import { projectCompanionAppearance, publicCompanionState } from "../services/companionProgressPolicy.mjs";
@@ -657,7 +658,7 @@ export const createMongoStorage = async (config) => {
     assistantMessages: database.collection("assistant_messages"),
     aiRequests: database.collection("aiRequests"),
   };
-  let communityModeration, community, assistantMemory, companionProgress;
+  let communityModeration, community, assistantMemory, companionProgress, support;
   try {
     await Promise.all([
       collections.users.createIndex({ id: 1 }, { unique: true }),
@@ -691,6 +692,7 @@ export const createMongoStorage = async (config) => {
       collections.aiRequests.createIndex({ route: 1, createdAt: -1 }),
     ]);
     communityModeration = await createMongoCommunityRepository({ client, database });
+    support = await createMongoSupportRepository({ client, database });
     community = config.communityV2Enabled ? communityModeration : undefined;
     assistantMemory = await createMongoAssistantMemoryStorage({ client, database });
     companionProgress = await createMongoCompanionProgress({ client, database, readSource: async (userId, session) => {
@@ -1177,6 +1179,7 @@ export const createMongoStorage = async (config) => {
 
     community,
     communityModeration,
+    support,
     assistantMemory,
     companionProgress,
 
@@ -1588,6 +1591,7 @@ export const createMongoStorage = async (config) => {
     deleteUser: async (userId) => {
       await communityModeration.eraseUserData(userId, async (session) => {
         const options = { session };
+        await support.eraseUserData(userId, session);
         const user = await collections.users.findOne({ id: userId }, options);
         await collections.users.deleteOne({ id: userId }, options);
         await collections.sessions.deleteMany({ userId }, options);

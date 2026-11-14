@@ -10,6 +10,50 @@ const publicFrontendOrigins = [
 ];
 
 describe("createServerConfig", () => {
+  it.each([
+    {}, { SMART_NUTRITION_NVIDIA_MODEL: "nvidia/nemotron-3.5-super-vl-120b-a12b" },
+    { SMART_NUTRITION_CLOUDFLARE_MODEL: "@cf/qwen/qwen3.8-27b" },
+    { SMART_NUTRITION_CLOUDFLARE_API_TOKEN: "fixture-token" },
+    { SMART_NUTRITION_CLOUDFLARE_ACCOUNT_ID: "a".repeat(32) },
+  ])("boots without complete optional AI credentials %j", (env) => {
+    const config = createServerConfig({ NODE_ENV: "test", SMART_NUTRITION_GOOGLE_API_KEY: "fixture-google", ...env });
+    expect(config.assistantProviderOrder).toEqual(["google"]);
+    expect(config.assistantRuntimeConfigured).toBe(true);
+    expect(config.assistantSensitiveProviders).toEqual(["google", "groq"]);
+  });
+
+  it("does not let incomplete optional credentials suppress the existing generic assistant pair", () => {
+    const config = createServerConfig({ NODE_ENV: "test", SMART_NUTRITION_ASSISTANT_API_KEY: "fixture-legacy",
+      SMART_NUTRITION_ASSISTANT_PROVIDER: "google", SMART_NUTRITION_CLOUDFLARE_API_TOKEN: "fixture-token" });
+    expect(config.assistantProviderOrder).toEqual(["google"]);
+  });
+
+  it.each(["nvidia", "cloudflare"])("does not send %s credentials to the legacy generic endpoint", (provider) => {
+    expect(() => createServerConfig({ NODE_ENV: "test", SMART_NUTRITION_ASSISTANT_PROVIDER: provider,
+      SMART_NUTRITION_ASSISTANT_API_KEY: "fixture-optional-token" })).toThrow(/require their dedicated credential variables/);
+  });
+
+  it("configures optional official endpoints with exact model defaults and existing secret-file loading", () => {
+    const directory = mkdtempSync(path.join(os.tmpdir(), "ai-provider-config-"));
+    try {
+      writeFileSync(path.join(directory, "SMART_NUTRITION_NVIDIA_API_KEY"), "fixture-nvidia");
+      const config = createServerConfig({ NODE_ENV: "test", SMART_NUTRITION_SECRET_FILE_DIR: directory,
+        SMART_NUTRITION_CLOUDFLARE_API_TOKEN: "fixture-token", SMART_NUTRITION_CLOUDFLARE_ACCOUNT_ID: "a".repeat(32) });
+      expect(config.assistantProviders).toMatchObject([
+        { id: "nvidia", model: "nvidia/nemotron-3.5-super-vl-120b-a12b", baseUrl: "https://integrate.api.nvidia.com/v1" },
+        { id: "cloudflare", model: "@cf/qwen/qwen3.8-27b", baseUrl: `https://api.cloudflare.com/client/v4/accounts/${"a".repeat(32)}/ai/v1` },
+      ]);
+    } finally { rmSync(directory, { recursive: true, force: true }); }
+  });
+
+  it.each([
+    { SMART_NUTRITION_NVIDIA_API_KEY: "fixture-token", SMART_NUTRITION_NVIDIA_MODEL: "unknown-model" },
+    { SMART_NUTRITION_CLOUDFLARE_API_TOKEN: "fixture-token", SMART_NUTRITION_CLOUDFLARE_ACCOUNT_ID: "a".repeat(32), SMART_NUTRITION_CLOUDFLARE_MODEL: "unknown-model" },
+    { SMART_NUTRITION_CLOUDFLARE_API_TOKEN: "fixture-token", SMART_NUTRITION_CLOUDFLARE_ACCOUNT_ID: "invalid/account" },
+  ])("rejects configured optional provider errors before any API call %j", (env) => {
+    expect(() => createServerConfig({ NODE_ENV: "test", ...env })).toThrow(/not registered|32-character hexadecimal/);
+  });
+
   it("keeps the unfinished community rollout opt-in", () => {
     expect(createServerConfig({ NODE_ENV: "test" }).communityV2Enabled).toBe(false);
     expect(createServerConfig({ NODE_ENV: "test", SMART_NUTRITION_COMMUNITY_V2_ENABLED: "true" }).communityV2Enabled).toBe(true);
@@ -363,20 +407,20 @@ describe("createServerConfig", () => {
     const config = createServerConfig({
       SMART_NUTRITION_JWT_SECRET: "x".repeat(40),
       SMART_NUTRITION_ASSISTANT_API_KEY: "primary-secret",
-      SMART_NUTRITION_ASSISTANT_MODEL: "llama-3.3-70b-versatile",
+      SMART_NUTRITION_ASSISTANT_MODEL: "openai/gpt-oss-120b",
       SMART_NUTRITION_ASSISTANT_PROVIDER: "groq",
       SMART_NUTRITION_ASSISTANT_BASE_URL: "https://api.groq.com/openai/v1/",
       SMART_NUTRITION_ASSISTANT_PROVIDER_ORDER: "openrouter, groq, google",
       SMART_NUTRITION_OPENROUTER_API_KEY: "router-secret",
-      SMART_NUTRITION_OPENROUTER_MODEL: "openai/gpt-5.4-mini",
+      SMART_NUTRITION_OPENROUTER_MODEL: "openrouter/free",
       SMART_NUTRITION_GOOGLE_API_KEY: "google-secret",
-      SMART_NUTRITION_GOOGLE_MODEL: "gemini-2.5-flash",
+      SMART_NUTRITION_GOOGLE_MODEL: "gemini-3.8-flash",
     });
 
     expect(config.assistantRuntimeConfigured).toBe(true);
     expect(config.assistantProviderOrder).toEqual(["openrouter", "groq", "google"]);
     expect(config.assistantPrimaryProviderId).toBe("openrouter");
-    expect(config.assistantModel).toBe("openai/gpt-5.4-mini");
+    expect(config.assistantModel).toBe("openrouter/free");
     expect(config.assistantProviders.map((provider) => provider.id)).toEqual([
       "openrouter",
       "groq",
@@ -402,7 +446,7 @@ describe("createServerConfig", () => {
       expect(config.assistantRuntimeConfigured).toBe(true);
       expect(config.assistantProviderOrder).toEqual(["groq"]);
       expect(config.assistantPrimaryProviderId).toBe("groq");
-      expect(config.assistantModel).toBe("llama-3.3-70b-versatile");
+      expect(config.assistantModel).toBe("openai/gpt-oss-120b");
       expect(config.warnings.join(" ")).toContain(
         "SMART_NUTRITION_GROQ_MODEL is not set"
       );
@@ -535,22 +579,34 @@ describe("createServerConfig", () => {
     }
   });
 
-  it("defaults multi-provider assistant fallback to OpenRouter, Groq, then Google", () => {
+  it("defaults multi-provider assistant fallback to Google, Groq, then OpenRouter", () => {
     const config = createServerConfig({
       SMART_NUTRITION_JWT_SECRET: "x".repeat(40),
       SMART_NUTRITION_ASSISTANT_API_KEY: "primary-secret",
-      SMART_NUTRITION_ASSISTANT_MODEL: "llama-3.3-70b-versatile",
+      SMART_NUTRITION_ASSISTANT_MODEL: "openai/gpt-oss-120b",
       SMART_NUTRITION_ASSISTANT_PROVIDER: "groq",
       SMART_NUTRITION_ASSISTANT_BASE_URL: "https://api.groq.com/openai/v1/",
       SMART_NUTRITION_OPENROUTER_API_KEY: "router-secret",
-      SMART_NUTRITION_OPENROUTER_MODEL: "openai/gpt-5.4-mini",
+      SMART_NUTRITION_OPENROUTER_MODEL: "openrouter/free",
       SMART_NUTRITION_GOOGLE_API_KEY: "google-secret",
-      SMART_NUTRITION_GOOGLE_MODEL: "gemini-2.5-flash",
+      SMART_NUTRITION_GOOGLE_MODEL: "gemini-3.8-flash",
     });
 
-    expect(config.assistantProviderOrder).toEqual(["openrouter", "groq", "google"]);
-    expect(config.assistantPrimaryProviderId).toBe("openrouter");
-    expect(config.assistantModel).toBe("openai/gpt-5.4-mini");
+    expect(config.assistantProviderOrder).toEqual(["google", "groq", "openrouter"]);
+    expect(config.assistantPrimaryProviderId).toBe("google");
+    expect(config.assistantModel).toBe("gemini-3.8-flash");
+  });
+
+  it("uses the free-tier model defaults with existing named keys, including production", () => {
+    for (const NODE_ENV of ["development", "production"]) {
+      const env = { NODE_ENV, SMART_NUTRITION_JWT_SECRET: "x".repeat(40), SMART_NUTRITION_GOOGLE_API_KEY: "fixture-google", SMART_NUTRITION_GROQ_API_KEY: "fixture-groq",
+        SMART_NUTRITION_OPENROUTER_API_KEY: "fixture-router", OPENAI_API_KEY: "unused-existing-key" };
+      const config = createServerConfig(env);
+      expect(config.assistantProviders.map(({ id, model }) => [id, model])).toEqual([
+        ["google", "gemini-3.8-flash"], ["groq", "openai/gpt-oss-120b"], ["openrouter", "openrouter/free"],
+      ]);
+      expect(config.assistantProviders.map(({ apiKey }) => apiKey)).toEqual([env.SMART_NUTRITION_GOOGLE_API_KEY, env.SMART_NUTRITION_GROQ_API_KEY, env.SMART_NUTRITION_OPENROUTER_API_KEY]);
+    }
   });
 
   it("accepts legacy provider priority hints with a warning", () => {
@@ -561,15 +617,15 @@ describe("createServerConfig", () => {
       SMART_NUTRITION_GROQ_MODEL: "llama-3.1-8b-instant",
       SMART_NUTRITION_GROQ_BASE_URL: "https://api.groq.com/openai/v1/",
       SMART_NUTRITION_OPENROUTER_API_KEY: "router-secret",
-      SMART_NUTRITION_OPENROUTER_MODEL: "openai/gpt-5.4-mini",
+      SMART_NUTRITION_OPENROUTER_MODEL: "openrouter/free",
       SMART_NUTRITION_GROQ_TIMEOUT_MS: "25000",
       SMART_NUTRITION_AI_TEMPERATURE: "0.5",
     });
 
     expect(config.assistantRuntimeConfigured).toBe(true);
     expect(config.assistantProviders.map((provider) => provider.id)).toEqual([
-      "openrouter",
       "groq",
+      "openrouter",
     ]);
     expect(config.warnings.join(" ")).toMatch(/Legacy SMART_NUTRITION_AI_PROVIDER/);
   });
@@ -578,7 +634,7 @@ describe("createServerConfig", () => {
     const config = createServerConfig({
       SMART_NUTRITION_JWT_SECRET: "x".repeat(40),
       SMART_NUTRITION_OPENROUTER_API_KEY: "sk-or-sk-or-v1-test",
-      SMART_NUTRITION_OPENROUTER_MODEL: "openai/gpt-5.4-mini",
+      SMART_NUTRITION_OPENROUTER_MODEL: "openrouter/free",
     });
 
     expect(config.assistantProviderOrder).toEqual(["openrouter"]);
