@@ -112,6 +112,7 @@ describe("Support interactive UI (in-memory DOM, not browser/device acceptance)"
   it("opens an existing ticket, acknowledges read messages and sends a user reply", async () => {
     const copy = getSupportCopy("uk"); vi.mocked(listMySupportTickets).mockResolvedValue({ items: [ticket], nextCursor: null });
     await render(<SupportCard ownerId="user-a" language="uk" />); await click(buttonContaining(ticket.subject));
+    expect(document.body.textContent).not.toContain(ticket.id);
     expect(getMySupportTicket).toHaveBeenCalledWith(ticket.id, undefined, expect.any(AbortSignal));
     expect(markSupportTicketRead).toHaveBeenCalledWith(ticket.id, 1, false, expect.any(AbortSignal));
     await input(copy.reply, "A new answer from the user."); await submit();
@@ -123,6 +124,7 @@ describe("Support interactive UI (in-memory DOM, not browser/device acceptance)"
     expect(document.body.textContent).toContain(copy.statuses.new);
     await click(buttonContaining(ticket.subject));
     expect(document.body.textContent).toContain(ticket.userEmail);
+    expect(document.body.textContent).toContain(`#${ticket.id}`);
     await input(copy.reply, "Odpowiedź zespołu wsparcia."); await submit();
     expect(sendAdminSupportMessage).toHaveBeenCalledWith(ticket.id, "Odpowiedź zespołu wsparcia.", expect.any(String), expect.any(AbortSignal));
     const dialog = document.querySelector('[role="dialog"]')!;

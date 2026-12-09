@@ -13,7 +13,7 @@ import {
   type OnboardingStepProps,
 } from "./types";
 
-export const OnboardingAgePage = ({ state, updateState }: OnboardingStepProps) => {
+export const OnboardingAgePage = ({ state, updateState, draftControl }: OnboardingStepProps) => {
   const navigate = useNavigate();
   const { t } = useLanguage();
   const [ageInput, setAgeInput] = useState(String(state.age));
@@ -25,6 +25,7 @@ export const OnboardingAgePage = ({ state, updateState }: OnboardingStepProps) =
     setAgeInput(safeValue);
 
     const parsedValue = parseOnboardingNumber(safeValue);
+    draftControl?.reportValidity("age", parsedValue !== null && parsedValue >= 10 && parsedValue <= 120);
     if (parsedValue !== null && parsedValue >= 10 && parsedValue <= 120) {
       updateState({ age: clampNumber(parsedValue, 10, 120) });
     }
@@ -47,6 +48,7 @@ export const OnboardingAgePage = ({ state, updateState }: OnboardingStepProps) =
             {t("onboarding.ageTitle")}
           </Typography>
           <TextField
+            label={t("onboarding.ageTitle")}
             autoFocus
             fullWidth
             type="text"

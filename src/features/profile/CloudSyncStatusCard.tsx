@@ -21,9 +21,12 @@ import {
 } from "../../shared/lib/syncMessaging";
 import { useLanguage } from "../../shared/language";
 import type { AppLanguage } from "../../shared/types/i18n";
+import { canAccessAdminCenter } from "@domain/user/roles";
 
 const syncStatusCopy = {
   uk: {
+    userTitle: "Збереження змін",
+    userSaved: "Збережено",
     title: "Статус хмарної синхронізації",
     subtitle:
       "Перевіряйте, чи останні зміни вже збережені в хмарі, і повторюйте синхронізацію одним натисканням.",
@@ -49,6 +52,8 @@ const syncStatusCopy = {
     unknownTime: "Ще не синхронізовано",
   },
   pl: {
+    userTitle: "Zapisywanie zmian",
+    userSaved: "Zapisano",
     title: "Status synchronizacji",
     subtitle:
       "Sprawdź, czy ostatnie zmiany są już zapisane w chmurze, i ponów synchronizację jednym kliknięciem.",
@@ -74,6 +79,8 @@ const syncStatusCopy = {
     unknownTime: "Jeszcze nie zsynchronizowano",
   },
   en: {
+    userTitle: "Saving changes",
+    userSaved: "Saved",
     title: "Cloud sync status",
     subtitle:
       "Check whether the latest changes are already saved in the cloud and retry sync with one tap.",
@@ -149,7 +156,7 @@ const formatSyncTime = (
   }).format(parsed);
 };
 
-export const CloudSyncStatusCard = () => {
+export const CloudSyncStatusCard = ({ diagnostics = false }: { diagnostics?: boolean }) => {
   const dispatch = useDispatch<AppDispatch>();
   const { user, syncStatus, syncError, lastSyncedAt, syncOutbox, cloudMeta } =
     useSelector((state: RootState) => state.auth);
@@ -161,6 +168,9 @@ export const CloudSyncStatusCard = () => {
   }
 
   const isSyncing = syncStatus === "syncing";
+  const showDiagnostics = diagnostics && canAccessAdminCenter(user.role);
+  const hasConfirmedSave = Boolean(lastSyncedAt && Number.isFinite(Date.parse(lastSyncedAt)));
+  const hasPendingChanges = syncOutbox.pendingChanges > 0;
   const hasConflict = Boolean(syncError?.includes("another device"));
   const translatedSyncError = translateSyncErrorMessage(syncError, appLanguage);
   const currentDeviceId = getRemoteDeviceId();
@@ -173,7 +183,7 @@ export const CloudSyncStatusCard = () => {
       ? copy.writerCurrent
       : writerOwnership === "other-device"
         ? `${copy.writerOther}${
-            formatRemoteDeviceSuffix(cloudMeta?.lastWriterDeviceId)
+            showDiagnostics && formatRemoteDeviceSuffix(cloudMeta?.lastWriterDeviceId)
               ? ` #${formatRemoteDeviceSuffix(cloudMeta?.lastWriterDeviceId)}`
               : ""
           }`
@@ -183,7 +193,8 @@ export const CloudSyncStatusCard = () => {
       ? copy.syncingStatus
       : syncStatus === "error"
         ? copy.errorStatus
-        : copy.syncedStatus;
+        : hasPendingChanges ? formatQueuedSyncMessage(syncOutbox.pendingChanges, appLanguage)
+          : hasConfirmedSave ? showDiagnostics ? copy.syncedStatus : copy.userSaved : copy.unknownTime;
 
   const handleRetry = () => {
     void dispatch(retryCloudSync());
@@ -210,7 +221,7 @@ export const CloudSyncStatusCard = () => {
       <Stack spacing={{ xs: 1.25, md: 2 }}>
         <Box>
           <Typography component="h2" variant="h6" sx={{ fontWeight: 800 }}>
-            {copy.title}
+            {showDiagnostics ? copy.title : copy.userTitle}
           </Typography>
           <Typography
             color="text.secondary"
@@ -233,10 +244,10 @@ export const CloudSyncStatusCard = () => {
             pb: { xs: 0.5, sm: 0 },
           }}
         >
-          <Chip label={copy.remoteMode} />
+          {showDiagnostics && <Chip label={copy.remoteMode} />}
           <Chip
             label={`${copy.statusLabel}: ${statusText}`}
-            color={syncStatus === "error" ? "warning" : "success"}
+            color={syncStatus === "error" || hasPendingChanges ? "warning" : hasConfirmedSave ? "success" : "default"}
             variant={syncStatus === "syncing" ? "filled" : "outlined"}
           />
           <Chip
@@ -259,7 +270,7 @@ export const CloudSyncStatusCard = () => {
         </Stack>
 
         <Alert
-          severity={syncStatus === "error" ? "warning" : "success"}
+          severity={syncStatus === "error" || hasPendingChanges ? "warning" : hasConfirmedSave ? "success" : "info"}
           sx={{ borderRadius: 3 }}
         >
           {syncOutbox.pendingChanges > 0

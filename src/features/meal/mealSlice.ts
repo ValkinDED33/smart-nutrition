@@ -7,6 +7,7 @@ import type {
   MealType,
 } from "@domain/meal/types";
 import {
+  calculateMealTotalNutrients,
   createEmptyNutrients,
   getNutrientValue,
   nutrientKeys,
@@ -248,24 +249,7 @@ const createMealEntry = ({
   eatenAt: eatenAt ?? new Date().toISOString(),
 });
 
-export const calculateMealTotalNutrients = (items: MealEntry[]): Nutrients => {
-  const totals = createEmptyNutrients();
-
-  items.forEach((item) => {
-    const factor = item.quantity / 100;
-    const n = item.product.nutrients;
-
-    nutrientKeys.forEach((key) => {
-      setNutrientValue(
-        totals,
-        key,
-        getNutrientValue(totals, key) + getNutrientValue(n, key) * factor
-      );
-    });
-  });
-
-  return totals;
-};
+export { calculateMealTotalNutrients };
 
 export const createInitialMealState = (): MealState => ({
   items: [],

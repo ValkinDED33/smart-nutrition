@@ -1,4 +1,7 @@
 import { recipes } from "@domain/meal/recipes";
+import { getRecipeDisplayText } from "@domain/meal/recipeDisplay";
+import { getProductDisplayName } from "@domain/products/productDisplay";
+import type { AppLanguage } from "@shared/types/i18n";
 import type { MealType } from "@domain/meal/types";
 import type { NutritionPreferences } from "@domain/profile/types";
 import { recipeMatchesPreferences } from "@domain/user/preferences";
@@ -11,6 +14,7 @@ export const getFridgeRecipeSuggestions = (
   items: FridgeItem[],
   mealType: MealType,
   preferences: NutritionPreferences,
+  language?: AppLanguage,
 ) => {
   const available = items.filter((item) =>
     Number.isFinite(item.quantity) && item.quantity > 0 &&
@@ -25,13 +29,14 @@ export const getFridgeRecipeSuggestions = (
     .flatMap((recipe) => {
       const missingIngredients = recipe.ingredients
         .filter(({ product }) => !ids.has(product.id) && !names.has(normalizeName(product.name)))
-        .map(({ product }) => product.name);
+        .map(({ product }) => language ? getProductDisplayName(product, language) : product.name);
       const matchedCount = recipe.ingredients.length - missingIngredients.length;
+      const text = language ? getRecipeDisplayText(recipe, language) : recipe;
       return matchedCount > 0 ? [{
         id: recipe.id,
         recipeId: recipe.id,
-        title: recipe.title,
-        description: recipe.description,
+        title: text.title,
+        description: text.description,
         missingIngredients,
         coverage: matchedCount / recipe.ingredients.length,
       }] : [];

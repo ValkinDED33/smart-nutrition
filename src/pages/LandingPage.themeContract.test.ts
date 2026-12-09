@@ -91,7 +91,7 @@ describe("LandingPage theme contract", () => {
     expect(source).not.toContain("companion platform");
     expect(source).not.toContain("ask companion");
     expect(source).toContain("AI assistant");
-    expect(source).toContain("with their assistant");
+    expect(source).not.toMatch(/socialProof|10[ ,]000\+/);
     expect(source).toContain("assistant platform");
     expect(source).toContain("ask the assistant");
   });
@@ -129,17 +129,17 @@ describe("LandingPage theme contract", () => {
     expect(source).not.toContain('variant="robot"');
     expect(source).toContain("Тут працює твій");
     expect(source).toContain("AI-працівник харчування і здоров'я");
-    expect(source).toContain("Це не сайт із AI-функцією");
+    expect(source).toContain("Ваш AI-помічник допомагає з їжею, водою, нагадуваннями й прогресом.");
     expect(source).toContain("Помічник на зміні");
     expect(source).toContain("Той самий працівник приймає фото, задачі, воду, ліки і тиск.");
     expect(source).toContain("Tu pracuje Twój");
     expect(source).toContain("AI pracownik żywienia i zdrowia");
-    expect(source).toContain("To nie strona z funkcją AI");
+    expect(source).toContain("Twój asystent AI pomaga z jedzeniem, wodą, przypomnieniami i postępami.");
     expect(source).toContain("Asystent na zmianie");
     expect(source).toContain("Your");
     expect(source).toContain("AI worker");
     expect(source).toContain("is already on duty");
-    expect(source).toContain("This is not a website with an AI feature");
+    expect(source).toContain("Your AI assistant helps with food, water, reminders, and progress.");
     expect(source).toContain("Assistant on duty");
   });
 

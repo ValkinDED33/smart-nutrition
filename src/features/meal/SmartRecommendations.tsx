@@ -18,6 +18,7 @@ import { useLanguage } from "../../shared/language";
 import type { AppLanguage } from "../../shared/types/i18n";
 import { addDays, getLocalDateKey } from "../../shared/lib/date";
 import { recipes } from "@domain/meal/recipes";
+import { getRecipeDisplayText } from "@domain/meal/recipeDisplay";
 import {
   productMatchesPreferences,
   recipeMatchesPreferences,
@@ -25,6 +26,7 @@ import {
 import { addMealEntriesToCloud } from "./mealCloudSync";
 import type { MealEntry } from "@domain/meal/types";
 import type { Product } from "@domain/products/types";
+import { getProductDisplayName } from "@domain/products/productDisplay";
 import type { NutritionPreferences } from "@domain/profile/types";
 import { calculateMacroTargets } from "@domain/profile/macroTargets";
 import { buildDailyContext } from "@domain/meal/dailyContext";
@@ -463,8 +465,8 @@ export const SmartRecommendations = () => {
     ],
   );
   const fridgeSuggestions = useMemo(
-    () => getFridgeRecipeSuggestions(fridgeItems, dailyContext.suggestedMealType, preferences),
-    [fridgeItems, dailyContext.suggestedMealType, preferences],
+    () => getFridgeRecipeSuggestions(fridgeItems, dailyContext.suggestedMealType, preferences, appLanguage),
+    [fridgeItems, dailyContext.suggestedMealType, preferences, appLanguage],
   );
   const useFridgeRecipe = nextStep?.id === "recipe" && fridgeSuggestions.length > 0;
   const nextStepHref = useFridgeRecipe
@@ -504,11 +506,11 @@ export const SmartRecommendations = () => {
     const weekCalories = dailyContext.week.averageCalories;
     const preferredProteinProducts = proteinProducts;
     const proteinFoods = preferredProteinProducts
-      .map((product) => product.name)
+      .map((product) => getProductDisplayName(product, appLanguage))
       .join(", ");
     const fiberFoods = fiberProducts
       .slice(0, 3)
-      .map((product) => product.name)
+      .map((product) => getProductDisplayName(product, appLanguage))
       .join(", ");
     const todayEntries = items.filter(
       (item) => getLocalDateKey(item.eatenAt) === todayKey,
@@ -550,7 +552,7 @@ export const SmartRecommendations = () => {
             ? copy.addAction(
                 actionQuantity,
                 primaryProteinProduct.unit,
-                primaryProteinProduct.name,
+                getProductDisplayName(primaryProteinProduct, appLanguage),
               )
             : undefined,
         actionProduct: primaryProteinProduct,
@@ -580,7 +582,7 @@ export const SmartRecommendations = () => {
             ? copy.addAction(
                 actionQuantity,
                 fiberProduct.unit,
-                fiberProduct.name,
+                getProductDisplayName(fiberProduct, appLanguage),
               )
             : undefined,
         actionProduct: fiberProduct,
@@ -606,12 +608,13 @@ export const SmartRecommendations = () => {
       )[0];
 
     if (canSuggestAddition && recipeCandidate && dailyContext.gaps.calories >= 250) {
+      const recipeTitle = getRecipeDisplayText(recipeCandidate, appLanguage).title;
       next.push({
         priority: nextStep?.id === "recipe" ? 105 : 88,
         tone: "info",
         title: copy.recipePromptTitle(recipeCandidate.calories),
-        detail: copy.recipePromptDetail(recipeCandidate.title),
-        actionLabel: copy.addRecipeAction(recipeCandidate.title),
+        detail: copy.recipePromptDetail(recipeTitle),
+        actionLabel: copy.addRecipeAction(recipeTitle),
         actionRecipe: recipeCandidate,
       });
     }
@@ -635,7 +638,7 @@ export const SmartRecommendations = () => {
         detail: copy.bulkPushDetail,
         actionLabel:
           denseSnack && actionQuantity
-            ? copy.addAction(actionQuantity, denseSnack.unit, denseSnack.name)
+            ? copy.addAction(actionQuantity, denseSnack.unit, getProductDisplayName(denseSnack, appLanguage))
             : undefined,
         actionProduct: denseSnack,
         actionQuantity,
@@ -699,6 +702,7 @@ export const SmartRecommendations = () => {
       .sort((left, right) => right.priority - left.priority)
       .slice(0, 4);
   }, [
+    appLanguage,
     copy,
     dailyContext,
     denseSnackProducts,

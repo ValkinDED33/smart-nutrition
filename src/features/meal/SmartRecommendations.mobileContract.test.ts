@@ -24,9 +24,9 @@ describe("SmartRecommendations mobile contract", () => {
     const planner = await readFile("src/features/fridge/FridgeRecipePlanner.tsx", "utf8");
     const recipes = await readFile("src/pages/RecipesPage.tsx", "utf8");
     expect(source).toContain('nextStep?.id === "recipe" && fridgeSuggestions.length > 0');
-    expect(source).toContain("getFridgeRecipeSuggestions(fridgeItems, dailyContext.suggestedMealType, preferences)");
+    expect(source).toContain("getFridgeRecipeSuggestions(fridgeItems, dailyContext.suggestedMealType, preferences, appLanguage)");
     expect(source).toContain("/recipes?section=fridge&mealType=${dailyContext.suggestedMealType}");
-    expect(planner).toContain("getFridgeRecipeSuggestions(fridgeItems, mealType, preferences)");
+    expect(planner).toContain("getFridgeRecipeSuggestions(fridgeItems, mealType, preferences, appLanguage)");
     expect(planner).toContain("recipeMatchesPreferences(recipe, preferences)");
     expect(planner).not.toContain("state.community.posts");
     expect(recipes).toContain('mealTypes.find((type) => type === searchParams.get("mealType"))');

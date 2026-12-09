@@ -101,10 +101,12 @@ describe("onboarding and profile flow contract", () => {
     expect(verifyEmailSource).not.toContain("replaceProfileState(sessionProfile)");
     expect(onboardingSource).toContain('path="choice"');
     expect(onboardingSource).toContain("OnboardingChoicePage");
-    expect(choiceSource).toContain("navigate(stepPaths.gender)");
+    expect(choiceSource).toContain('draftControl?.savedStep');
+    expect(choiceSource).toContain(': stepPaths.gender)');
     expect(choiceSource).toContain('data-onboarding-finish-later="backend-confirmed"');
     expect(choiceSource).toContain("useProfileCloudAction");
-    expect(choiceSource).toContain("profileAction.runProfileStateSave(nextProfile, completedAt)");
+    expect(choiceSource).toContain("profileAction.runProfileStateSave(nextProfile, completedAt,");
+    expect(choiceSource).toContain("), onboardingDraft: null }");
     expect(choiceSource).toContain("completeOnboarding();");
     expect(choiceSource).toContain("clearPreAuthOnboardingDraft();");
     expect(choiceSource).toContain("setAssistantCustomization");
@@ -229,7 +231,8 @@ describe("onboarding and profile flow contract", () => {
     expect(profileSource).toContain("profileEditorOpen && <ProfileForm />");
     expect(profileSource).toContain("setProfileEditorOpen");
     expect(profileSource).toContain("canAccessAdminCenter(user.role)");
-    expect(profileSource).toContain("canSeeOperationalDetails && <AdminCenterCard />");
-    expect(profileSource).toContain("canSeeOperationalDetails && <CloudSyncStatusCard />");
+    expect(profileSource).not.toContain("AdminCenterCard");
+    expect(profileSource).toContain("<CloudSyncStatusCard />");
+    expect(profileSource).toContain("<AccountDataCard />");
   });
 });

@@ -98,6 +98,7 @@ const partnerServiceSource = readSource("server/services/partnerService.mjs");
 const emailServiceSource = readSource("server/services/emailService.mjs");
 const homePageSource = readSource("src/pages/HomePage.tsx");
 const landingPageSource = readSource("src/pages/LandingPage.tsx");
+const telegramPublicPageSource = readSource("public/telegram-nutrition-assistant.html");
 const communitySliceSource = readSource("src/features/community/communitySlice.ts");
 const authCookiesSource = readSource("server/runtime/authCookies.mjs");
 const authRoutesSource = readSource("server/routes/auth.routes.mjs");
@@ -156,6 +157,8 @@ const productMicronutrientInsightsSource = readSource(
   "src/domain/products/productMicronutrientInsights.ts"
 );
 const profilePageSource = readSource("src/pages/ProfilePage.tsx");
+const profileSectionTabsSource = readSource("src/features/profile/ProfileSectionTabs.tsx");
+const profileSettingsDisclosureSource = readSource("src/features/profile/ProfileSettingsDisclosure.tsx");
 const profileFormSource = readSource("src/features/profile/ProfileForm.tsx");
 const progressPageSource = readSource("src/pages/ProgressPage.tsx");
 const progressOverviewCardSource = readSource(
@@ -234,6 +237,7 @@ const aiProviderRoutingTestSource = readSource("server/services/ai/providerRouti
 const aiCompatibleProviderSource = readSource("server/services/ai/providers/openaiCompatible.provider.mjs");
 const assistantApiSource = readSource("src/shared/api/assistant.ts");
 const aiCompanionPageSource = readSource("src/pages/AiCompanionPage.tsx");
+const assistantOperationsPanelSource = readSource("src/features/platform/AssistantOperationsPanel.tsx");
 const ecosystemPulseSource = readSource("src/features/assistant/EcosystemPulse.tsx");
 const companionProgressCardSource = readSource(
   "src/features/companion/CompanionProgressCard.tsx"
@@ -1053,8 +1057,9 @@ addCheck(
   "food logging uses one command center over canonical entry flows",
   mealBuilderPageSource.includes("<FoodCommandCenter") &&
     mealBuilderPageSource.includes("onOpenTarget={openFoodCommandTarget}") &&
-    mealBuilderPageSource.includes('target === "catalog"') &&
-    mealBuilderPageSource.includes('setActiveSection("templates")') &&
+    mealBuilderPageSource.includes('setActiveAddTool(target)') &&
+    mealBuilderPageSource.includes('displayedActiveAddTool === "catalog"') &&
+    mealBuilderPageSource.includes('<CatalogContributionCard compact />') &&
     foodCommandCenterSource.includes('data-food-command-target="photo"') &&
     foodCommandCenterSource.includes('data-food-command-target="barcode"') &&
     foodCommandCenterSource.includes('data-food-command-target="composer"') &&
@@ -1595,7 +1600,8 @@ addCheck(
   onboardingPageSource.includes("<OnboardingChoicePage {...stepProps} />") &&
     onboardingChoiceSource.includes('data-onboarding-finish-later="backend-confirmed"') &&
     onboardingChoiceSource.includes("useProfileCloudAction") &&
-    onboardingChoiceSource.includes("profileAction.runProfileStateSave(nextProfile, completedAt)") &&
+    onboardingChoiceSource.includes("profileAction.runProfileStateSave(nextProfile, completedAt,") &&
+    onboardingChoiceSource.includes("), onboardingDraft: null }") &&
     onboardingChoiceSource.includes("setAssistantCustomization") &&
     onboardingChoiceSource.includes("completeOnboarding();") &&
     onboardingChoiceSource.includes("clearPreAuthOnboardingDraft();") &&
@@ -1616,8 +1622,8 @@ addCheck(
 
 addCheck(
   "saved women-health context controls unfinished onboarding gender seed",
-  onboardingPageSource.includes("shouldUseProfileWomenHealth") &&
-    onboardingPageSource.includes('shouldUseProfileWomenHealth\n              ? "female"') &&
+  onboardingPageSource.includes('gender: women ? "female"') &&
+    onboardingPageSource.includes("normalizeOnboardingDraft(profile.onboardingDraft, userId)") &&
     onboardingPageSource.includes("hasWomenHealthContext(profile.womenHealth)") &&
     !onboardingPageSource.includes(
       '!onboardingCompleted && hasDraft ? draft.gender : user?.gender ?? "male"'
@@ -1651,9 +1657,21 @@ addCheck(
     ) &&
     profileCloudSyncSource.includes("const rebasedProfile = rebaseProfile(freshProfile)") &&
     profileCloudSyncSource.includes(
-      "const rebasedResult = await syncRemoteProfileWithUser(user, rebasedProfile)"
+      "await syncRemoteProfileWithUser(user, rebasedProfile)"
     ),
   "Quick weight check-ins must preserve backend-confirmed success while automatically replaying the same user intent on top of the latest cloud snapshot after a STATE_CONFLICT."
+);
+
+addCheck(
+  "unfinished onboarding uses a private owner-scoped canonical profile draft",
+  onboardingPageSource.includes('key={user.id} userId={user.id}') &&
+    !onboardingPageSource.includes("readPreAuthOnboardingDraft") &&
+    readSource("src/features/onboarding/model/useOnboardingDraft.ts").includes("useProfileCloudAction") &&
+    stateServiceSource.includes("normalizeOnboardingDraft(profile.onboardingDraft, user.id)") &&
+    readSource("server/storage/sqlite.mjs").includes("onboardingDraft: profile.onboardingDraft ?? null") &&
+    mongoStorageSource.includes("normalizeOnboardingDraft(record.onboardingDraft, user.id)") &&
+    postgresStorageSource.includes("normalizeOnboardingDraft(record.onboardingDraft, user.id)"),
+  "Draft answers must survive canonical profile normalization and stay scoped to the authenticated account; do not persist them in a global browser draft."
 );
 
 addCheck(
@@ -1971,7 +1989,7 @@ const polishedPolishSyncSources = [
 addCheck(
   "polish cloud account and sync UI uses polished native copy",
   polishedPolishSyncSources.includes("Synchronizacja z chmurą zakończona pomyślnie.") &&
-    polishedPolishSyncSources.includes("Błąd synchronizacji") &&
+    polishedPolishSyncSources.includes("Zmiany niezapisane") &&
     polishedPolishSyncSources.includes("Dane w chmurze zmieniły się na innym urządzeniu.") &&
     polishedPolishSyncSources.includes("Profil w chmurze") &&
     polishedPolishSyncSources.includes("Chroniona sesja") &&
@@ -2370,6 +2388,9 @@ addCheck(
 addCheck(
   "regular account settings hide operational backup and runtime details",
   accountDataCardSource.includes("canAccessAdminCenter(user?.role)") &&
+    accountDataCardSource.includes("operational && canAccessAdminCenter(user?.role)") &&
+    !profilePageSource.includes("AdminCenterCard") &&
+    adminCenterCardSource.includes("<AccountDataCard operational />") &&
     accountDataCardSource.includes("if (!canSeeOperationalDetails || !ownerId)") &&
     accountDataCardSource.includes("return undefined;") &&
     accountDataCardSource.includes("const backupsLoading = canSeeOperationalDetails && backups === null") &&
@@ -2466,12 +2487,15 @@ addCheck(
     appLayoutSource.includes('bottom: "max(12px, env(safe-area-inset-bottom, 0px))"') &&
     appLayoutSource.includes("visibleMobileTabs.map") &&
     appLayoutSource.includes("BottomNavigation") &&
-    appLayoutSource.includes('display: { xs: "block", xl: "none" }') &&
+    appLayoutSource.includes('const TABLET_NAVIGATION_MEDIA = "@media (min-width: 768px)"') &&
+    appLayoutSource.includes('[TABLET_NAVIGATION_MEDIA]: { display: "none" }') &&
     appLayoutSource.includes('height: 64,') &&
-    /pb:\s*user\s*\?\s*\{\s*xs:\s*"calc\(100px \+ env\(safe-area-inset-bottom, 0px\)\)",\s*xl:\s*5\s*\}/.test(appLayoutSource) &&
+    /pb:\s*hasAppNavigation\s*\?\s*"calc\(100px \+ env\(safe-area-inset-bottom, 0px\)\)"/.test(appLayoutSource) &&
+    appLayoutSource.includes('[TABLET_NAVIGATION_MEDIA]: { pb: 5 }') &&
+    appLayoutSource.includes('ml: "var(--sn-shell-navigation-width)"') &&
     !mealBuilderPageSource.includes('height: "calc(88px + env(safe-area-inset-bottom))"') &&
     !homePageSource.includes('pb: "calc(96px + env(safe-area-inset-bottom, 0px))"'),
-  "The shared shell must reserve safe-area space through the same xl breakpoint as the 64px navigation, without duplicate page spacers."
+  "The shared shell must reserve mobile safe-area space until the same 768px breakpoint that replaces the 64px bottom bar with side navigation, without duplicate page spacers."
 );
 
 addCheck(
@@ -2558,7 +2582,7 @@ addCheck(
 
 addCheck(
   "regular assistant settings hide AI provider diagnostics",
-  aiCompanionPageSource.includes("canAccessAdminCenter(user?.role)") &&
+  assistantOperationsPanelSource.includes("canAccessAdminCenter(user.role)") &&
     aiControllerSource.includes("canSeeAssistantDiagnostics") &&
     aiControllerSource.includes("toPublicRuntimeStatus") &&
     aiControllerSource.includes("providers: []") &&
@@ -2566,16 +2590,16 @@ addCheck(
     aiControllerSource.includes("baseUrl: null") &&
     aiControllerSource.includes("canSeeAssistantDiagnostics(auth?.user)") &&
     !aiControllerSource.includes("sendJson(response, 200, aiService.getRuntimeStatus())") &&
-    aiCompanionPageSource.includes("const canSeeAssistantOperations") &&
-    aiCompanionPageSource.includes(
-      "canSeeAssistantOperations ? copy.operationsTitle : copy.readinessTitle"
-    ) &&
+    !aiCompanionPageSource.includes("canSeeAssistantOperations") &&
+    !aiCompanionPageSource.includes("provider.model") &&
+    assistantOperationsPanelSource.includes("canAccessAdminCenter(user.role)") &&
+    assistantOperationsPanelSource.includes("provider.model") &&
+    adminCenterCardSource.includes("<AssistantOperationsPanel />") &&
     aiCompanionPageSource.includes("Assistant readiness") &&
     aiCompanionPageSource.includes("Gotowość asystenta") &&
     aiCompanionPageSource.includes("Готовність помічника") &&
-    aiCompanionPageSource.includes("Team diagnostics") &&
     aiCompanionPageSource.includes("Osobisty asystent") &&
-    aiCompanionPageSource.includes("Dostawcy AI") &&
+    assistantOperationsPanelSource.includes("Dostawcy AI") &&
     aiCompanionPageSource.includes("Uwaga na wodę") &&
     aiCompanionPageSource.includes("Особистий помічник") &&
     aiCompanionPageSource.includes("Помічник Smart Nutrition") &&
@@ -2659,18 +2683,37 @@ addCheck(
   "guest landing positions the assistant as an AI worker, not an AI feature",
   landingPageSource.includes("Тут працює твій") &&
     landingPageSource.includes("AI-працівник харчування і здоров'я") &&
-    landingPageSource.includes("Це не сайт із AI-функцією") &&
+    landingPageSource.includes("Ваш AI-помічник допомагає з їжею, водою, нагадуваннями й прогресом.") &&
     landingPageSource.includes("Помічник на зміні") &&
     landingPageSource.includes("Той самий працівник приймає фото, задачі, воду, ліки і тиск.") &&
     landingPageSource.includes("Tu pracuje Twój") &&
     landingPageSource.includes("AI pracownik żywienia i zdrowia") &&
-    landingPageSource.includes("To nie strona z funkcją AI") &&
+    landingPageSource.includes("Twój asystent AI pomaga z jedzeniem, wodą, przypomnieniami i postępami.") &&
     landingPageSource.includes("Asystent na zmianie") &&
     landingPageSource.includes("AI worker") &&
     landingPageSource.includes("is already on duty") &&
-    landingPageSource.includes("This is not a website with an AI feature") &&
+    landingPageSource.includes("Your AI assistant helps with food, water, reminders, and progress.") &&
     landingPageSource.includes("Assistant on duty"),
   "Public landing must make Smart Nutrition feel like entering an AI-worker space, not a generic app with one AI feature."
+);
+
+addCheck(
+  "guest landing explains reviewed food and confirmed saves without infrastructure jargon",
+  !/backend|fallback|cloud-sync|socialProof|10[ ,]000\+/i.test(`${landingPageSource}\n${telegramPublicPageSource}`) &&
+    telegramPublicPageSource.includes("only after confirmation") &&
+    telegramPublicPageSource.includes("when a save fails") &&
+    [
+      "Ви перевіряєте результат.",
+      "Sprawdzasz wynik.",
+      "You review the result.",
+      "повідомляє лише про підтверджене збереження",
+      "informuje tylko o potwierdzonym zapisie",
+      "only reports a save after confirmation",
+    ].every((text) => landingPageSource.includes(text)) &&
+    landingPageSource.includes("aria-label={copy.sliderShowLabel(slide.title)}") &&
+    landingPageSource.includes("Показати ${title}") &&
+    landingPageSource.includes("Pokaż ${title}"),
+  "Landing must describe user outcomes without invented user counts, preserve food review and confirmed-save boundaries in UK/PL/EN, and localize carousel names without removing aria-current or keyboard controls."
 );
 
 const localizedAssistantExperienceSources = [
@@ -2836,6 +2879,25 @@ addCheck(
     profilePageSource.includes('OWNER: "Właściciel"') &&
     profilePageSource.includes("getRoleLabel(appLanguage, user.role)"),
   "Regular profile chips must show user-role names in the active app language and not leak internal English role labels into Ukrainian or Polish surfaces."
+);
+
+addCheck(
+  "profile modules are selected on demand without duplicate reports or broken Telegram deep links",
+  profilePageSource.includes('id: "telegram"') &&
+    profilePageSource.includes('aliases: ["telegram-connect"]') &&
+    profilePageSource.includes('id: "support"') &&
+    profilePageSource.includes('key={user.id}') &&
+    profilePageSource.includes('to="/progress?section=body"') &&
+    profilePageSource.includes('to="/progress?section=trends"') &&
+    !/<WeightTrendCard|<MeasurementsCheckInCard|<BodyProgressPhotosCard|<BodyWeeklyReportCard|<DailyHistoryExplorer|<AIMasterBlueprintPanel/.test(profilePageSource) &&
+    profilePageSource.includes('"meal-overview", copy.mealOverview') &&
+    profileSectionTabsSource.includes("section.aliases?.includes(hashSectionId)") &&
+    profileSectionTabsSource.includes("selectedSection.content") &&
+    profileSectionTabsSource.includes('window.addEventListener("resize", revealActiveTab)') &&
+    profileSectionTabsSource.includes('window.removeEventListener("resize", revealActiveTab)') &&
+    profileSettingsDisclosureSource.includes("visited ? children : null") &&
+    profileSettingsDisclosureSource.includes("minHeight: 44"),
+  "Profile must mount Telegram/support only in their selected section, preserve old Telegram links and owner scoping, reuse canonical progress views, and defer accessible secondary settings until opened without discarding their visited content."
 );
 
 addCheck(

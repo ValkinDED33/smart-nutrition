@@ -74,6 +74,15 @@ const createController = (stateService) =>
   });
 
 describe("state controller meal mutation contracts", () => {
+  it("rejects a draft save from a changed account and strips the expected owner from profile data", async () => {
+    const profile = { onboardingDraft: null };
+    const stateService = { saveProfileState: vi.fn(), getProfileState: vi.fn(async () => profile), getSnapshotMeta: vi.fn(async () => null) };
+    const controller = createController(stateService);
+    await expect(controller.saveProfileState({ auth: { user: { id: "B" } }, request: createJsonRequest({ ...profile, expectedUserId: "A" }), response: new MemoryResponse() })).rejects.toMatchObject({ code: "FORBIDDEN" });
+    expect(stateService.saveProfileState).not.toHaveBeenCalled();
+    await controller.saveProfileState({ auth: { user: { id: "A" } }, request: createJsonRequest({ ...profile, expectedUserId: "A" }), response: new MemoryResponse() });
+    expect(stateService.saveProfileState).toHaveBeenCalledWith({ id: "A" }, profile, { source: "test" });
+  });
   it("guards reward actions against a changed cookie-session owner", async () => {
     const stateService = { reconcileCompanionProgress: vi.fn() };
     await expect(createController(stateService).reconcileCompanionProgress({

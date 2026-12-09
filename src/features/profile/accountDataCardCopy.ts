@@ -1,5 +1,7 @@
 export const accountCopy = {
   uk: {
+    operationsTitle: "Діагностика акаунта",
+    operationsSubtitle: "Стан зберігання та резервні копії поточного акаунта.",
     title: "Акаунт і дані",
     subtitle:
       "Експортуйте свої дані, перевіряйте, де вони зберігаються, і за потреби повністю видаляйте акаунт.",
@@ -65,6 +67,8 @@ export const accountCopy = {
     telegramCopySuccess: "Посилання Telegram скопійовано.",
   },
   pl: {
+    operationsTitle: "Diagnostyka konta",
+    operationsSubtitle: "Stan przechowywania i kopie zapasowe bieżącego konta.",
     title: "Konto i dane",
     subtitle:
       "Eksportuj swoje dane, sprawdzaj, gdzie są zapisane, i w razie potrzeby usuń konto całkowicie.",
@@ -130,6 +134,8 @@ export const accountCopy = {
     telegramCopySuccess: "Link Telegram skopiowany.",
   },
   en: {
+    operationsTitle: "Account diagnostics",
+    operationsSubtitle: "Storage status and backups for the current account.",
     title: "Account and data",
     subtitle:
       "Export your data, check where it is stored, and fully delete the account if needed.",

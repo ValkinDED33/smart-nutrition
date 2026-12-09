@@ -1,6 +1,7 @@
 import type { AnyAction } from "@reduxjs/toolkit";
 import { getSnapshotMetaFromSnapshot } from "@domain/appSnapshot";
 import type { RemoteSyncResult } from "@shared/api/auth";
+import type { RemoteProfileSaveScope } from "@shared/api/auth";
 import { pullRemoteAppSnapshot } from "@shared/api/auth";
 import {
   clearSyncOutbox,
@@ -24,11 +25,14 @@ export const isCloudStateConflict = (
 ) => !result.ok && result.code === "STATE_CONFLICT";
 
 export const recoverLatestCloudSnapshotAfterConflict = async (
-  dispatch: CloudConflictDispatch
+  dispatch: CloudConflictDispatch,
+  scope?: RemoteProfileSaveScope
 ) => {
+  scope?.assertCurrent();
   dispatch(markSyncStarted());
 
-  const snapshot = await pullRemoteAppSnapshot({ force: true });
+  const snapshot = await pullRemoteAppSnapshot({ force: true, ...(scope ? { scope } : {}) });
+  scope?.assertCurrent();
 
   if (!snapshot) {
     const message = "Cloud data changed on another device, but the latest cloud snapshot could not be loaded.";

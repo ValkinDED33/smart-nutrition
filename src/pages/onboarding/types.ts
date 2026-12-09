@@ -10,6 +10,7 @@ import type {
 } from "@domain/profile/types";
 import type { Gender, Goal } from "@domain/user/types";
 import { selectInputValue } from "@shared/lib/inputSelection";
+import type { useOnboardingDraft } from "@features/onboarding/model/useOnboardingDraft";
 
 export type PersonalityPreset =
   | "supportive"
@@ -55,6 +56,7 @@ export interface OnboardingState {
 }
 
 export interface OnboardingStepProps {
+  draftControl?: ReturnType<typeof useOnboardingDraft>;
   state: OnboardingState;
   updateState: (patch: Partial<OnboardingState>) => void;
 }

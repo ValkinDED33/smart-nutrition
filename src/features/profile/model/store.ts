@@ -1,4 +1,5 @@
 import { createSlice, type PayloadAction } from "@reduxjs/toolkit";
+import { normalizeOnboardingDraft } from "../../../../contracts/onboardingDraft.mjs";
 import type { Goal } from "@domain/user/types";
 import {
   createDefaultNutritionPreferences,
@@ -69,6 +70,7 @@ interface WeightHistoryItem {
 }
 
 export interface ProfileState {
+  onboardingDraft?: import("@domain/profile/types").OnboardingDraft | null;
   dailyCalories: number;
   goal: Goal;
   weightHistory: WeightHistoryItem[];
@@ -748,6 +750,7 @@ const normalizePartnerSharingState = (value: unknown): PartnerSharingState => {
 };
 
 const createInitialProfileState = (): ProfileState => ({
+  onboardingDraft: null,
   dailyCalories: 0,
   goal: "maintain",
   weightHistory: [],
@@ -783,6 +786,7 @@ export const normalizeProfileState = (value: unknown): ProfileState => {
 
   return {
     dailyCalories: toNumber(value.dailyCalories),
+    onboardingDraft: (value.assistant as { onboarding?: { completedAt?: unknown } } | undefined)?.onboarding?.completedAt ? null : normalizeOnboardingDraft(value.onboardingDraft),
     goal: isGoal(value.goal) ? value.goal : "maintain",
     weightHistory: normalizeWeightHistory(value.weightHistory),
     bloodPressureHistory: normalizeBloodPressureHistory(value.bloodPressureHistory),

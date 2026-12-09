@@ -1,7 +1,7 @@
-import { lazy, Suspense, useMemo, useState, type ReactNode } from "react";
-import { useSearchParams } from "react-router-dom";
+import { lazy, Suspense, useMemo, type ReactNode } from "react";
+import { Link as RouterLink, useSearchParams } from "react-router-dom";
 import { useSelector } from "react-redux";
-import { Camera, ChefHat, History, ScanBarcode, Search, Star } from "lucide-react";
+import { ArrowUpRight, ChefHat, Refrigerator, ScanBarcode } from "lucide-react";
 import {
   Box,
   Button,
@@ -26,20 +26,20 @@ import type { MealEntry, MealType } from "@domain/meal/types";
 import { useLanguage } from "../shared/language";
 import { getProductDisplayName } from "@domain/products/productDisplay";
 import type { AppLanguage } from "@shared/types/i18n";
-import Loader from "../shared/components/Loader/PacmanLoader";
 import {
-  AIMasterBlueprintPanel,
   LazyModuleBoundary,
+  LoadingSkeleton,
   PageShell,
   SectionCard,
   SectionTabs,
 } from "@shared/ui";
-import { getAssistantDisplayName } from "@features/assistant/assistantDisplayName";
 import {
   createFoodCommandFocusQuery,
   normalizeFoodCommandFocus,
   resolveMealWorkspaceSection,
+  resolveMealAddTool,
   isDirectMealCapture,
+  type MealAddTool,
   type MealWorkspaceSection,
 } from "@features/meal/foodCommandCenterModel";
 
@@ -79,19 +79,9 @@ const DailyMicronutrientsCard = lazy(() =>
     default: module.DailyMicronutrientsCard,
   }))
 );
-const FridgeRecipePlanner = lazy(() =>
-  import("../features/fridge/FridgeRecipePlanner").then((module) => ({
-    default: module.FridgeRecipePlanner,
-  }))
-);
 const CatalogContributionCard = lazy(() =>
   import("../features/platform/CatalogContributionCard").then((module) => ({
     default: module.CatalogContributionCard,
-  }))
-);
-const RecipeSection = lazy(() =>
-  import("../features/meal/RecipeSection").then((module) => ({
-    default: module.RecipeSection,
   }))
 );
 const TemplateVault = lazy(() =>
@@ -120,7 +110,6 @@ const COMMON_KCAL_KEY = "common.kcal";
 const SINGLE_COLUMN_GRID = "minmax(0, 1fr)";
 const MEAL_ADD_LAYOUT_GRID = `${SINGLE_COLUMN_GRID} minmax(300px, 340px)`;
 const MEAL_ADD_LAYOUT_GRID_WIDE = `${SINGLE_COLUMN_GRID} 360px`;
-const TEMPLATE_GRID_COLUMNS = `repeat(2, ${SINGLE_COLUMN_GRID})`;
 const COMPACT_RADIUS = 1;
 
 const normalizeMealInputMode = (value: string | null): MealInputMode =>
@@ -128,9 +117,8 @@ const normalizeMealInputMode = (value: string | null): MealInputMode =>
 
 const mealInputCopy = {
   uk: {
-    advancedTitle: "Додаткові інструменти",
-    advancedSubtitle:
-      "Шаблони, повтори, холодильник і рецепти залишаються нижче, коли потрібна точніша збірка.",
+    recipes: "Рецепти",
+    fridge: "Холодильник",
     scanAction: "Відкрити сканер",
     loadingModule: "Завантажуємо інструмент",
     moduleErrorTitle: "Інструмент не завантажився",
@@ -154,6 +142,7 @@ const mealInputCopy = {
       favorites: "Обране",
       composer: "Конструктор",
       scanner: "Сканер",
+      catalog: "Новий продукт",
     },
     modes: {
       photo: {
@@ -171,9 +160,8 @@ const mealInputCopy = {
     } satisfies Record<MealInputMode, { title: string; body: string }>,
   },
   pl: {
-    advancedTitle: "Dodatkowe narzędzia",
-    advancedSubtitle:
-      "Szablony, powtórki, lodówka i przepisy zostają niżej, gdy potrzeba dokładniejszego składania.",
+    recipes: "Przepisy",
+    fridge: "Lodówka",
     scanAction: "Otwórz skaner",
     loadingModule: "Ładujemy narzędzie",
     moduleErrorTitle: "Narzędzie się nie załadowało",
@@ -197,6 +185,7 @@ const mealInputCopy = {
       favorites: "Ulubione",
       composer: "Konstruktor",
       scanner: "Skaner",
+      catalog: "Nowy produkt",
     },
     modes: {
       photo: {
@@ -214,9 +203,8 @@ const mealInputCopy = {
     } satisfies Record<MealInputMode, { title: string; body: string }>,
   },
   en: {
-    advancedTitle: "Additional tools",
-    advancedSubtitle:
-      "Templates, repeats, fridge planning, and recipes stay below when you need a more precise setup.",
+    recipes: "Recipes",
+    fridge: "Fridge",
     scanAction: "Open scanner",
     loadingModule: "Loading tool",
     moduleErrorTitle: "Tool did not load",
@@ -240,6 +228,7 @@ const mealInputCopy = {
       favorites: "Favorites",
       composer: "Builder",
       scanner: "Scanner",
+      catalog: "New product",
     },
     modes: {
       photo: {
@@ -316,7 +305,7 @@ const getMealEntriesForType = (
 };
 
 type MealSection = MealWorkspaceSection;
-type AddTool = "quick" | "search" | "favorites" | "composer" | "scanner";
+type AddTool = MealAddTool;
 
 const MealBuilderPage = () => {
   const [searchParams, setSearchParams] = useSearchParams();
@@ -324,7 +313,6 @@ const MealBuilderPage = () => {
   const dailyCalories = useSelector(
     (state: RootState) => state.profile.dailyCalories
   );
-  const assistant = useSelector((state: RootState) => state.profile.assistant);
   const totals = useSelector(selectTodayMealTotalNutrients);
   const mealType = mealTypes.find((type) => type === searchParams.get("mealType")) ?? "breakfast";
   const setMealType = (value: MealType) => setSearchParams((current) => {
@@ -332,7 +320,6 @@ const MealBuilderPage = () => {
   });
   const { appLanguage, t } = useLanguage();
   const copy = getMealInputCopy(appLanguage);
-  const assistantDisplayName = getAssistantDisplayName(assistant.name, appLanguage);
   const inputMode = normalizeMealInputMode(searchParams.get("mode"));
   const commandFocus = normalizeFoodCommandFocus(searchParams.get("focus"));
   const commandFocusQuery = createFoodCommandFocusQuery(commandFocus) || (searchParams.get("suggestion") ?? "").trim().slice(0, 120);
@@ -341,16 +328,27 @@ const MealBuilderPage = () => {
   const setActiveSection = (section: MealSection) => setSearchParams((current) => {
     const next = new URLSearchParams(current);
     next.set("section", section); next.delete("focus");
+    next.set("mealType", displayedMealType);
     if (section === "scan") next.set("mode", "barcode");
+    else next.delete("mode");
     return next;
   });
-  const [activeAddTool, setActiveAddTool] = useState<AddTool>("quick");
+  const activeAddTool = resolveMealAddTool(searchParams);
   const isDirectCaptureMode = isDirectMealCapture(activeSection, inputMode);
   const displayedMealType = commandFocus === "protein" && !searchParams.has("mealType") ? "lunch" : mealType;
   const displayedActiveSection =
     commandFocus && !isDirectCaptureMode ? "add" : activeSection;
   const displayedActiveAddTool =
     commandFocus && !isDirectCaptureMode ? "search" : activeAddTool;
+  const setActiveAddTool = (tool: AddTool) => setSearchParams((current) => {
+    const next = new URLSearchParams(current);
+    next.set("section", "add");
+    next.set("mode", "search");
+    next.set("tool", tool);
+    next.set("mealType", displayedMealType);
+    next.delete("focus");
+    return next;
+  });
 
   const mealLabels: Record<MealType, string> = {
     breakfast: t("mealType.breakfast"),
@@ -387,6 +385,7 @@ const MealBuilderPage = () => {
     const nextParams = new URLSearchParams(searchParams);
     nextParams.set("mode", mode);
     nextParams.set("section", mode === "barcode" ? "scan" : "add");
+    nextParams.set("mealType", displayedMealType);
     nextParams.delete("focus");
     setSearchParams(nextParams);
   };
@@ -403,24 +402,15 @@ const MealBuilderPage = () => {
       return;
     }
 
-    if (target === "catalog") {
-      setActiveSection("templates");
-      return;
-    }
-
     if (target === "photo") {
       handleInputModeChange("photo");
       return;
     }
 
-    handleInputModeChange("search");
-    setActiveAddTool(
-      target === "composer" ? "composer" : target === "favorites" ? "favorites" : "search"
-    );
+    setActiveAddTool(target);
   };
 
   const openProductSearchFromScanner = () => {
-    handleInputModeChange("search");
     setActiveAddTool("search");
   };
 
@@ -439,56 +429,7 @@ const MealBuilderPage = () => {
     { id: "favorites", label: copy.addTools.favorites },
     { id: "composer", label: copy.addTools.composer },
     { id: "scanner", label: copy.addTools.scanner },
-  ];
-  const mealBlueprintPatterns = [
-    {
-      key: "search",
-      label: copy.modes.search.title,
-      description: copy.modes.search.body,
-      icon: Search,
-      accent: "#22d3ee",
-      onClick: () => openFoodCommandTarget("search"),
-    },
-    {
-      key: "photo",
-      label: copy.modes.photo.title,
-      description: copy.modes.photo.body,
-      icon: Camera,
-      accent: "#a78bfa",
-      onClick: () => openFoodCommandTarget("photo"),
-    },
-    {
-      key: "barcode",
-      label: copy.modes.barcode.title,
-      description: copy.modes.barcode.body,
-      icon: ScanBarcode,
-      accent: "#84cc16",
-      onClick: () => openFoodCommandTarget("barcode"),
-    },
-    {
-      key: "composer",
-      label: copy.addTools.composer,
-      description: copy.advancedSubtitle,
-      icon: ChefHat,
-      accent: "#f59e0b",
-      onClick: () => openFoodCommandTarget("composer"),
-    },
-    {
-      key: "saved",
-      label: copy.sections.saved,
-      description: copy.sections.templates,
-      icon: Star,
-      accent: "#fb7185",
-      onClick: () => setActiveSection("saved"),
-    },
-    {
-      key: "history",
-      label: copy.sections.history,
-      description: copy.sections.day,
-      icon: History,
-      accent: "#14b8a6",
-      onClick: () => setActiveSection("history"),
-    },
+    { id: "catalog", label: copy.addTools.catalog },
   ];
   const renderLazyModule = (title: string, children: ReactNode) => (
     <LazyModuleBoundary
@@ -500,14 +441,12 @@ const MealBuilderPage = () => {
     >
       <Suspense
         fallback={
-          <SectionCard>
-            <Stack spacing={1.25} alignItems="center" sx={{ py: 1.5 }}>
-              <Loader fullScreen={false} size={54} />
-              <Typography color="text.secondary" sx={{ fontWeight: 800 }}>
-                {copy.loadingModule}: {title}
-              </Typography>
-            </Stack>
-          </SectionCard>
+          <Stack spacing={1.25}>
+            <Typography color="text.secondary" role="status" sx={{ fontWeight: 800 }}>
+              {copy.loadingModule}: {title}
+            </Typography>
+            <LoadingSkeleton compact titleRows={0} bodyRows={2} ariaLabel={`${copy.loadingModule}: ${title}`} />
+          </Stack>
         }
       >
         {children}
@@ -737,6 +676,9 @@ const MealBuilderPage = () => {
                 <QuickMealComposer mealType={displayedMealType} />
               ))
             ) : null}
+            {displayedActiveAddTool === "catalog" ? (
+              renderLazyModule(copy.addTools.catalog, <CatalogContributionCard compact />)
+            ) : null}
             {displayedActiveAddTool === "scanner" ? (
               renderLazyModule(copy.addTools.scanner, (
                 <BarcodeScanner
@@ -798,44 +740,27 @@ const MealBuilderPage = () => {
       ) : null}
 
       {displayedActiveSection === "templates" ? (
-      <>
-      <AIMasterBlueprintPanel
-        eyebrow="Smart Nutrition Food"
-        title={copy.advancedTitle}
-        description={copy.advancedSubtitle}
-        patterns={mealBlueprintPatterns}
-        assistantName={assistantDisplayName}
-        assistantVariant={assistant.companionKind}
-      />
-      <SectionCard
-        title={copy.advancedTitle}
-        description={copy.advancedSubtitle}
-      >
-        {renderLazyModule(copy.sections.templates, (
-          <Stack spacing={2} sx={{ minWidth: 0 }}>
-            <Box
-              sx={{
-                display: "grid",
-                gridTemplateColumns: { xs: SINGLE_COLUMN_GRID, lg: TEMPLATE_GRID_COLUMNS },
-                gap: 2,
-                alignItems: "start",
-                minWidth: 0,
-              }}
-            >
-              <Stack spacing={2} sx={{ minWidth: 0 }}>
-                <YesterdayRepeater />
-                <TemplateVault mealType={displayedMealType} />
-                <CatalogContributionCard compact />
-              </Stack>
-              <Stack spacing={2} sx={{ minWidth: 0 }}>
-                <FridgeRecipePlanner mealType={displayedMealType} />
-                <RecipeSection mealType={displayedMealType} />
-              </Stack>
-            </Box>
+        <Stack spacing={2} sx={{ minWidth: 0 }}>
+          {mealTypeSelector}
+          <Stack direction="row" spacing={1} useFlexGap flexWrap="wrap">
+            <Button component={RouterLink} to={`/recipes?section=recipes&mealType=${displayedMealType}`}
+              startIcon={<ChefHat size={18} />} endIcon={<ArrowUpRight size={16} />}
+              sx={{ minHeight: 44 }}>
+              {copy.recipes}
+            </Button>
+            <Button component={RouterLink} to={`/recipes?section=fridge&mealType=${displayedMealType}`}
+              startIcon={<Refrigerator size={18} />} endIcon={<ArrowUpRight size={16} />}
+              sx={{ minHeight: 44 }}>
+              {copy.fridge}
+            </Button>
           </Stack>
-        ))}
-      </SectionCard>
-      </>
+          {renderLazyModule(copy.sections.templates, (
+            <Stack spacing={2} sx={{ minWidth: 0 }}>
+              <Box sx={{ maxWidth: { sm: 360 }, width: "100%" }}><YesterdayRepeater /></Box>
+              <TemplateVault mealType={displayedMealType} />
+            </Stack>
+          ))}
+        </Stack>
       ) : null}
 
       {displayedActiveSection === "recommendations" ? (

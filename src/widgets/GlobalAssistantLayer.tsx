@@ -837,11 +837,11 @@ export const GlobalAssistantLayer = () => {
         sx={{
           position: "fixed",
           right: isDenseMobileCompanion ? { xs: "auto", md: 24 } : { xs: 16, md: 24 },
-          left: isDenseMobileCompanion ? { xs: 14, md: "auto" } : "auto",
+          left: isDenseMobileCompanion ? { xs: "calc(var(--sn-shell-navigation-width, 0px) + 14px)", md: "auto" } : "auto",
           bottom: {
             xs: isDenseMobileCompanion
-              ? "calc(env(safe-area-inset-bottom, 0px) + 84px)"
-              : "calc(env(safe-area-inset-bottom, 0px) + 94px)",
+              ? "var(--sn-shell-floating-dense-bottom, calc(env(safe-area-inset-bottom, 0px) + 84px))"
+              : "var(--sn-shell-floating-bottom, calc(env(safe-area-inset-bottom, 0px) + 94px))",
             md: 24,
           },
           zIndex: 1190,
@@ -858,7 +858,7 @@ export const GlobalAssistantLayer = () => {
           elevation={8}
           sx={{
             display: dockExpanded ? "block" : "none",
-            width: { xs: "calc(100vw - 32px)", md: 330 },
+            width: { xs: "calc(100vw - var(--sn-shell-navigation-width, 0px) - 32px)", md: 330 },
             p: 2,
             borderRadius: 1,
             border: "1px solid var(--sn-border-soft)",
@@ -1168,7 +1168,8 @@ export const GlobalAssistantLayer = () => {
             }}
             sx={{
               position: "absolute",
-              right: companionSize - 8,
+              right: isDenseMobileCompanion ? { xs: "auto", md: companionSize - 8 } : companionSize - 8,
+              left: isDenseMobileCompanion ? { xs: companionSize - 8, md: "auto" } : "auto",
               top: -3,
               maxWidth: { xs: 126, md: 156 },
               px: 1,

@@ -7,6 +7,13 @@ const readSource = (relativePath: string) =>
 const registerPagePath = "src/pages/RegisterPage.tsx";
 
 describe("RegisterPage contract", () => {
+  it("preserves the real delivery correlation id inside a closed support disclosure", () => {
+    const source = readSource(registerPagePath);
+    expect(source).toContain('component="details" data-registration-diagnostics="true"');
+    expect(source).toContain('t("errorBoundary.diagnostic")');
+    expect(source).toContain("request:{deliveryUnavailableRequestId}");
+    expect(source).toContain("error.requestId ?? error.diagnostics?.requestId ?? null");
+  });
   it("keeps password confirmation on the password step without early mismatch errors", () => {
     const source = readSource(registerPagePath);
 

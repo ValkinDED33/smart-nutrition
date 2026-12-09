@@ -62,7 +62,7 @@ describe("useProfileCloudAction", () => {
 
     expect(source).toContain("confirmedAt?: string");
     expect(source).toContain("saveProfileStateToCloudWithConflictRebase");
-    expect(source).toContain("profile,\n          nextProfile,\n          undefined,\n          confirmedAt");
+    expect(source).toContain("profile,\n          nextProfile,\n          rebaseProfile,\n          confirmedAt,\n          scope");
     expect(source).toContain("saveProfileAndUserToCloudWithConflictRebase");
     expect(source).toContain("rebaseProfile?: (freshProfile: ProfileState) => ProfileState");
     expect(source).toContain("nextProfile,\n              rebaseProfile,\n              confirmedAt");

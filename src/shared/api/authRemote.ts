@@ -10,6 +10,7 @@ import type { Product } from "@domain/products/types";
 import { getRemoteDeviceId } from "../lib/remoteDevice";
 import {
   clearCachedRemoteState,
+  captureRemoteStateOwner,
   readCachedRemoteMeta,
   readCachedRemoteSnapshot,
   setCachedRemoteStateOwner,
@@ -53,6 +54,18 @@ export interface RemoteSyncResult {
   companion?: unknown;
   companionSync?: "confirmed" | "pending";
 }
+
+export interface RemoteProfileSaveScope {
+  expectedUserId: string;
+  signal?: AbortSignal;
+  assertCurrent: () => void;
+}
+export const createRemoteProfileSaveScope = (expectedUserId: string, signal?: AbortSignal, isMounted: () => boolean = () => true): RemoteProfileSaveScope => {
+  const owner = captureRemoteStateOwner();
+  return { expectedUserId, signal, assertCurrent: () => {
+    if (owner.ownerUserId !== expectedUserId || !owner.isCurrent() || signal?.aborted || !isMounted()) throw new Error("Profile save account changed.");
+  } };
+};
 
 const REMOTE_API_UNAVAILABLE_MESSAGE =
   "The Smart Nutrition cloud service is temporarily unavailable. Try again in a moment.";
@@ -670,6 +683,7 @@ const refreshRemoteAccessToken = async (baseUrl: string) => {
     return remoteRefreshPromise;
   }
 
+  const owner = captureRemoteStateOwner();
   remoteRefreshPromise = (async () => {
     let response: Response;
     const timeout = createTimedAbortSignal(REMOTE_AUTH_REFRESH_TIMEOUT_MS);
@@ -693,6 +707,7 @@ const refreshRemoteAccessToken = async (baseUrl: string) => {
       timeout.clear();
     }
 
+    if (!owner.isCurrent()) throw new Error("Refresh account changed.");
     if (!response.ok) {
       const authError = toAuthApiError(await toRemoteRequestError(response));
 
@@ -705,6 +720,7 @@ const refreshRemoteAccessToken = async (baseUrl: string) => {
     }
 
     const payload = await readJsonResponse<AuthResponse>(response);
+    if (!owner.isCurrent()) throw new Error("Refresh account changed.");
     setRemoteSession(baseUrl);
     setCachedRemoteStateOwner(payload.user.id);
 
@@ -840,13 +856,16 @@ export const requestRemote = async <T>(
     allowRefresh = true,
     withSyncContext = false,
     timeoutMs = REMOTE_REQUEST_TIMEOUT_MS,
+    scope,
   }: {
     requireAuth?: boolean;
     allowRefresh?: boolean;
     withSyncContext?: boolean;
     timeoutMs?: number;
+    scope?: RemoteProfileSaveScope;
   } = {}
 ): Promise<{ data: T; baseUrl: string }> => {
+  scope?.assertCurrent();
   const upstreamSignal = init.signal ?? null;
   const baseUrl =
     getPreferredRemoteBaseUrl() ??
@@ -875,6 +894,7 @@ export const requestRemote = async <T>(
   }
 
   const performRequest = async () => {
+    scope?.assertCurrent();
     const nextHeaders = new Headers(headers);
     const { signal: upstreamSignal, ...requestInit } = init;
     const timeout = createTimedAbortSignal(timeoutMs, upstreamSignal);
@@ -916,6 +936,7 @@ export const requestRemote = async <T>(
   }
 
   if (response.status === 401 && requireAuth && allowRefresh) {
+    scope?.assertCurrent();
     try {
       await refreshRemoteAccessToken(baseUrl);
       try {
@@ -927,6 +948,7 @@ export const requestRemote = async <T>(
         );
       }
     } catch (error) {
+      scope?.assertCurrent();
       const authError = toAuthApiError(error);
 
       if (authError) {
@@ -943,6 +965,7 @@ export const requestRemote = async <T>(
   }
 
   const data = await readJsonResponse<T>(response);
+  scope?.assertCurrent();
   return { data, baseUrl };
 };
 
@@ -956,9 +979,11 @@ export const getRemoteBaseUrl = getPreferredRemoteBaseUrl;
 export const fetchRemoteAppState = async ({
   preferCache = false,
   force = false,
+  scope,
 }: {
   preferCache?: boolean;
   force?: boolean;
+  scope?: RemoteProfileSaveScope;
 } = {}): Promise<AppSnapshot | null> => {
   if (!isRemoteAuthMode()) {
     return null;
@@ -975,8 +1000,8 @@ export const fetchRemoteAppState = async ({
   try {
     const { data } = await requestRemote<AppSnapshot>(
       "/state",
-      { method: "GET" },
-      { requireAuth: true }
+      { method: "GET", ...(scope ? { signal: scope.signal } : {}) },
+      { requireAuth: true, scope }
     );
     const nextData = preserveCachedCompanionState(data);
 
@@ -1051,13 +1076,16 @@ export const pushRemoteAppSnapshot = async (
 
 const getRemoteMutationResult = async (
   path: string,
-  init: RequestInit
+  init: RequestInit,
+  scope?: RemoteProfileSaveScope
 ): Promise<RemoteSyncResult> => {
   try {
     const { data } = await requestRemote<RemoteMutationResponse>(path, init, {
       requireAuth: true,
       withSyncContext: true,
+      scope,
     });
+    if (scope && data.profile && (data.profile as { onboardingDraft?: { ownerUserId?: string } }).onboardingDraft && (data.profile as { onboardingDraft: { ownerUserId?: string } }).onboardingDraft.ownerUserId !== scope.expectedUserId) throw new Error("Draft response account changed.");
 
     if (data.meta) {
       writeCachedRemoteMeta(data.meta);
@@ -1105,7 +1133,8 @@ const getRemoteMutationResult = async (
 };
 
 export const pushRemoteProfileState = async (
-  profile: unknown
+  profile: unknown,
+  scope?: RemoteProfileSaveScope
 ): Promise<RemoteSyncResult> => {
   if (!isRemoteAuthMode()) {
     return {
@@ -1118,13 +1147,27 @@ export const pushRemoteProfileState = async (
 
   return getRemoteMutationResult("/profile-state", {
     method: "PUT",
-    body: JSON.stringify(profile),
-  });
+    body: JSON.stringify(scope ? { ...(profile as object), expectedUserId: scope.expectedUserId } : profile),
+    ...(scope ? { signal: scope.signal } : {}),
+  }, scope);
+};
+
+export const updateRemoteAccountName = async (name: string, expectedUserId: string, signal?: AbortSignal): Promise<User> => {
+  const normalized = name.trim().replace(/\s+/g, " ");
+  if (normalized.length < 2 || normalized.length > 80) throw new AuthApiError("INVALID_PROFILE", getAuthApiErrorMessage("INVALID_PROFILE"));
+  const { data } = await requestRemote<User>("/auth/profile", {
+    method: "PATCH", body: JSON.stringify({ name: normalized, expectedUserId }), signal,
+  }, { requireAuth: true }).catch((error) => { throw toAuthApiError(error) ?? error; });
+  if (data?.id !== expectedUserId || data.name !== normalized || typeof data.email !== "string" || typeof data.role !== "string") {
+    throw new AuthApiError("REMOTE_API_UNAVAILABLE", REMOTE_API_UNAVAILABLE_MESSAGE);
+  }
+  return data;
 };
 
 export const updateRemoteProfileWithState = async (
   user: User,
-  profile: unknown
+  profile: unknown,
+  scope?: RemoteProfileSaveScope
 ): Promise<RemoteSyncResult & { user?: User }> => {
   if (!isRemoteAuthMode()) {
     return {
@@ -1140,10 +1183,12 @@ export const updateRemoteProfileWithState = async (
       "/auth/profile-state",
       {
         method: "PATCH",
-        body: JSON.stringify({ user, profile }),
+        body: JSON.stringify({ user, profile, ...(scope ? { expectedUserId: scope.expectedUserId } : {}) }),
+        ...(scope ? { signal: scope.signal } : {}),
       },
-      { requireAuth: true, withSyncContext: true }
+      { requireAuth: true, withSyncContext: true, scope }
     );
+    if (scope && data.user?.id !== scope.expectedUserId) throw new Error("Profile response account changed.");
 
     if (data.meta) {
       writeCachedRemoteMeta(data.meta);

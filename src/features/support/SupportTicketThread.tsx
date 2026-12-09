@@ -98,7 +98,7 @@ export const SupportTicketThread = ({ id, ownerId, language, admin = false, onCh
         <Tooltip title={copy.refresh}><span><IconButton aria-label={copy.refresh} disabled={busy || loading}
           onClick={() => setRevision((value) => value + 1)} sx={{ width: 44, height: 44 }}><RefreshCw size={18} /></IconButton></span></Tooltip>
       </Stack>
-      <Typography variant="caption" sx={{ overflowWrap: "anywhere" }}>#{thread.ticket.id} · {copy.categories[thread.ticket.category]}</Typography>
+      <Typography variant="caption" sx={{ overflowWrap: "anywhere" }}>{admin ? `#${thread.ticket.id} · ` : ""}{copy.categories[thread.ticket.category]}</Typography>
       <Chip label={copy.statuses[thread.ticket.status]} sx={{ alignSelf: "flex-start", maxWidth: "100%" }} />
       {admin && <Box component="dl" sx={{ m: 0, display: "grid", gridTemplateColumns: "minmax(0, 1fr) minmax(0, 2fr)", gap: 1,
         "& dt": { color: "text.secondary" }, "& dd": { m: 0, overflowWrap: "anywhere" } }}>

@@ -254,6 +254,8 @@ export const EcosystemPulse = ({ focus }: EcosystemPulseProps) => {
             <Box
               component="summary"
               sx={{
+                minHeight: 44,
+                boxSizing: "border-box",
                 display: "flex",
                 alignItems: "center",
                 justifyContent: "space-between",

@@ -2,6 +2,15 @@ import { readFile } from "node:fs/promises";
 import { describe, expect, it } from "vitest";
 
 describe("MealBuilderPage capture routing contract", () => {
+  it("uses the shared skeleton without changing lazy error recovery", async () => {
+    const source = await readFile("src/pages/MealBuilderPage.tsx", "utf8");
+    expect(source).not.toContain("components/Loader/PacmanLoader");
+    expect(source).toContain("<LoadingSkeleton compact");
+    expect(source).toContain("{copy.loadingModule}: {title}");
+    expect(source).toContain("<LazyModuleBoundary");
+    expect(source).toContain("reloadLabel={copy.reloadModule}");
+    expect(source).toContain("resetKey={title}");
+  });
   it("opens scanner and photo capture directly instead of hiding them behind secondary tabs", async () => {
     const source = await readFile("src/pages/MealBuilderPage.tsx", "utf8");
 
@@ -18,13 +27,12 @@ describe("MealBuilderPage capture routing contract", () => {
     const foodCommandIndex = source.indexOf("<FoodCommandCenter");
     const addSectionIndex = source.indexOf('displayedActiveSection === "add"');
     const daySectionIndex = source.indexOf('displayedActiveSection === "day"');
-    const tabsIndex = source.indexOf("<SectionTabs");
-    const blueprintIndex = source.indexOf("<AIMasterBlueprintPanel");
 
     expect(addSectionIndex).toBeGreaterThan(-1);
     expect(foodCommandIndex).toBeGreaterThan(addSectionIndex);
     expect(daySectionIndex).toBeGreaterThan(foodCommandIndex);
-    expect(blueprintIndex).toBeGreaterThan(tabsIndex);
-    expect(blueprintIndex).toBeGreaterThan(addSectionIndex);
+    expect(source).not.toContain("<AIMasterBlueprintPanel");
+    expect(source).not.toContain("<FridgeRecipePlanner");
+    expect(source).not.toContain("<RecipeSection");
   });
 });

@@ -1044,6 +1044,9 @@ export const createAuthService = ({
     },
 
     updateUserProfile: async (requestBody, currentUser) => {
+      if (requestBody?.expectedUserId !== undefined && requestBody.expectedUserId !== currentUser.id) {
+        throw new AuthApiError("FORBIDDEN", "Account changed. Reopen this action.");
+      }
       const profileInput = readProfileInput(requestBody, currentUser);
       await assertProfileNameAvailable(profileInput.name, currentUser.id);
       const updatedUser = await authRepository.updateUser({
@@ -1068,6 +1071,9 @@ export const createAuthService = ({
       saveProfileState,
       getProfileMeta,
     }) => {
+      if (body?.expectedUserId !== undefined && body.expectedUserId !== currentUser.id) throw new AuthApiError("FORBIDDEN", "Account changed. Reopen this action.");
+      const requiresAtomicCompletion = body?.expectedUserId !== undefined && body?.profile?.onboardingDraft === null && Boolean(body?.profile?.assistant?.onboarding?.completedAt);
+      if (requiresAtomicCompletion && typeof saveProfileAndUser !== "function") throw new AuthApiError("STATE_SYNC_UNAVAILABLE", "Cloud profile sync is temporarily unavailable.");
       const profileInput = readProfileInput(body?.user ?? {}, currentUser);
       await assertProfileNameAvailable(profileInput.name, currentUser.id);
       const nextUser = {
@@ -1093,7 +1099,7 @@ export const createAuthService = ({
             );
           } catch (error) {
             if (
-              typeof saveProfileState !== "function" ||
+              requiresAtomicCompletion || typeof saveProfileState !== "function" ||
               !canFallbackFromCombinedProfileSaveError(error)
             ) {
               assertProfileStatePersistenceError(error, "atomic-profile-and-user-save");

@@ -26,35 +26,25 @@ describe("Onboarding flow contract", () => {
   it("preserves unfinished female onboarding draft over default registration user values", async () => {
     const source = await readSource(ONBOARDING_PAGE_PATH);
 
-    expect(source).toContain("? draft.gender");
-    expect(source).toContain("? \"female\"");
-    expect(source).toContain(": user?.gender ?? \"male\"");
-    expect(source).toContain(
-      "!onboardingCompleted && hasDraft ? draft.age : user?.age ?? 25"
-    );
-    expect(source).toContain(
-      "!onboardingCompleted && hasDraft ? draft.height : user?.height ?? 175"
-    );
-    expect(source).toContain(
-      "? draft.weight"
-    );
-    expect(source).toContain(
-      "? draft.goal"
-    );
+    expect(source).toContain("normalizeOnboardingDraft(profile.onboardingDraft, userId)");
+    expect(source).toContain("...saved?.answers");
+    expect(source).toContain('gender: women ? "female" : user.gender ?? "male"');
+    expect(source).toContain("age: user.age ?? 25");
+    expect(source).not.toContain("readPreAuthOnboardingDraft");
+    expect(source).toContain('<OnboardingContent key={user.id} userId={user.id} />');
   });
 
   it("restores saved women health context before creating a new local draft", async () => {
     const source = await readSource(ONBOARDING_PAGE_PATH);
 
     expect(source).toContain("hasWomenHealthContext(profile.womenHealth)");
-    expect(source).toContain("shouldUseProfileWomenHealth");
-    expect(source).toContain('shouldUseProfileWomenHealth\n              ? "female"');
+    expect(source).toContain('gender: women ? "female"');
     expect(source).toContain("profile.womenHealth.mode");
     expect(source).toContain("profile.womenHealth.pregnancyWeek");
     expect(source).toContain("profile.womenHealth.pregnancyDay");
     expect(source).toContain("profile.womenHealth.notes");
-    expect(source).toContain("hasEditedOnboardingRef.current");
-    expect(source).toContain("!hasEditedOnboardingRef.current && !hasPreAuthOnboardingDraft()");
+    expect(source).toContain("!edited.current && !onboardingCompleted");
+    expect(source).toContain("draft.edit(patch)");
   });
 
   it("routes female onboarding through women health before the ordinary profile fields", async () => {

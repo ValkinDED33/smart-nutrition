@@ -1,3 +1,45 @@
+import type { Gender, Goal } from "@domain/user/types";
+
+export interface OnboardingDraftAnswers {
+  assistantName: string;
+  assistantAvatar: AssistantCompanionKind;
+  personality: "supportive" | "strict" | "energetic" | "calm" | "scientific";
+  name: string;
+  age: number;
+  gender: Gender;
+  womenHealthMode: WomenHealthMode;
+  pregnancyWeek: number | null;
+  pregnancyDay: number | null;
+  dueDate: string;
+  lastPeriodStartDate: string;
+  doctorConfirmed: boolean;
+  womenHealthNotes: string;
+  motherEyeColor: EyeColor;
+  partnerEyeColor: EyeColor;
+  motherZodiac: ZodiacSign;
+  fatherZodiac: ZodiacSign;
+  motherChineseZodiac: ChineseZodiacSign;
+  fatherChineseZodiac: ChineseZodiacSign;
+  height: number;
+  goal: Goal;
+  selectedGoals: Array<Goal | "healthy">;
+  primaryGoalNote: string;
+  mainFriction: AssistantDietFriction;
+  mainFrictions: Exclude<AssistantDietFriction, "unknown">[];
+  motivationStyle: AssistantMotivationStyle;
+  motivationStyles: AssistantMotivationStyle[];
+  supportNote: string;
+  personalizationCompleted: boolean;
+  weight: number;
+}
+
+export interface OnboardingDraft {
+  ownerUserId: string;
+  step: string;
+  updatedAt: string;
+  answers: Partial<OnboardingDraftAnswers>;
+}
+
 export type DietStyle =
   | "balanced"
   | "vegetarian"

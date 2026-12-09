@@ -32,6 +32,7 @@ export const OnboardingNamePage = ({ state, updateState }: OnboardingStepProps) 
             {t("onboarding.nameTitle")}
           </Typography>
           <TextField
+            label={t("onboarding.nameTitle")}
             autoFocus
             fullWidth
             value={state.name}

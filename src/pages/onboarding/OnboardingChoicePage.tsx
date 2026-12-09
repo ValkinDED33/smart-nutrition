@@ -21,6 +21,7 @@ const choiceCopy = {
     companion: "Ваш AI-помічник вже готовий підлаштувати план під ваш ритм.",
     chips: ["Калорії без ручної математики", "Вода і нагадування", "Підказки AI"],
     start: "Так, заповнити зараз",
+    resume: "Продовжити анкету",
     later: "Пізніше",
     savingLater: "Зберігаю вибір...",
   },
@@ -31,6 +32,7 @@ const choiceCopy = {
     companion: "Twój asystent AI jest gotowy dopasować plan do Twojego rytmu.",
     chips: ["Kalorie bez ręcznej matematyki", "Woda i przypomnienia", "Wskazówki AI"],
     start: "Tak, wypełnij teraz",
+    resume: "Kontynuuj ankietę",
     later: "Później",
     savingLater: "Zapisuję wybór...",
   },
@@ -41,6 +43,7 @@ const choiceCopy = {
     companion: "Your AI assistant is ready to tune the plan around your rhythm.",
     chips: ["Calories without manual math", "Water and reminders", "AI guidance"],
     start: "Yes, do it now",
+    resume: "Continue questionnaire",
     later: "Later",
     savingLater: "Saving choice...",
   },
@@ -58,13 +61,13 @@ const getChoiceCopy = (language: ReturnType<typeof useLanguage>["appLanguage"]) 
   }
 };
 
-export const OnboardingChoicePage = ({ state }: OnboardingStepProps) => {
+export const OnboardingChoicePage = ({ state, draftControl }: OnboardingStepProps) => {
   const navigate = useNavigate();
   const user = useSelector((rootState: RootState) => rootState.auth.user);
   const profile = useSelector((rootState: RootState) => rootState.profile);
   const { appLanguage, completeOnboarding } = useLanguage();
   const copy = getChoiceCopy(appLanguage);
-  const profileAction = useProfileCloudAction(getProfileCloudActionCopy(appLanguage));
+  const profileAction = useProfileCloudAction(getProfileCloudActionCopy(appLanguage), draftControl?.scope);
 
   const finishLater = async () => {
     if (!user || profileAction.saving) {
@@ -74,14 +77,17 @@ export const OnboardingChoicePage = ({ state }: OnboardingStepProps) => {
       return;
     }
 
+    let baseProfile = profile;
+    try { if (draftControl) baseProfile = await draftControl.prepareCompletion(); }
+    catch { draftControl?.completionFailed(); return; }
     const completedAt = new Date().toISOString();
-    const nextProfile = profileReducer(
-      profileReducer(profile, setProfileLanguage(appLanguage)),
+    const nextProfile = { ...profileReducer(
+      profileReducer(baseProfile, setProfileLanguage(appLanguage)),
       setAssistantCustomization({
         onboarding: {
-          ...profile.assistant.onboarding,
+          ...baseProfile.assistant.onboarding,
           preferredName:
-            profile.assistant.onboarding.preferredName.trim() || user.name.trim(),
+            baseProfile.assistant.onboarding.preferredName.trim() || user.name.trim(),
           primaryGoalNote: state.primaryGoalNote,
           goalSelections: state.selectedGoals,
           mainFriction: state.mainFriction,
@@ -92,14 +98,19 @@ export const OnboardingChoicePage = ({ state }: OnboardingStepProps) => {
           completedAt,
         },
       })
-    );
+    ), onboardingDraft: null };
 
     try {
-      await profileAction.runProfileStateSave(nextProfile, completedAt);
+      const saved = await profileAction.runProfileStateSave(nextProfile, completedAt, (fresh) => ({
+        ...fresh, languagePreference: appLanguage, onboardingDraft: null,
+        assistant: { ...fresh.assistant, onboarding: nextProfile.assistant.onboarding },
+      }));
+      if (!saved) { draftControl?.completionFailed(); return; }
       clearPreAuthOnboardingDraft();
       completeOnboarding();
       navigate("/dashboard", { replace: true });
     } catch {
+      draftControl?.completionFailed();
       // useProfileCloudAction exposes the localized error below. Do not navigate
       // until the backend confirms that onboarding can be resumed later.
     }
@@ -167,17 +178,17 @@ export const OnboardingChoicePage = ({ state }: OnboardingStepProps) => {
             <Button
               variant="contained"
               size="large"
-              onClick={() => navigate(stepPaths.gender)}
-              disabled={profileAction.saving}
+              onClick={() => navigate(draftControl?.savedStep && draftControl.savedStep !== "choice" ? `/onboarding/${draftControl.savedStep}` : stepPaths.gender)}
+              disabled={profileAction.saving || draftControl?.completing}
               sx={{ borderRadius: 999, textTransform: "none", fontWeight: 900 }}
             >
-              {copy.start}
+              {draftControl?.savedStep && draftControl.savedStep !== "choice" ? copy.resume : copy.start}
             </Button>
             <Button
               variant="outlined"
               size="large"
               onClick={() => void finishLater()}
-              disabled={profileAction.saving}
+              disabled={profileAction.saving || draftControl?.completing}
               startIcon={
                 profileAction.saving ? <CircularProgress size={18} color="inherit" /> : undefined
               }

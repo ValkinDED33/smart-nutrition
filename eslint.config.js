@@ -12,7 +12,7 @@ import unusedImports from 'eslint-plugin-unused-imports'
 import { defineConfig, globalIgnores } from 'eslint/config'
 
 export default defineConfig([
-  globalIgnores(['dist', 'coverage']),
+  globalIgnores(['dist', 'coverage', 'logs/**', '.codex/**', '.codex-remote-attachments/**']),
   {
     files: ['**/*.{ts,tsx}'],
     extends: [

@@ -29,6 +29,11 @@ const resolveMobileModel = (pathname: string) =>
   });
 
 describe("GlobalAssistantLayer", () => {
+  it("opens the dense left-hand activity pill towards the content instead of beyond the viewport", async () => {
+    const source = await readFile(new URL(GLOBAL_ASSISTANT_LAYER_SOURCE, import.meta.url), "utf8");
+    expect(source).toContain('right: isDenseMobileCompanion ? { xs: "auto", md: companionSize - 8 } : companionSize - 8');
+    expect(source).toContain('left: isDenseMobileCompanion ? { xs: companionSize - 8, md: "auto" } : "auto"');
+  });
   it("is guarded at the app shell so auth and onboarding forms never mount the floating worker", async () => {
     const source = await readFile(
       new URL(APP_LAYOUT_SOURCE, import.meta.url),

@@ -44,7 +44,8 @@ const visualTokens = {
     shadow: "0 22px 80px rgba(15, 23, 42, 0.09)",
     shadowStrong: "0 28px 110px rgba(15, 118, 110, 0.18)",
     textPrimary: "#14213d",
-    textSecondary: "#64748b",
+    textSecondary: "#52627a",
+    textSecondaryStrong: "#475569",
     accent: "#0f766e",
     accentSoft: "rgba(20,184,166,0.14)",
     primary: "#0f766e",
@@ -52,6 +53,8 @@ const visualTokens = {
     onPrimary: "#ffffff",
     brandGradient:
       "linear-gradient(135deg, #0f766e 0%, #14b8a6 48%, #65a30d 100%)",
+    actionGradient:
+      "linear-gradient(135deg, #0f766e 0%, #0d8072 48%, #4d7c0f 100%)",
     nanoGrid:
       "linear-gradient(rgba(20,184,166,0.045) 1px, transparent 1px), linear-gradient(90deg, rgba(20,184,166,0.045) 1px, transparent 1px)",
     nanoScanline:
@@ -84,12 +87,15 @@ const visualTokens = {
     shadowStrong: "0 28px 120px rgba(20, 184, 166, 0.16)",
     textPrimary: "#e5eef7",
     textSecondary: "#a7b5c8",
+    textSecondaryStrong: "#cbd5e1",
     accent: "#5eead4",
     accentSoft: "rgba(94,234,212,0.12)",
     primary: "#5eead4",
     primaryStrong: "#14b8a6",
     onPrimary: "#022c22",
     brandGradient:
+      "linear-gradient(135deg, #14b8a6 0%, #22d3ee 50%, #84cc16 100%)",
+    actionGradient:
       "linear-gradient(135deg, #14b8a6 0%, #22d3ee 50%, #84cc16 100%)",
     nanoGrid:
       "linear-gradient(rgba(94,234,212,0.055) 1px, transparent 1px), linear-gradient(90deg, rgba(94,234,212,0.055) 1px, transparent 1px)",
@@ -145,10 +151,10 @@ const buildTheme = (mode: AppColorMode) => {
     palette: {
       mode,
       primary: {
-        main: "#0f766e",
+        main: tokens.primary,
         light: "#14b8a6",
         dark: "#115e59",
-        contrastText: "#ffffff",
+        contrastText: tokens.onPrimary,
       },
       secondary: {
         main: "#65a30d",
@@ -192,7 +198,7 @@ const buildTheme = (mode: AppColorMode) => {
         styleOverrides: {
           root: {
             borderRadius: 999,
-            minHeight: 40,
+            minHeight: 44,
             position: "relative",
             overflow: "hidden",
             transition:
@@ -201,15 +207,15 @@ const buildTheme = (mode: AppColorMode) => {
               transform: "translateY(-1px)",
             },
             "&:focus-visible": {
-              outline: "3px solid rgba(20,184,166,0.28)",
+              outline: "2px solid var(--sn-accent)",
               outlineOffset: 2,
             },
           },
           containedPrimary: {
-            background: "var(--sn-brand-gradient)",
+            background: tokens.actionGradient,
             boxShadow: tokens.glow,
             "&:hover": {
-              background: "var(--sn-brand-gradient)",
+              background: tokens.actionGradient,
               boxShadow: tokens.shadowStrong,
             },
           },
@@ -224,6 +230,18 @@ const buildTheme = (mode: AppColorMode) => {
           },
         },
       },
+      MuiIconButton: {
+        styleOverrides: {
+          root: {
+            minWidth: 44,
+            minHeight: 44,
+            "&:focus-visible": { outline: "2px solid var(--sn-accent)", outlineOffset: 2 },
+          },
+        },
+      },
+      MuiMenuItem: {
+        styleOverrides: { root: { minHeight: 44 } },
+      },
       MuiCard: {
         styleOverrides: {
           root: ({ theme }) => ({
@@ -235,6 +253,10 @@ const buildTheme = (mode: AppColorMode) => {
       },
       MuiChip: {
         styleOverrides: {
+          clickable: {
+            minHeight: 44,
+            "&:focus-visible": { outline: "2px solid var(--sn-accent)", outlineOffset: 2 },
+          },
           root: {
             fontWeight: 700,
             borderRadius: 999,
@@ -271,10 +293,12 @@ const buildTheme = (mode: AppColorMode) => {
       MuiToggleButton: {
         styleOverrides: {
           root: {
+            minHeight: 44,
             borderRadius: 8,
             textTransform: "none",
             fontWeight: 800,
             borderColor: tokens.border,
+            "&:focus-visible": { outline: "2px solid var(--sn-accent)", outlineOffset: -3 },
             "&.Mui-selected": {
               color: tokens.primary,
               borderColor: tokens.borderStrong,
@@ -289,6 +313,7 @@ const buildTheme = (mode: AppColorMode) => {
           root: {
             borderRadius: 999,
             minWidth: 0,
+            "&:focus-visible": { outline: "2px solid var(--sn-accent)", outlineOffset: -3 },
             "& .MuiBottomNavigationAction-label": {
               letterSpacing: 0,
             },
@@ -320,10 +345,12 @@ const buildGlobalStyles = (mode: AppColorMode) => {
           "--sn-shadow-strong": tokens.shadowStrong,
           "--sn-text-primary": tokens.textPrimary,
           "--sn-text-secondary": tokens.textSecondary,
+          "--sn-text-secondary-strong": tokens.textSecondaryStrong,
           "--sn-primary": tokens.primary,
           "--sn-primary-strong": tokens.primaryStrong,
           "--sn-on-primary": tokens.onPrimary,
           "--sn-brand-gradient": tokens.brandGradient,
+          "--sn-action-gradient": tokens.actionGradient,
           "--sn-accent": tokens.accent,
           "--sn-accent-soft": tokens.accentSoft,
           "--sn-nano-grid": tokens.nanoGrid,

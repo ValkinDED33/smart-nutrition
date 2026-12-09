@@ -37,6 +37,7 @@ describe("AccountDataCard production UX contracts", () => {
 
   it("keeps operational account details away from regular profile settings", () => {
     expect(source).toContain("canAccessAdminCenter(user?.role)");
+    expect(source).toContain("operational && canAccessAdminCenter(user?.role)");
     expect(source).toContain("if (!canSeeOperationalDetails || !ownerId)");
     expect(source).toContain("getRemoteAccountBackups(ownerId, controller.signal)");
     expect(source).toContain("return undefined;");
@@ -47,7 +48,7 @@ describe("AccountDataCard production UX contracts", () => {
   });
 
   it("discards private account state and pending operations on identity changes", () => {
-    expect(source).toContain("<AccountDataContent key={`${user.id}:${user.role}`} />");
+    expect(source).toContain("<AccountDataContent key={`${user.id}:${user.role}:${operational}`} operational={operational} />");
     expect(source).toContain("request.abort()");
     expect(source).toContain("deleteAccount(user.email, user.id, controller.signal)");
     expect(source).toContain("logoutEverywhere(user.id, controller.signal)");
@@ -62,9 +63,11 @@ describe("AccountDataCard production UX contracts", () => {
     expect(profilePageSource).toContain('to="/profile#telegram-connect"');
     expect(telegramConnectionSource).toContain('id="telegram-connect"');
     expect(profilePageSource).toContain("<TelegramConnectionCard />");
-    expect(profilePageSource.indexOf("<TelegramConnectionCard />")).toBeLessThan(
+    expect(profilePageSource.indexOf("<TelegramConnectionCard />")).toBeGreaterThan(
       profilePageSource.indexOf("<ProfileSectionTabs")
     );
+    expect(profilePageSource).toContain('id: "telegram"');
+    expect(profilePageSource).toContain('aliases: ["telegram-connect"]');
     expect(telegramConnectionSource).toContain("createTelegramConnectLink");
     expect(telegramConnectionSource).toContain("getRemoteTelegramStatus");
     expect(telegramConnectionSource).toContain("disconnectTelegram");
@@ -76,8 +79,8 @@ describe("AccountDataCard production UX contracts", () => {
       "utf8"
     );
 
-    expect(profilePageSource).toContain("p: { xs: 1.25, md: 4 }");
-    expect(profilePageSource).toContain("width: { xs: 56, md: 84 }");
+    expect(profilePageSource).toContain("p: { xs: 1.25, md: 2 }");
+    expect(profilePageSource).toContain("width: 56, height: 56, flexShrink: 0");
     expect(profilePageSource).toContain('flexWrap={{ xs: "nowrap", sm: "wrap" }}');
     expect(profilePageSource).toContain('overflowX: { xs: "auto", sm: "visible" }');
     expect(profilePageSource).toContain('direction={{ xs: "row", sm: "row" }}');
@@ -85,12 +88,17 @@ describe("AccountDataCard production UX contracts", () => {
     expect(sectionTabsSource).toContain("spacing={{ xs: 1.25, md: 2.5 }}");
   });
 
-  it("keeps profile section navigation before the profile AI blueprint", () => {
+  it("uses one profile section navigation and links to canonical progress instead of repeating reports", () => {
     const tabsIndex = profilePageSource.indexOf("<ProfileSectionTabs");
     const blueprintIndex = profilePageSource.indexOf("<AIMasterBlueprintPanel");
 
     expect(tabsIndex).toBeGreaterThan(-1);
-    expect(blueprintIndex).toBeGreaterThan(tabsIndex);
+    expect(blueprintIndex).toBe(-1);
+    expect(profilePageSource).toContain('to="/progress?section=body"');
+    expect(profilePageSource).toContain('to="/progress?section=weight"');
+    expect(profilePageSource).toContain('to="/progress?section=trends"');
+    expect(profilePageSource).not.toMatch(/<WeightTrendCard|<MeasurementsCheckInCard|<BodyProgressPhotosCard|<BodyWeeklyReportCard|<DailyHistoryExplorer/);
+    expect(profilePageSource).toContain('"meal-overview", copy.mealOverview');
   });
 
   it("keeps Telegram connection logic in one canonical profile component", () => {

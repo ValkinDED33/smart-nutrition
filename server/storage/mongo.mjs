@@ -1,4 +1,5 @@
 import { MongoClient } from "mongodb";
+import { normalizeOnboardingDraft } from "../../contracts/onboardingDraft.mjs";
 import { createMongoCommunityRepository } from "./communityMongo.mjs";
 import { createMongoSupportRepository } from "./supportMongo.mjs";
 import { createMongoAssistantMemoryStorage } from "./assistantMemoryMongo.mjs";
@@ -503,6 +504,7 @@ const normalizeProfileState = (value, user) => {
   return {
     ...fallback,
     ...record,
+    onboardingDraft: assistant.onboarding?.completedAt ? null : normalizeOnboardingDraft(record.onboardingDraft, user.id),
     assistant: {
       ...fallback.assistant,
       ...assistant,
@@ -2324,7 +2326,7 @@ export const createMongoStorage = async (config) => {
         reportsOpen: await database.collection("community_reports").countDocuments({ status: "open" }) +
           await collections.auditLogs.countDocuments({ action: "content.report_created" }),
         suspiciousAccounts,
-        photoAnalysesTotal: 0,
+        photoAnalysesTotal: null,
       };
     },
 

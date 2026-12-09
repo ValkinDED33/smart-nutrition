@@ -17,21 +17,21 @@ const copyByLanguage: Record<
   }
 > = {
   uk: {
-    title: "Магазин помічника",
+    title: "Студія помічника",
     subtitle:
-      "Окремий простір для образів, скинів і стилю помічника. Вибір синхронізується через cloud і не створює другого помічника.",
+      "Безкоштовні роботи та колекційні образи за монети.",
     back: "Назад до помічника",
   },
   pl: {
-    title: "Sklep asystenta",
+    title: "Studio asystenta",
     subtitle:
-      "Osobna przestrzeń na wygląd, skórki i styl asystenta. Wybór synchronizuje się przez cloud i nie tworzy drugiego asystenta.",
+      "Darmowe roboty i kolekcjonerskie wyglądy za monety.",
     back: "Wróć do asystenta",
   },
   en: {
-    title: "Assistant shop",
+    title: "Assistant studio",
     subtitle:
-      "A dedicated space for assistant looks, skins, and style. Selection syncs through cloud and never creates a second assistant.",
+      "Free robots and collectible looks for coins.",
     back: "Back to assistant",
   },
 };
@@ -49,8 +49,8 @@ const getCopy = (language: AppLanguage) => {
 };
 
 const CompanionShopPage = () => {
-  const { language } = useLanguage();
-  const copy = getCopy(language);
+  const { appLanguage } = useLanguage();
+  const copy = getCopy(appLanguage);
 
   return (
     <PageShell

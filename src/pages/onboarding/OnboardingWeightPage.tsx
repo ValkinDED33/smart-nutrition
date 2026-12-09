@@ -13,7 +13,7 @@ import {
   type OnboardingStepProps,
 } from "./types";
 
-export const OnboardingWeightPage = ({ state, updateState }: OnboardingStepProps) => {
+export const OnboardingWeightPage = ({ state, updateState, draftControl }: OnboardingStepProps) => {
   const navigate = useNavigate();
   const { t } = useLanguage();
   const [weightInput, setWeightInput] = useState(String(state.weight).replace(".", ","));
@@ -26,6 +26,7 @@ export const OnboardingWeightPage = ({ state, updateState }: OnboardingStepProps
     setWeightInput(safeValue);
 
     const parsedValue = parseOnboardingNumber(safeValue);
+    draftControl?.reportValidity("weight", parsedValue !== null && parsedValue >= 30 && parsedValue <= 300);
     if (parsedValue !== null && parsedValue >= 30 && parsedValue <= 300) {
       updateState({ weight: clampNumber(parsedValue, 30, 300) });
     }
@@ -48,6 +49,7 @@ export const OnboardingWeightPage = ({ state, updateState }: OnboardingStepProps
             {t("onboarding.weightTitle")}
           </Typography>
           <TextField
+            label={t("onboarding.weightTitle")}
             autoFocus
             fullWidth
             type="text"

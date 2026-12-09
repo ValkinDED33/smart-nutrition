@@ -1,5 +1,6 @@
 import type { NutrientKey, Nutrients } from "@domain/products/types";
 import type { AppLanguage } from "@shared/types/i18n";
+import type { MealTemplateItem } from "./types";
 
 export type NutrientUnit = "kcal" | "g" | "mg" | "ug";
 
@@ -247,6 +248,25 @@ export const nutrientKeys = Object.keys(nutrientDefinitions) as NutrientKey[];
 
 export const createEmptyNutrients = (): Nutrients =>
   Object.fromEntries(nutrientKeys.map((key) => [key, 0])) as Nutrients;
+
+export const calculateMealTotalNutrients = (items: readonly MealTemplateItem[]): Nutrients => {
+  const totals = createEmptyNutrients();
+
+  items.forEach((item) => {
+    const factor = item.quantity / 100;
+    const n = item.product.nutrients;
+
+    nutrientKeys.forEach((key) => {
+      setNutrientValue(
+        totals,
+        key,
+        getNutrientValue(totals, key) + getNutrientValue(n, key) * factor
+      );
+    });
+  });
+
+  return totals;
+};
 
 export const getNutrientValue = (nutrients: Nutrients, key: NutrientKey) => {
   switch (key) {

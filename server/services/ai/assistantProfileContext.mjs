@@ -7,7 +7,13 @@ const frictions = new Set(["unknown", "emotional_eating", "chaotic_schedule", "e
 const styles = new Set(["gentle", "direct", "energetic"]);
 
 export const loadCanonicalAssistantProfile = async (stateService, user) => {
-  try { return await stateService?.getProfileState?.(user) ?? null; }
+  try {
+    const profile = await stateService?.getProfileState?.(user) ?? null;
+    if (!profile) return null;
+    const confirmed = { ...profile };
+    delete confirmed.onboardingDraft;
+    return confirmed;
+  }
   catch { throw new AssistantApiError("ASSISTANT_CONTEXT_UNAVAILABLE", "Saved assistant context is unavailable."); }
 };
 

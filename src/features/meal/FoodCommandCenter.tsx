@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useDispatch, useSelector } from "react-redux";
+import { shallowEqual, useDispatch, useSelector } from "react-redux";
 import { useQuery } from "@tanstack/react-query";
 import {
   Alert,
@@ -14,7 +14,7 @@ import {
   TextField,
   Typography,
 } from "@mui/material";
-import { Camera, Mic, Plus, ScanBarcode, Search, Star } from "lucide-react";
+import { Camera, Mic, Plus, RefreshCw, ScanBarcode, Search, Star } from "lucide-react";
 import type { MealType } from "@domain/meal/types";
 import type { Product } from "@domain/products/types";
 import {
@@ -142,6 +142,8 @@ const commandCopy = {
       "Одиниці у команді не збігаються з одиницями продукту. Перевірте кількість перед збереженням.",
     addCommand: "Додати команду",
     saveFailed: "Не вдалося зберегти їжу. Спробуйте ще раз.",
+    recentSaveFailed: "Не вдалося оновити недавні продукти.",
+    retryRecent: "Повторити",
   },
   pl: {
     title: "Dodaj jedzenie",
@@ -177,6 +179,8 @@ const commandCopy = {
       "Jednostki w poleceniu nie pasują do jednostek produktu. Sprawdź ilość przed zapisem.",
     addCommand: "Dodaj z polecenia",
     saveFailed: "Nie udało się zapisać jedzenia. Spróbuj ponownie.",
+    recentSaveFailed: "Nie udało się zaktualizować ostatnich produktów.",
+    retryRecent: "Ponów",
   },
   en: {
     title: "Add food",
@@ -212,6 +216,8 @@ const commandCopy = {
       "The command unit does not match the product unit. Check the amount before saving.",
     addCommand: "Add command",
     saveFailed: "Could not save food. Please try again.",
+    recentSaveFailed: "Could not update recent products.",
+    retryRecent: "Retry",
   },
 } as const;
 
@@ -243,7 +249,7 @@ export const FoodCommandCenter = ({
     allergies: state.profile.allergies,
     excludedIngredients: state.profile.excludedIngredients,
     adaptiveMode: state.profile.adaptiveMode,
-  }));
+  }), shallowEqual);
   const assistant = useSelector((state: RootState) => state.profile.assistant);
   const { appLanguage } = useLanguage();
   const copy = getCommandCopy(appLanguage);
@@ -254,6 +260,10 @@ export const FoodCommandCenter = ({
   const [quantity, setQuantity] = useState<number | "">(createInitialFoodCommandQuantity);
   const [feedback, setFeedback] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [recentFailure, setRecentFailure] = useState<Product | null>(null);
+  const [recentRetrying, setRecentRetrying] = useState(false);
+  const recentAttempt = useRef(0);
+  const intakePending = useRef(false);
   const [isSaving, setIsSaving] = useState(false);
   const [isListening, setIsListening] = useState(false);
   const previousInitialQueryRef = useRef(initialQuery);
@@ -291,6 +301,7 @@ export const FoodCommandCenter = ({
 
   useEffect(
     () => () => {
+      recentAttempt.current += 1;
       speechRecognitionRef.current?.stop();
     },
     []
@@ -387,12 +398,14 @@ export const FoodCommandCenter = ({
     amount = selectedQuantity,
     targetMealType = mealType
   ) => {
-    if (!product || amount === null) {
+    if (!product || amount === null || intakePending.current) {
       return;
     }
 
+    intakePending.current = true;
     setIsSaving(true);
     setActionError(null);
+    setFeedback(null);
 
     try {
       const result = await addProductIntakeToCloud(dispatch, {
@@ -414,6 +427,9 @@ export const FoodCommandCenter = ({
         throw new Error("Backend did not confirm the meal entry.");
       }
 
+      recentAttempt.current += 1;
+      setRecentFailure(null);
+      setRecentRetrying(false);
       setSelectedProduct(product);
       setQuery(getProductDisplayName(product, appLanguage));
       setFeedback(
@@ -425,16 +441,31 @@ export const FoodCommandCenter = ({
     } catch {
       setActionError(copy.saveFailed);
     } finally {
+      intakePending.current = false;
       setIsSaving(false);
+    }
+  };
+
+  const rememberRecentProduct = async (product: Product, retry = false) => {
+    const attempt = ++recentAttempt.current;
+    if (!retry) setRecentFailure(null);
+    setRecentRetrying(retry);
+    try {
+      await rememberRecentMealProductInCloud(dispatch, meal, product);
+      if (attempt === recentAttempt.current) setRecentFailure(null);
+    } catch {
+      if (attempt === recentAttempt.current) setRecentFailure(product);
+    } finally {
+      if (attempt === recentAttempt.current) setRecentRetrying(false);
     }
   };
 
   const chooseProduct = (product: Product) => {
     setSelectedProduct(product);
     setQuery(getProductDisplayName(product, appLanguage));
-    void rememberRecentMealProductInCloud(dispatch, meal, product).catch(() => {
-      setActionError(copy.saveFailed);
-    });
+    setActionError(null);
+    setFeedback(null);
+    void rememberRecentProduct(product);
   };
 
   const addParsedCommand = () => {
@@ -681,6 +712,17 @@ export const FoodCommandCenter = ({
           </Alert>
         ) : null}
 
+        {recentFailure && selectedProduct && getProductKey(recentFailure) === getProductKey(selectedProduct) ? (
+          <Alert severity="warning" data-food-recent-warning="true"
+            sx={{ flexWrap: "wrap", "& .MuiAlert-action": { m: 0, p: 0, width: { xs: "100%", sm: "auto" } } }}
+            action={<Button color="inherit" disabled={recentRetrying || isSaving} aria-busy={recentRetrying}
+              startIcon={recentRetrying ? <CircularProgress size={16} color="inherit" /> : <RefreshCw size={16} />}
+              onClick={() => void rememberRecentProduct(recentFailure, true)}
+              sx={{ minHeight: 44, whiteSpace: "normal", width: { xs: "100%", sm: "auto" } }}>{copy.retryRecent}</Button>}>
+            {copy.recentSaveFailed}
+          </Alert>
+        ) : null}
+
         {suggestions.length > 0 ? (
           <Stack direction="row" spacing={1} useFlexGap flexWrap="wrap">
             {suggestions.map((product) => (
@@ -688,6 +730,7 @@ export const FoodCommandCenter = ({
                 key={getProductKey(product)}
                 label={getProductDisplayName(product, appLanguage)}
                 clickable
+                disabled={isSaving}
                 color={
                   selectedProduct && getProductKey(selectedProduct) === getProductKey(product)
                     ? "primary"

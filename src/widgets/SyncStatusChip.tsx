@@ -11,12 +11,13 @@ import type { AppLanguage } from "@shared/types/i18n";
 
 const syncCopy = {
   uk: {
-    syncingLabel: "Йде синхронізація",
+    syncingLabel: "Зберігаємо зміни",
     syncingHint: "Останні зміни зберігаються в хмару.",
-    syncedLabel: "Хмара OK",
+    syncedLabel: "Збережено",
+    unconfirmedLabel: "Ще не збережено",
     syncedRelative: "{time} тому",
     syncedHint: "Останній запис у хмару: {time}",
-    errorLabel: "Проблема синхронізації",
+    errorLabel: "Зміни не збережено",
     errorHint: "Останні зміни очікують успішної синхронізації з хмарою.",
     queuedSuffix: "у черзі: {count}",
     unknownTime: "щойно",
@@ -26,12 +27,13 @@ const syncCopy = {
     hours: "{count} год",
   },
   pl: {
-    syncingLabel: "Trwa synchronizacja",
+    syncingLabel: "Zapisujemy zmiany",
     syncingHint: "Zapisuje ostatnie zmiany do chmury.",
-    syncedLabel: "Chmura OK",
+    syncedLabel: "Zapisano",
+    unconfirmedLabel: "Jeszcze nie zapisano",
     syncedRelative: "{time} temu",
     syncedHint: "Ostatni zapis do chmury: {time}",
-    errorLabel: "Błąd synchronizacji",
+    errorLabel: "Zmiany niezapisane",
     errorHint: "Ostatnie zmiany czekają na udaną synchronizację z chmurą.",
     queuedSuffix: "w kolejce: {count}",
     unknownTime: "przed chwilą",
@@ -41,12 +43,13 @@ const syncCopy = {
     hours: "{count} h",
   },
   en: {
-    syncingLabel: "Syncing",
+    syncingLabel: "Saving changes",
     syncingHint: "Saving the latest changes to the cloud.",
-    syncedLabel: "Cloud OK",
+    syncedLabel: "Saved",
+    unconfirmedLabel: "Not saved yet",
     syncedRelative: "{time} ago",
     syncedHint: "Last cloud save: {time}",
-    errorLabel: "Sync issue",
+    errorLabel: "Changes not saved",
     errorHint: "Latest changes are waiting for a successful cloud sync.",
     queuedSuffix: "queued: {count}",
     unknownTime: "just now",
@@ -174,12 +177,16 @@ const SyncStatusChip = () => {
   const formattedTime = formatAbsoluteSyncTime(lastSyncedAt, appLanguage);
   const relativeTime = formatRelativeSyncAge(lastSyncedAt, appLanguage, now);
   const translatedSyncError = translateSyncErrorMessage(syncError, appLanguage);
+  const hasConfirmedSave = Boolean(lastSyncedAt && Number.isFinite(Date.parse(lastSyncedAt)));
+  const hasPendingChanges = syncOutbox.pendingChanges > 0;
+  const savedAge = relativeTime === copy.unknownTime ? relativeTime : copy.syncedRelative.replace("{time}", relativeTime);
 
   const label = syncStatus === "syncing"
       ? copy.syncingLabel
       : syncStatus === "error"
         ? copy.errorLabel
-        : `${copy.syncedLabel} ${copy.syncedRelative.replace("{time}", relativeTime)}`;
+        : hasPendingChanges || !hasConfirmedSave ? copy.unconfirmedLabel
+          : `${copy.syncedLabel} · ${savedAge}`;
 
   const title = syncStatus === "syncing"
       ? copy.syncingHint
@@ -187,7 +194,8 @@ const SyncStatusChip = () => {
         ? syncOutbox.pendingChanges > 0
           ? `${translatedSyncError ?? formatQueuedSyncMessage(syncOutbox.pendingChanges, appLanguage) ?? copy.errorHint} (${copy.queuedSuffix.replace("{count}", String(syncOutbox.pendingChanges))})`
           : translatedSyncError ?? copy.errorHint
-        : copy.syncedHint.replace("{time}", formattedTime);
+        : hasPendingChanges ? formatQueuedSyncMessage(syncOutbox.pendingChanges, appLanguage)
+          : hasConfirmedSave ? copy.syncedHint.replace("{time}", formattedTime) : copy.unconfirmedLabel;
 
   return (
     <Tooltip title={title} arrow>
@@ -195,7 +203,7 @@ const SyncStatusChip = () => {
         size="small"
         label={label}
         color={
-          syncStatus === "error" ? "warning" : "success"
+          syncStatus === "error" || hasPendingChanges ? "warning" : hasConfirmedSave ? "success" : "default"
         }
         variant={syncStatus === "syncing" ? "filled" : "outlined"}
         sx={{

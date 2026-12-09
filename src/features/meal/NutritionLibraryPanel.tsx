@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { useDispatch, useSelector } from "react-redux";
+import { shallowEqual, useDispatch, useSelector } from "react-redux";
 import { useQuery } from "@tanstack/react-query";
 import {
   Alert,
@@ -20,6 +20,7 @@ import {
   getProductSourceLabel,
 } from "@domain/products/productDisplay";
 import { recipes } from "@domain/meal/recipes";
+import { getRecipeDisplayText } from "@domain/meal/recipeDisplay";
 import type { MealTemplate, MealType, Recipe } from "@domain/meal/types";
 import type { Product } from "@domain/products/types";
 import {
@@ -302,7 +303,7 @@ const NutritionLibraryPanel = ({
     allergies: state.profile.allergies,
     excludedIngredients: state.profile.excludedIngredients,
     adaptiveMode: state.profile.adaptiveMode,
-  }));
+  }), shallowEqual);
   const normalizedQuery = normalizeSearchText(query);
   const normalizedLookupQuery = normalizeProductLookupQuery(query);
   const debouncedLookupQuery = normalizeProductLookupQuery(debouncedQuery);
@@ -442,7 +443,10 @@ const NutritionLibraryPanel = ({
   const baseRecipes =
     mode === "saved"
       ? []
-      : recipes.filter((recipe) => recipe.mealType === mealType);
+      : recipes.filter((recipe) => recipe.mealType === mealType).map((recipe) => ({
+          ...recipe,
+          ...getRecipeDisplayText(recipe, appLanguage),
+        }));
   const visibleRecipes = baseRecipes.filter(filterRecipe).slice(0, 8);
 
   const favoriteIds = new Set(favoritePostIds);
@@ -1005,7 +1009,7 @@ const NutritionLibraryPanel = ({
                               flexWrap="wrap"
                             >
                               <Chip
-                                label={`${recipe.calories} ${labels.kcal}`}
+                                label={`${recipe.calories.toFixed(0)} ${labels.kcal}`}
                                 size="small"
                               />
                               <Chip

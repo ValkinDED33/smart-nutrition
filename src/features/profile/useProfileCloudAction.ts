@@ -1,4 +1,4 @@
-import { useCallback, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import type { AnyAction } from "@reduxjs/toolkit";
 import { useDispatch, useSelector } from "react-redux";
 import type { AppDispatch, RootState } from "@app/store";
@@ -11,6 +11,7 @@ import {
 import type { ProfileCloudActionCopy } from "./profileCloudActionCopy";
 import { replaceProfileState, type ProfileState } from "./profileSlice";
 import { setUser } from "../auth/authSlice";
+import type { RemoteProfileSaveScope } from "@shared/api/auth";
 
 type AuthUser = NonNullable<RootState["auth"]["user"]>;
 
@@ -39,18 +40,20 @@ export const resolveProfileCloudActionErrorMessage = (
   return getSafeProfileSyncErrorMessage(error) ?? copy.saveFailed;
 };
 
-export const useProfileCloudAction = (copy: ProfileCloudActionCopy) => {
+export const useProfileCloudAction = (copy: ProfileCloudActionCopy, scope?: RemoteProfileSaveScope) => {
   const dispatch = useDispatch<AppDispatch>();
   const profile = useSelector((state: RootState) => state.profile);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const inFlight = useRef(false);
 
   const runProfileAction = useCallback(
     async (action: AnyAction) => {
-      if (saving) {
+      if (inFlight.current) {
         return null;
       }
 
+      inFlight.current = true;
       setSaving(true);
       setError(null);
 
@@ -60,6 +63,7 @@ export const useProfileCloudAction = (copy: ProfileCloudActionCopy) => {
         setError(resolveProfileCloudActionErrorMessage(caughtError, copy));
         throw caughtError;
       } finally {
+        inFlight.current = false;
         setSaving(false);
       }
     },
@@ -67,11 +71,12 @@ export const useProfileCloudAction = (copy: ProfileCloudActionCopy) => {
   );
 
   const runProfileStateSave = useCallback(
-    async (nextProfile: ProfileState, confirmedAt?: string) => {
-      if (saving) {
+    async (nextProfile: ProfileState, confirmedAt?: string, rebaseProfile?: (freshProfile: ProfileState) => ProfileState) => {
+      if (inFlight.current) {
         return null;
       }
 
+      inFlight.current = true;
       setSaving(true);
       setError(null);
 
@@ -80,19 +85,22 @@ export const useProfileCloudAction = (copy: ProfileCloudActionCopy) => {
           dispatch,
           profile,
           nextProfile,
-          undefined,
-          confirmedAt
+          rebaseProfile,
+          confirmedAt,
+          scope
         );
+        scope?.assertCurrent();
         dispatch(replaceProfileState(saved.profile));
         return saved.profile;
       } catch (caughtError) {
         setError(resolveProfileCloudActionErrorMessage(caughtError, copy));
         throw caughtError;
       } finally {
+        inFlight.current = false;
         setSaving(false);
       }
     },
-    [copy, dispatch, profile, saving]
+    [copy, dispatch, profile, saving, scope]
   );
 
   const runProfileAndUserSave = useCallback(
@@ -102,12 +110,13 @@ export const useProfileCloudAction = (copy: ProfileCloudActionCopy) => {
       confirmedAt?: string,
       rebaseProfile?: (freshProfile: ProfileState) => ProfileState
     ) => {
-      if (saving) {
+      if (inFlight.current) {
         const inProgressError = new Error(PROFILE_SAVE_IN_PROGRESS_ERROR);
         setError(resolveProfileCloudActionErrorMessage(inProgressError, copy));
         throw inProgressError;
       }
 
+      inFlight.current = true;
       setSaving(true);
       setError(null);
 
@@ -118,7 +127,8 @@ export const useProfileCloudAction = (copy: ProfileCloudActionCopy) => {
               nextUser,
               nextProfile,
               rebaseProfile,
-              confirmedAt
+              confirmedAt,
+              scope
             )
           : await saveProfileAndUserToCloudWithConflictRebase(
               dispatch,
@@ -126,9 +136,11 @@ export const useProfileCloudAction = (copy: ProfileCloudActionCopy) => {
               nextProfile,
               (freshProfile) =>
                 rebaseProfileStateChange(profile, nextProfile, freshProfile),
-              confirmedAt
+              confirmedAt,
+              scope
             );
 
+        scope?.assertCurrent();
         dispatch(setUser(saved.user));
         dispatch(replaceProfileState(saved.profile));
         return saved;
@@ -136,10 +148,11 @@ export const useProfileCloudAction = (copy: ProfileCloudActionCopy) => {
         setError(resolveProfileCloudActionErrorMessage(caughtError, copy));
         throw caughtError;
       } finally {
+        inFlight.current = false;
         setSaving(false);
       }
     },
-    [copy, dispatch, profile, saving]
+    [copy, dispatch, profile, saving, scope]
   );
 
   const clearError = useCallback(() => {

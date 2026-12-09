@@ -1,4 +1,5 @@
 import crypto from "node:crypto";
+import { normalizeOnboardingDraft } from "../../contracts/onboardingDraft.mjs";
 import { createPostgresSupportRepository } from "./supportPostgres.mjs";
 import { SUPPORT_SQL_V1, SUPPORT_POSTGRES_DELETE_TRIGGER } from "./supportSql.mjs";
 import { createPostgresCommunityRepository } from "./communityPostgres.mjs";
@@ -228,6 +229,7 @@ const normalizeProfileState = (value, user) => {
   return {
     ...fallback,
     ...record,
+    onboardingDraft: assistant.onboarding?.completedAt ? null : normalizeOnboardingDraft(record.onboardingDraft, user.id),
     assistant: {
       ...fallback.assistant,
       ...assistant,
@@ -1381,7 +1383,7 @@ export const createPostgresStorage = async ({
         reportsOpen: toNumber((await queryOne(`SELECT COUNT(*) AS count FROM community_reports WHERE data_json::jsonb->>'status' = 'open'`))?.count, 0) +
           toNumber((await queryOne("SELECT COUNT(*) AS count FROM audit_logs WHERE action = 'content.report_created'"))?.count, 0),
         suspiciousAccounts: toNumber(suspiciousAccounts?.count, 0),
-        photoAnalysesTotal: 0,
+        photoAnalysesTotal: null,
       };
     },
 

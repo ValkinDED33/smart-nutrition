@@ -1,6 +1,7 @@
+import type { ReactNode } from "react";
 import { Link as RouterLink } from "react-router-dom";
-import { Box, Button, Chip, Paper, Stack, Typography } from "@mui/material";
-import { ArrowRight, BellRing, CalendarCheck, MessageCircle } from "lucide-react";
+import { Box, Button, Paper, Stack, Typography } from "@mui/material";
+import { ArrowRight, BellRing, CalendarCheck } from "lucide-react";
 import { useLanguage } from "@shared/language";
 import type { AppLanguage } from "@shared/types/i18n";
 
@@ -13,36 +14,25 @@ const copyByLanguage: Record<
     title: string;
     body: string;
     open: string;
-    helper: string;
-    chips: string[];
   }
 > = {
   uk: {
-    eyebrow: "Нагадування i задачi",
-    title: "Подiї, таблетки, вода, тиск i Telegram",
-    body:
-      "Повний органайзер винесено в окремий екран: задачi, гнучкi нагадування, лiки, днi народження i Telegram-доставка без довгої секцiї в налаштуваннях.",
-    open: "Вiдкрити органайзер",
-    helper: "Один центр нагадувань для застосунку i Telegram.",
-    chips: ["лiки", "тиск", "Telegram", "днi народження"],
+    eyebrow: "Нагадування та задачі",
+    title: "Ваш розклад",
+    body: "Нагадування про ліки, воду та справи за вашим планом.",
+    open: "Відкрити органайзер",
   },
   pl: {
     eyebrow: "Przypomnienia i zadania",
-    title: "Wydarzenia, tabletki, woda, cisnienie i Telegram",
-    body:
-      "Pelny organizer jest na osobnym ekranie: zadania, elastyczne przypomnienia, leki, urodziny i dostawa Telegram bez dlugiej sekcji w ustawieniach.",
-    open: "Otworz organizer",
-    helper: "Jedno centrum przypomnien dla aplikacji i Telegrama.",
-    chips: ["leki", "cisnienie", "Telegram", "urodziny"],
+    title: "Twój harmonogram",
+    body: "Przypomnienia o lekach, wodzie i zadaniach według Twojego planu.",
+    open: "Otwórz organizer",
   },
   en: {
     eyebrow: "Reminders and tasks",
-    title: "Events, pills, water, pressure, and Telegram",
-    body:
-      "The full organizer now lives on its own screen: tasks, flexible reminders, medication, birthdays, and Telegram delivery without a long settings section.",
+    title: "Your schedule",
+    body: "Reminders for medication, water, and tasks according to your own plan.",
     open: "Open organizer",
-    helper: "One reminder center for the app and Telegram.",
-    chips: ["medication", "pressure", "Telegram", "birthdays"],
   },
 };
 
@@ -58,9 +48,9 @@ const getCopy = (language: AppLanguage) => {
   }
 };
 
-export const ReminderCenterEntryCard = () => {
-  const { language } = useLanguage();
-  const copy = getCopy(language);
+export const ReminderCenterEntryCard = ({ children }: { children?: ReactNode }) => {
+  const { appLanguage } = useLanguage();
+  const copy = getCopy(appLanguage);
 
   return (
     <Paper
@@ -70,19 +60,9 @@ export const ReminderCenterEntryCard = () => {
       sx={{
         position: "relative",
         overflow: "hidden",
-        p: { xs: 2, md: 2.6 },
+        p: { xs: 1.6, md: 2.25 },
         borderRadius: 1,
         border: "1px solid var(--sn-border-soft)",
-        "&::before": {
-          content: '""',
-          position: "absolute",
-          inset: "auto -18% -68% 40%",
-          height: 240,
-          borderRadius: "50%",
-          background:
-            "radial-gradient(circle, rgba(14,165,233,0.2), rgba(132,204,22,0.08) 46%, transparent 72%)",
-          pointerEvents: "none",
-        },
       }}
     >
       <Stack
@@ -120,23 +100,14 @@ export const ReminderCenterEntryCard = () => {
             </Typography>
           </Stack>
           <Stack spacing={0.75}>
-            <Typography component="h2" variant="h5" sx={{ fontWeight: 950 }}>
+            <Typography component="h2" variant="h6" sx={{ fontWeight: 800 }}>
               {copy.title}
             </Typography>
             <Typography color="text.secondary" sx={{ maxWidth: 780, lineHeight: 1.55 }}>
               {copy.body}
             </Typography>
           </Stack>
-          <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
-            {copy.chips.map((chip) => (
-              <Chip
-                key={chip}
-                label={chip}
-                size="small"
-                sx={{ fontWeight: 850, backgroundColor: "var(--sn-accent-soft)" }}
-              />
-            ))}
-          </Stack>
+          {children}
         </Stack>
         <Stack spacing={1} sx={{ minWidth: { xs: "100%", md: 270 } }}>
           <Button
@@ -146,16 +117,10 @@ export const ReminderCenterEntryCard = () => {
             size="large"
             startIcon={<CalendarCheck size={18} />}
             endIcon={<ArrowRight size={18} />}
-            sx={{ justifyContent: "center" }}
+            sx={{ justifyContent: "center", minHeight: 44, minWidth: 0, maxWidth: "100%", whiteSpace: "normal", overflowWrap: "anywhere" }}
           >
             {copy.open}
           </Button>
-          <Stack direction="row" spacing={0.8} alignItems="center">
-            <MessageCircle size={16} color="var(--sn-accent)" />
-            <Typography color="text.secondary" sx={{ fontSize: 13, lineHeight: 1.35 }}>
-              {copy.helper}
-            </Typography>
-          </Stack>
         </Stack>
       </Stack>
     </Paper>

@@ -1,4 +1,5 @@
 import { DatabaseSync } from "node:sqlite";
+import { normalizeOnboardingDraft } from "../../contracts/onboardingDraft.mjs";
 import { createSqliteSupportRepository } from "./supportSqlite.mjs";
 import { createSqliteCommunityRepository } from "./communitySqlite.mjs";
 import { createSqliteAssistantMemoryStorage } from "./assistantMemorySqlite.mjs";
@@ -620,6 +621,7 @@ const normalizeProfileState = (value, user) => {
     motivation: normalizeMotivationState(record.motivation, fallback.motivation),
     premium: normalizePremiumSubscription(record.premium, fallback.premium),
     assistant: normalizeAssistantCustomization(record.assistant, fallback.assistant),
+    onboardingDraft: record.assistant?.onboarding?.completedAt ? null : normalizeOnboardingDraft(record.onboardingDraft, user.id),
     personalDetails: isRecord(record.personalDetails)
       ? { ...fallback.personalDetails, ...record.personalDetails }
       : fallback.personalDetails,
@@ -635,6 +637,7 @@ const normalizeProfileState = (value, user) => {
 };
 
 const getProfileContext = (profile) => ({
+  onboardingDraft: profile.onboardingDraft ?? null,
   premium: profile.premium,
   personalDetails: profile.personalDetails,
   bloodPressureHistory: profile.bloodPressureHistory,
@@ -2893,7 +2896,11 @@ export const createSqliteStorage = async ({
     }
   };
 
-  return {
+  const nextProfileVersion = (userId) => {
+    const previous = Date.parse(getSnapshotMeta(userId).updatedAt ?? "");
+    return new Date(Math.max(Date.now(), (Number.isFinite(previous) ? previous : 0) + 1)).toISOString();
+  };
+  const storage = {
     getEngineInfo: () => ({
       engine: "sqlite",
       sqlitePath,
@@ -3060,7 +3067,7 @@ export const createSqliteStorage = async ({
           "SELECT COUNT(*) AS count FROM login_attempts WHERE lock_until > ?",
           [Date.now()]
         ),
-        photoAnalysesTotal: 0,
+        photoAnalysesTotal: null,
       };
     },
 
@@ -3849,11 +3856,11 @@ export const createSqliteStorage = async ({
         return null;
       }
 
-      const normalizedSyncContext = assertNoStateConflict(userId, syncContext);
-      database.exec("BEGIN");
+      database.exec("BEGIN IMMEDIATE");
 
       try {
-        const updatedAt = new Date().toISOString();
+        const normalizedSyncContext = assertNoStateConflict(userId, syncContext);
+        const updatedAt = nextProfileVersion(userId);
         const normalizedProfile = replaceProfileStateRows(
           database,
           userId,
@@ -3882,6 +3889,27 @@ export const createSqliteStorage = async ({
         database.exec("ROLLBACK");
         throw error;
       }
+    },
+
+    upsertUserProfileAndState: (userId, profileState, nextUser, syncContext = undefined) => {
+      const current = getResolvedUser(userId);
+      if (!current || nextUser?.id !== userId) throw new StateApiError("INVALID_PROFILE_STATE", "Account profile is unavailable.");
+      database.exec("BEGIN IMMEDIATE");
+      let snapshot, profile, updatedAt;
+      try {
+        const context = assertNoStateConflict(userId, syncContext);
+        updatedAt = nextProfileVersion(userId);
+        storage.updateUser(nextUser);
+        const savedUser = getResolvedUser(userId);
+        profile = replaceProfileStateRows(database, userId, profileState, savedUser, updatedAt);
+        snapshot = { profile, meal: buildMealStateFromRows(database, userId), water: buildWaterStateFromRows(database, userId),
+          fridge: buildFridgeStateFromRows(database, userId), community: buildCommunityStateFromRows(database, userId), companion: buildCompanionStateFromRows(database, userId) };
+        upsertSnapshotCache(database, userId, snapshot, updatedAt);
+        updateSnapshotMeta(userId, { updatedAt, profileUpdatedAt: updatedAt, deviceId: context.deviceId });
+        database.exec("COMMIT");
+      } catch (error) { database.exec("ROLLBACK"); throw error; }
+      writeBackupSnapshot(userId, snapshot, "profile-state", updatedAt);
+      return { user: getResolvedUser(userId), profile: projectCompanionAppearance(profile, companionProgress.find(userId)) };
     },
 
     getMealStateByUserId: (userId) => buildMealStateFromRows(database, userId),
@@ -4145,4 +4173,5 @@ export const createSqliteStorage = async ({
       database.prepare("DELETE FROM login_attempts WHERE email = ?").run(email);
     },
   };
+  return storage;
 };

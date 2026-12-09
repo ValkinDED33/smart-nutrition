@@ -1,0 +1,143 @@
+// @vitest-environment jsdom
+import { act, lazy, useEffect, type ReactNode } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { MemoryRouter, Route, Routes, useLocation, useNavigate } from "react-router-dom";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { RootState } from "@app/store";
+import { createDefaultWomenHealthState } from "@domain/profile/womenHealth";
+import { LanguageProvider } from "@shared/language";
+import { AppThemeProvider } from "@shared/theme/AppThemeProvider";
+import Layout from "./AppLayout";
+
+const fixture = vi.hoisted(() => ({ tablet: false, desktop: false, mediaListeners: new Set<() => void>(), user: { id: "shell-user", name: "QA", role: "USER", gender: "male" } }));
+vi.mock("react-redux", () => ({
+  useDispatch: () => vi.fn(),
+  useSelector: (selector: (state: RootState) => unknown) => selector({
+    auth: { user: fixture.user }, profile: { womenHealth: createDefaultWomenHealthState(), partnerSharing: { links: [] } },
+  } as unknown as RootState),
+}));
+vi.mock("@app/store", () => ({ resetAppState: () => ({ type: "app/reset" }) }));
+vi.mock("@features/profile/useProfileCloudAction", () => ({ useProfileCloudAction: () => ({ saving: false }) }));
+vi.mock("@integration/runtime/analyticsEvent", () => ({ trackRuntimeEvent: vi.fn() }));
+vi.mock("@features/assistant/model/store", () => ({ useAssistantChatStore: { getState: () => ({ setCurrentScreen: vi.fn() }) } }));
+vi.mock("@shared/components/BackendOfflineBanner", () => ({ default: () => null }));
+vi.mock("@shared/components/PwaUpdateBanner", () => ({ default: () => null }));
+vi.mock("@widgets/SyncStatusChip", () => ({ default: () => null }));
+vi.mock("@widgets/SyncFeedbackAlert", () => ({ default: () => null }));
+vi.mock("@widgets/ProfileLanguageAgent", () => ({ default: () => null }));
+vi.mock("@widgets/HabitReminderAgent", () => ({ default: () => null }));
+vi.mock("@widgets/GlobalAssistantLayer", () => ({ default: () => null }));
+
+let container: HTMLDivElement, root: Root;
+beforeEach(() => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.stubGlobal("matchMedia", (query: string) => ({
+    get matches() { return query.includes("1199.95px") ? fixture.tablet : query === "(min-width: 1200px)" && fixture.desktop; },
+    media: query, onchange: null, addListener: vi.fn(), removeListener: vi.fn(),
+    addEventListener: (_type: string, listener: () => void) => fixture.mediaListeners.add(listener),
+    removeEventListener: (_type: string, listener: () => void) => fixture.mediaListeners.delete(listener), dispatchEvent: () => true,
+  }));
+  vi.spyOn(window, "scrollTo").mockImplementation(() => {});
+  container = document.createElement("div"); document.body.appendChild(container); root = createRoot(container);
+});
+afterEach(async () => {
+  await act(async () => root.unmount()); container.remove();
+  fixture.tablet = false; fixture.desktop = false; fixture.mediaListeners.clear(); vi.restoreAllMocks(); vi.unstubAllGlobals();
+});
+const Screen = () => {
+  const location = useLocation(), navigate = useNavigate();
+  return <><output data-current-route>{location.pathname}{location.search}</output><button onClick={() => navigate(-1)}>Back</button></>;
+};
+const render = async (path = "/dashboard", screen: ReactNode = <Screen />) => {
+  await act(async () => root.render(<AppThemeProvider><LanguageProvider><MemoryRouter initialEntries={[path]}>
+    <Routes><Route element={<Layout />}><Route path="*" element={screen} /></Route></Routes>
+  </MemoryRouter></LanguageProvider></AppThemeProvider>));
+};
+const element = <T extends HTMLElement = HTMLElement>(selector: string, parent: ParentNode = document) => {
+  const result = parent.querySelector<T>(selector);
+  if (!result) throw new Error(`Missing element: ${selector}`);
+  return result;
+};
+const click = async (target: HTMLElement) => act(async () => target.click());
+const closeWithEscape = async () => {
+  await act(async () => element('[role="dialog"]').dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
+  await vi.waitFor(() => expect(document.querySelector('[role="dialog"]')).toBeNull());
+};
+
+describe("application navigation interactions", () => {
+  it("keeps the questionnaire owner mounted between steps but releases it on exit", async () => {
+    const mounted = vi.fn(), released = vi.fn();
+    const Questionnaire = () => {
+      const navigate = useNavigate();
+      useEffect(() => { mounted(); return released; }, []);
+      return <><button data-next-step onClick={() => navigate("/onboarding/age")}>Next step</button><button data-leave-flow onClick={() => navigate("/dashboard")}>Leave</button></>;
+    };
+    await render("/onboarding/name", <Questionnaire />);
+    await click(element("[data-next-step]"));
+    expect(mounted).toHaveBeenCalledTimes(1);
+    expect(released).not.toHaveBeenCalled();
+    await click(element("[data-leave-flow]"));
+    expect(released).toHaveBeenCalledTimes(1);
+  });
+  it("keeps navigation mounted while a route module is loading", async () => {
+    let finishLoading!: (value: { default: () => ReactNode }) => void;
+    const DeferredScreen = lazy(() => new Promise<{ default: () => ReactNode }>((resolve) => { finishLoading = resolve; }));
+    await render("/dashboard", <DeferredScreen />);
+    const header = element("header"), navigation = element("[data-mobile-navigation]");
+    expect(element("main [data-page-loading]").getAttribute("aria-busy")).toBe("true");
+    expect(element("main [role=status]").getAttribute("aria-label")).toBe("Завантаження сторінки");
+    expect(document.querySelector("[data-page-loading] .MuiPaper-root")).toBeNull();
+    expect(document.querySelector("[role=progressbar]")).toBeNull();
+    await act(async () => finishLoading({ default: () => <h1>Loaded screen</h1> }));
+    expect(element("header")).toBe(header);
+    expect(element("[data-mobile-navigation]")).toBe(navigation);
+    expect(document.querySelector("[data-page-loading]")).toBeNull();
+    expect(element("main h1").textContent).toBe("Loaded screen");
+  });
+  it("opens More, follows reminders and preserves browser back", async () => {
+    await render();
+    const trigger = element<HTMLButtonElement>('[data-mobile-navigation-actions] button[aria-haspopup="dialog"]');
+    trigger.focus(); await click(trigger);
+    expect(trigger.getAttribute("aria-expanded")).toBe("true");
+    expect(document.querySelectorAll('[role="dialog"] a')).toHaveLength(4);
+    expect(document.querySelector('[role="dialog"] a[href="/admin"]')).toBeNull();
+    await click(element('[role="dialog"] a[href="/reminders"]'));
+    expect(element("[data-current-route]").textContent).toBe("/reminders");
+    await vi.waitFor(() => expect(document.querySelector('[role="dialog"]')).toBeNull());
+    await click(element("main button"));
+    expect(element("[data-current-route]").textContent).toBe("/dashboard");
+  });
+  it("closes the mobile dialog with Escape and restores trigger focus", async () => {
+    await render();
+    const trigger = element<HTMLButtonElement>('[data-mobile-navigation-actions] button[aria-haspopup="dialog"]');
+    trigger.focus(); await click(trigger); await closeWithEscape();
+    expect(document.activeElement).toBe(trigger);
+    expect(trigger.getAttribute("aria-expanded")).toBe("false");
+  });
+  it("opens full tablet navigation and uses the canonical chat destination", async () => {
+    fixture.tablet = true;
+    await render();
+    const trigger = element<HTMLButtonElement>("[data-tablet-navigation-toggle]");
+    trigger.focus(); await click(trigger);
+    expect(document.querySelectorAll('[role="dialog"] a')).toHaveLength(8);
+    await click(element('[role="dialog"] a[href="/coach?section=chat"]'));
+    expect(element("[data-current-route]").textContent).toBe("/coach?section=chat");
+    expect(element('[data-desktop-navigation] a[href="/coach?section=chat"]').getAttribute("aria-current")).toBe("page");
+  });
+  it("keeps unfinished onboarding free of workspace links", async () => {
+    await render("/onboarding/choice");
+    expect(document.querySelector("[data-desktop-navigation]")).toBeNull();
+    expect(document.querySelector("[data-mobile-navigation]")).toBeNull();
+    expect(document.querySelector('a[href="/profile#security"]')).toBeNull();
+    expect(document.querySelectorAll("header button").length).toBeGreaterThanOrEqual(3);
+  });
+  it("closes an open mobile menu on a direct desktop resize without reopening it on return", async () => {
+    await render();
+    await click(element('[data-mobile-navigation-actions] button[aria-haspopup="dialog"]'));
+    expect(document.querySelector('[role="dialog"]')).not.toBeNull();
+    await act(async () => { fixture.desktop = true; fixture.mediaListeners.forEach((listener) => listener()); });
+    await vi.waitFor(() => expect(document.querySelector('[role="dialog"]')).toBeNull());
+    await act(async () => { fixture.desktop = false; fixture.mediaListeners.forEach((listener) => listener()); });
+    expect(element('[data-mobile-navigation-actions] button[aria-haspopup="dialog"]').getAttribute("aria-expanded")).toBe("false");
+  });
+});

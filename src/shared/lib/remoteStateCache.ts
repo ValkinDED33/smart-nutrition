@@ -22,6 +22,11 @@ const SNAPSHOT_CACHE_KEY = "smart-nutrition.remote-snapshot-cache";
 const META_CACHE_KEY = "smart-nutrition.remote-meta-cache";
 const META_CACHE_TTL_MS = 15_000;
 let activeOwnerUserId: string | null = null;
+let ownerEpoch = 0;
+export const captureRemoteStateOwner = () => {
+  const ownerUserId = activeOwnerUserId, epoch = ownerEpoch;
+  return { ownerUserId, isCurrent: () => ownerUserId === activeOwnerUserId && epoch === ownerEpoch };
+};
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null;
@@ -145,5 +150,9 @@ export const writeCachedRemoteMeta = (meta: AppSnapshotMeta) =>
 export const clearCachedRemoteState = () => defaultRemoteStateCache.clear();
 
 export const setCachedRemoteStateOwner = (userId: string | null) => {
+  if (activeOwnerUserId !== userId) {
+    ownerEpoch += 1;
+    removeClientStorageItem("smart-nutrition.pre-auth-onboarding");
+  }
   activeOwnerUserId = userId;
 };

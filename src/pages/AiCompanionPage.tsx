@@ -51,7 +51,6 @@ import {
 } from "@shared/ui";
 import type { AssistantRuntimeStatus } from "@domain/assistant/types";
 import { getDaysSince } from "@domain/profile/bodyMetrics";
-import { canAccessAdminCenter } from "@domain/user/roles";
 import {
   buildAssistantCoreSnapshot,
   type AssistantCoreEmotion,
@@ -94,16 +93,9 @@ const aiCopy = {
     readinessTitle: "Готовність помічника",
     readinessSubtitle:
       "Помічник підключений до вашого дня і готовий допомагати з їжею, водою, нагадуваннями та прогресом.",
-    operationsTitle: "Операційний стан AI",
-    operationsSubtitle:
-      "Діагностика для команди: активні провайдери і резервний маршрут асистента.",
-    providerChain: "Провайдери AI",
     assistantReady: "Помічник готовий",
     assistantBackupReady: "Резерв підтримки готовий",
     assistantBackupUnavailable: "Працює основний маршрут",
-    configured: "Хмарний AI готовий",
-    fallbackOn: "Резерв увімкнено",
-    fallbackOff: "Без резерву",
     cloudUnavailable:
       "Помічник тимчасово працює в обмеженому режимі. Ви можете користуватися підказками дня, а живий діалог відновиться автоматично.",
     assistantSettings: "Поведінка помічника береться з налаштувань профілю.",
@@ -217,8 +209,6 @@ const aiCopy = {
     profileTitle: "Задайте ціль ваги",
     profileBody:
       "Ціль відкриє шкалу прогресу, точнішу норму води і кращі AI-поради.",
-    primary: "Основний",
-    backup: "Резерв",
     sections: {
       companion: "Помічник",
       chat: "Чат",
@@ -235,16 +225,9 @@ const aiCopy = {
     readinessTitle: "Gotowość asystenta",
     readinessSubtitle:
       "Asystent jest połączony z Twoim dniem i gotowy pomagać w jedzeniu, wodzie, przypomnieniach oraz progresie.",
-    operationsTitle: "Operacyjny status AI",
-    operationsSubtitle:
-      "Diagnostyka dla zespołu: aktywni dostawcy AI i ścieżka zapasowa asystenta.",
-    providerChain: "Dostawcy AI",
     assistantReady: "Asystent gotowy",
     assistantBackupReady: "Rezerwa wsparcia gotowa",
     assistantBackupUnavailable: "Działa główna trasa",
-    configured: "Chmurowy AI gotowy",
-    fallbackOn: "Rezerwa aktywna",
-    fallbackOff: "Bez rezerwy",
     cloudUnavailable:
       "Asystent tymczasowo działa w ograniczonym trybie. Wskazówki dnia zostają dostępne, a żywy dialog wróci automatycznie.",
     assistantSettings: "Zachowanie asystenta bierze się z ustawień profilu.",
@@ -358,8 +341,6 @@ const aiCopy = {
     profileTitle: "Ustaw cel wagi",
     profileBody:
       "Cel odblokuje skalę progresu, dokładniejszą normę wody i lepsze rady AI.",
-    primary: "Główny",
-    backup: "Zapasowy",
     sections: {
       companion: "Asystent",
       chat: "Czat",
@@ -376,16 +357,9 @@ const aiCopy = {
     readinessTitle: "Assistant readiness",
     readinessSubtitle:
       "The assistant is connected to your day and ready to help with food, water, reminders, and progress.",
-    operationsTitle: "AI operations status",
-    operationsSubtitle:
-      "Team diagnostics: active providers and the assistant fallback route.",
-    providerChain: "AI providers",
     assistantReady: "Assistant ready",
     assistantBackupReady: "Support backup ready",
     assistantBackupUnavailable: "Primary route active",
-    configured: "Cloud AI ready",
-    fallbackOn: "Fallback enabled",
-    fallbackOff: "No fallback",
     cloudUnavailable:
       "The assistant is temporarily in limited mode. Day guidance remains available, and live conversation will recover automatically.",
     assistantSettings: "Assistant behavior comes from your profile settings.",
@@ -499,8 +473,6 @@ const aiCopy = {
     profileTitle: "Set a target weight",
     profileBody:
       "A target unlocks the progress scale, a better water goal, and sharper assistant guidance.",
-    primary: "Primary",
-    backup: "Backup",
     sections: {
       companion: "Assistant",
       chat: "Chat",
@@ -712,7 +684,6 @@ const AiCompanionPage = () => {
   const isCompactCompanionStage = useMediaQuery("(max-width: 599.95px)");
   const isMobileCompanionOverview = useMediaQuery("(max-width: 899.95px)");
   const companionStageSize = isCompactCompanionStage ? 144 : 220;
-  const canSeeAssistantOperations = canAccessAdminCenter(user?.role);
 
   useEffect(() => {
     let active = true;
@@ -732,7 +703,6 @@ const AiCompanionPage = () => {
     };
   }, []);
 
-  const providers = runtimeStatus?.providers ?? [];
   const calorieTarget = Math.max(profile.dailyCalories, 0);
   const calorieProgress =
     calorieTarget > 0 ? Math.min((todayTotals.calories / calorieTarget) * 100, 120) : 0;
@@ -1726,69 +1696,14 @@ const AiCompanionPage = () => {
         <Stack spacing={2}>
           <Stack spacing={0.7}>
             <Typography component="h2" variant="h6" sx={{ fontWeight: 800 }}>
-              {canSeeAssistantOperations ? copy.operationsTitle : copy.readinessTitle}
+              {copy.readinessTitle}
             </Typography>
             <Typography color="text.secondary">
-              {canSeeAssistantOperations ? copy.operationsSubtitle : copy.readinessSubtitle}
+              {copy.readinessSubtitle}
             </Typography>
           </Stack>
 
-          {canSeeAssistantOperations ? (
-            runtimeStatus?.configured ? (
-              <>
-                <Stack direction="row" spacing={1} useFlexGap flexWrap="wrap">
-                  <Chip label={copy.configured} color="success" variant="outlined" />
-                  <Chip
-                    label={runtimeStatus.fallbackEnabled ? copy.fallbackOn : copy.fallbackOff}
-                    color={runtimeStatus.fallbackEnabled ? "primary" : "default"}
-                    variant="outlined"
-                  />
-                </Stack>
-
-                <Stack spacing={1}>
-                  <Typography sx={{ fontWeight: 700 }}>{copy.providerChain}</Typography>
-                  <Box
-                    sx={{
-                      display: "grid",
-                      gridTemplateColumns: { xs: "1fr", md: THREE_COLUMN_GRID },
-                      gap: 1.5,
-                    }}
-                  >
-                    {providers.map((provider) => (
-                      <Paper
-                        key={provider.id}
-                        variant="outlined"
-                        sx={{
-                          p: 1.5,
-                          borderRadius: 1,
-                          borderColor: provider.primary
-                            ? "rgba(15,118,110,0.25)"
-                            : "rgba(15,23,42,0.08)",
-                        }}
-                      >
-                        <Stack spacing={0.8}>
-                          <Stack direction="row" spacing={1} useFlexGap flexWrap="wrap">
-                            <Chip
-                              size="small"
-                              color={provider.primary ? "success" : "default"}
-                              label={provider.primary ? copy.primary : copy.backup}
-                            />
-                            <Chip size="small" variant="outlined" label={`#${provider.priority}`} />
-                          </Stack>
-                          <Typography sx={{ fontWeight: 800 }}>{provider.label}</Typography>
-                          <Typography variant="body2" color="text.secondary">
-                            {provider.model ?? provider.id}
-                          </Typography>
-                        </Stack>
-                      </Paper>
-                    ))}
-                  </Box>
-                </Stack>
-              </>
-            ) : (
-              <Alert severity="warning">{copy.cloudUnavailable}</Alert>
-            )
-          ) : runtimeStatus?.configured ? (
+          {runtimeStatus?.configured ? (
             <Stack spacing={1.2}>
               <Stack direction="row" spacing={1} useFlexGap flexWrap="wrap">
                 <Chip label={copy.assistantReady} color="success" variant="outlined" />

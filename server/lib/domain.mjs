@@ -611,6 +611,7 @@ export const createInitialProfileState = (userInput) => {
   const dateKey = new Date().toISOString().slice(0, 10);
 
   return {
+    onboardingDraft: null,
     dailyCalories: targetCalories,
     goal: userInput.goal,
     weightHistory: [

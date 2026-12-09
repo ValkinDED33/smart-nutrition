@@ -8,6 +8,10 @@ const source = readFileSync(
 );
 
 describe("AssistantRuntimeCard contracts", () => {
+  it("keeps follow-up question hit targets at least 44px high", () => {
+    expect(source).not.toContain('minHeight: 40, maxWidth: "100%"');
+    expect(source.match(/minHeight: 44, maxWidth: "100%"/g)).toHaveLength(2);
+  });
   it("renders assistant replies as living assistant cards with the selected companion", () => {
     expect(source).toContain("AssistantAvatar");
     expect(source).toContain("data-assistant-runtime-message-card={message.role}");

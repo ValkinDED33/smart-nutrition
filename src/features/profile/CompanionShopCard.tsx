@@ -1,8 +1,8 @@
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { useDispatch, useSelector } from "react-redux";
-import { useNavigate } from "react-router-dom";
+import { Link as RouterLink, useNavigate } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { Alert, Box, Button, Chip, IconButton, Paper, Stack, Tooltip, Typography } from "@mui/material";
+import { Alert, Box, Button, ButtonBase, IconButton, MenuItem, Paper, Stack, TextField, Tooltip, Typography, useMediaQuery } from "@mui/material";
 import {
   Activity,
   BarChart3,
@@ -17,6 +17,10 @@ import {
   Sparkles,
   Users,
   RefreshCw,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  Pencil,
   type LucideIcon,
 } from "lucide-react";
 import type { AppDispatch, RootState } from "../../app/store";
@@ -28,7 +32,6 @@ import {
   getOwnedCompanionItems,
   hasCompanionItem,
   isCompanionItemEquipped,
-  type CompanionCatalogCategory,
   type CompanionCatalogItem,
   type CompanionCatalogLocale,
   type CompanionCatalogRarity,
@@ -47,241 +50,59 @@ import {
   type AssistantWorkerToolId,
 } from "@features/assistant/assistantManifest";
 
-const COLLECTION_ACTION_BACKGROUND = "rgba(229,249,255,0.08)";
-const COLLECTION_HIGHLIGHT_COLOR = "rgba(229,249,255,0.16)";
 const UNCONFIRMED_COMPANION = createInitialCompanionState("1970-01-01T00:00:00.000Z");
 
 const shopCopy = {
   uk: {
     title: "Студія AI-помічника",
-    subtitle:
-      "Обери зовнішність, характер руху й настрій. Це той самий Smart Nutrition AI: змінюється образ, а пам'ять, навички й інструменти залишаються єдиними.",
-    sameBrain:
-      "Один помічник у застосунку й Telegram: харчування, вода, здоров'я, родина, задачі, нагадування, фото й AI-чат.",
-    studioEyebrow: "Жива колекція",
-    studioTitle: "Образи, які хочеться збирати",
-    studioSubtitle:
-      "Роботи безкоштовні, тварини й фентезі відкриваються як косметична колекція без pay-to-win.",
-    freeRobots: "Безкоштовна база",
-    collectibleLooks: "Колекційні образи",
-    preview: "Живий попередній перегляд",
-    previewHint: "Наведи або вибери образ, щоб побачити, як він поводиться.",
-    currentSelection: "Зараз у фокусі",
-    studioNav: {
-      skins: "Скіни",
-      name: "Ім'я та стиль",
-      voice: "Голос",
-      personality: "Особистість",
-      greeting: "Привітання",
-      motion: "Анімації",
-      themes: "Теми",
-      premium: "Преміум-скіни",
-      helpTitle: "Як це працює?",
-      helpBody: "Образ змінює зовнішність, але мозок, пам'ять і всі інструменти залишаються тими самими.",
-    },
-    toolBeltTitle: "Інструменти твого помічника",
-    toolBeltSubtitle:
-      "Скін не урізає можливості. Помічник усе одно працює з планами, водою, їжею, здоров'ям, сім'єю й нагадуваннями.",
-    tryInChat: "Спробувати в чаті",
-    balance: "Монети",
-    equippedCount: "Вибрано",
-    ownedCount: "Куплено",
-    choose: "Вибрати",
-    buyAndChoose: "Купити",
-    equipped: "Активний",
-    locked: "Не вистачає",
-    owned: "Куплено",
-    available: "Доступно",
-    saving: "Зберігаю...",
-    saveError: "Не вдалося зберегти образ у хмарі. Спробуйте ще раз.",
-    refresh: "Оновити прогрес",
-    loading: "Завантаження прогресу",
-    coins: "монет",
-    profileLook: "Образ із профілю",
-    freePrice: "безкоштовно",
-    renderModeLoading: "Готую образ",
-    filters: {
-      all: "Усі",
-      robot: "Роботи",
-      animal: "Тварини",
-      fantasy: "Фантазія",
-      nature: "Природа",
-      cosmos: "Космос",
-      minimal: "Мінімал",
-      premium: "Преміум",
-    },
-    rarity: {
-      common: "Звичайний",
-      rare: "Рідкісний",
-      epic: "Епічний",
-      legendary: "Легендарний",
-    } satisfies Record<CompanionCatalogRarity, string>,
-    categories: {
-      robot: "Роботи",
-      animal: "Тварини",
-      fantasy: "Фентезі",
-      nature: "Природа",
-      outfit: "Одяг",
-      emotion: "Емоція",
-      accessory: "Аксесуар",
-      animation: "Анімація",
-      premium: "Преміум образ",
-      seasonal: "Сезонний образ",
-    } satisfies Record<CompanionCatalogCategory, string>,
+    studioNav: { skins: "Скіни", name: "Ім'я та стиль" },
+    freeRobots: "Безкоштовна база", collectibleLooks: "Колекційні образи",
+    preview: "Попередній перегляд", toolBeltTitle: "Інструменти твого помічника",
+    tryInChat: "Чат із поточним помічником", balance: "Монети", ownedCount: "У колекції",
+    choose: "Застосувати", buyAndChoose: "Купити та застосувати", equipped: "Активний",
+    locked: "Недостатньо монет", owned: "У колекції", available: "Доступно", saving: "Застосовуємо...",
+    saveError: "Не вдалося застосувати образ. Спробуйте ще раз.",
+    loadError: "Не вдалося завантажити колекцію. Оновіть дані.",
+    refresh: "Оновити колекцію", loading: "Завантажуємо колекцію...",
+    coins: "монет", profileLook: "Образ із профілю", freePrice: "безкоштовно", renderModeLoading: "Готую образ",
+    category: "Категорія", pagination: "Сторінки колекції", previous: "Попередня сторінка", next: "Наступна сторінка",
+    empty: "У цій категорії поки немає доступних образів.",
+    filters: { all: "Усі", robot: "Роботи", animal: "Тварини", fantasy: "Фантазія", nature: "Природа", cosmos: "Космос", minimal: "Мінімал", premium: "Преміум" },
+    rarity: { common: "Звичайний", rare: "Рідкісний", epic: "Епічний", legendary: "Легендарний" } satisfies Record<CompanionCatalogRarity, string>,
   },
   pl: {
     title: "Studio asystenta AI",
-    subtitle:
-      "Wybierz wygląd, ruch i nastrój. To ten sam Smart Nutrition AI: zmienia się tylko obraz, a pamięć, umiejętności i narzędzia zostają wspólne.",
-    sameBrain:
-      "Jeden asystent w aplikacji i Telegramie: jedzenie, woda, zdrowie, rodzina, zadania, przypomnienia, zdjęcia i AI chat.",
-    studioEyebrow: "Żywa kolekcja",
-    studioTitle: "Wyglądy, które chce się zbierać",
-    studioSubtitle:
-      "Roboty są darmowe, zwierzęta i fantazja otwierają się jako kosmetyczna kolekcja bez pay-to-win.",
-    freeRobots: "Darmowa baza",
-    collectibleLooks: "Kolekcja wyglądów",
-    preview: "Żywy podgląd",
-    previewHint: "Najedź albo wybierz wygląd, żeby zobaczyć, jak się zachowuje.",
-    currentSelection: "Teraz w fokusie",
-    studioNav: {
-      skins: "Skiny",
-      name: "Imię i styl",
-      voice: "Głos",
-      personality: "Osobowość",
-      greeting: "Powitanie",
-      motion: "Animacje",
-      themes: "Motywy",
-      premium: "Skiny premium",
-      helpTitle: "Jak to działa?",
-      helpBody: "Wygląd zmienia postać, ale mózg, pamięć i wszystkie narzędzia zostają te same.",
-    },
-    toolBeltTitle: "Narzędzia twojego asystenta",
-    toolBeltSubtitle:
-      "Skin nie ogranicza możliwości. Asystent nadal pracuje z planami, wodą, jedzeniem, zdrowiem, rodziną i przypomnieniami.",
-    tryInChat: "Spróbuj w czacie",
-    balance: "Monety",
-    equippedCount: "Wybrane",
-    ownedCount: "Kupione",
-    choose: "Wybierz",
-    buyAndChoose: "Kup",
-    equipped: "Aktywny",
-    locked: "Za mało",
-    owned: "Kupione",
-    available: "Dostępne",
-    saving: "Zapisuję...",
-    saveError: "Nie udało się zapisać wyglądu w chmurze. Spróbuj ponownie.",
-    refresh: "Odśwież postęp",
-    loading: "Ładowanie postępu",
-    coins: "monet",
-    profileLook: "Wygląd z profilu",
-    freePrice: "za darmo",
-    renderModeLoading: "Przygotowuję wygląd",
-    filters: {
-      all: "Wszystkie",
-      robot: "Roboty",
-      animal: "Zwierzęta",
-      fantasy: "Fantazja",
-      nature: "Natura",
-      cosmos: "Kosmos",
-      minimal: "Minimal",
-      premium: "Premium",
-    },
-    rarity: {
-      common: "Zwykły",
-      rare: "Rzadki",
-      epic: "Epicki",
-      legendary: "Legendarny",
-    } satisfies Record<CompanionCatalogRarity, string>,
-    categories: {
-      robot: "Roboty",
-      animal: "Zwierzęta",
-      fantasy: "Fantazja",
-      nature: "Natura",
-      outfit: "Ubranie",
-      emotion: "Emocja",
-      accessory: "Akcesorium",
-      animation: "Animacja",
-      premium: "Wygląd premium",
-      seasonal: "Wygląd sezonowy",
-    } satisfies Record<CompanionCatalogCategory, string>,
+    studioNav: { skins: "Skiny", name: "Imię i styl" },
+    freeRobots: "Darmowa baza", collectibleLooks: "Kolekcja wyglądów",
+    preview: "Podgląd", toolBeltTitle: "Narzędzia twojego asystenta",
+    tryInChat: "Czat z obecnym asystentem", balance: "Monety", ownedCount: "W kolekcji",
+    choose: "Zastosuj", buyAndChoose: "Kup i zastosuj", equipped: "Aktywny",
+    locked: "Za mało monet", owned: "W kolekcji", available: "Dostępne", saving: "Stosujemy...",
+    saveError: "Nie udało się zastosować wyglądu. Spróbuj ponownie.",
+    loadError: "Nie udało się wczytać kolekcji. Odśwież dane.",
+    refresh: "Odśwież kolekcję", loading: "Wczytujemy kolekcję...",
+    coins: "monet", profileLook: "Wygląd z profilu", freePrice: "za darmo", renderModeLoading: "Przygotowuję wygląd",
+    category: "Kategoria", pagination: "Strony kolekcji", previous: "Poprzednia strona", next: "Następna strona",
+    empty: "W tej kategorii nie ma jeszcze dostępnych wyglądów.",
+    filters: { all: "Wszystkie", robot: "Roboty", animal: "Zwierzęta", fantasy: "Fantazja", nature: "Natura", cosmos: "Kosmos", minimal: "Minimal", premium: "Premium" },
+    rarity: { common: "Zwykły", rare: "Rzadki", epic: "Epicki", legendary: "Legendarny" } satisfies Record<CompanionCatalogRarity, string>,
   },
   en: {
     title: "AI Assistant Studio",
-    subtitle:
-      "Choose the look, motion, and mood. It is the same Smart Nutrition AI: only the appearance changes while memory, skills, and tools stay unified.",
-    sameBrain:
-      "One assistant in the app and Telegram: food, water, health, family, tasks, reminders, photos, and AI chat.",
-    studioEyebrow: "Living collection",
-    studioTitle: "Looks people actually want to collect",
-    studioSubtitle:
-      "Robots are free, while animals and fantasy looks unlock as cosmetic collection pieces without pay-to-win.",
-    freeRobots: "Free base",
-    collectibleLooks: "Collectible looks",
-    preview: "Live preview",
-    previewHint: "Hover or select a look to see how it behaves.",
-    currentSelection: "Now in focus",
-    studioNav: {
-      skins: "Skins",
-      name: "Name and style",
-      voice: "Voice",
-      personality: "Personality",
-      greeting: "Greeting",
-      motion: "Animations",
-      themes: "Themes",
-      premium: "Premium skins",
-      helpTitle: "How it works",
-      helpBody: "The look changes appearance, while brain, memory, and every tool stay the same.",
-    },
-    toolBeltTitle: "Your assistant tools",
-    toolBeltSubtitle:
-      "The skin never limits capability. The assistant still works with plans, water, food, health, family, and reminders.",
-    tryInChat: "Try in chat",
-    balance: "Coins",
-    equippedCount: "Equipped",
-    ownedCount: "Owned",
-    choose: "Equip",
-    buyAndChoose: "Buy",
-    equipped: "Active",
-    locked: "Not enough",
-    owned: "Owned",
-    available: "Available",
-    saving: "Saving...",
-    saveError: "Could not save the look to cloud. Try again.",
-    refresh: "Refresh progress",
-    loading: "Loading progress",
-    coins: "coins",
-    profileLook: "Profile look",
-    freePrice: "free",
-    renderModeLoading: "Preparing look",
-    filters: {
-      all: "All",
-      robot: "Robots",
-      animal: "Animals",
-      fantasy: "Fantasy",
-      nature: "Nature",
-      cosmos: "Cosmos",
-      minimal: "Minimal",
-      premium: "Premium",
-    },
-    rarity: {
-      common: "Common",
-      rare: "Rare",
-      epic: "Epic",
-      legendary: "Legendary",
-    } satisfies Record<CompanionCatalogRarity, string>,
-    categories: {
-      robot: "Robots",
-      animal: "Animals",
-      fantasy: "Fantasy",
-      nature: "Nature",
-      outfit: "Outfit",
-      emotion: "Emotion",
-      accessory: "Accessory",
-      animation: "Animation",
-      premium: "Premium look",
-      seasonal: "Seasonal look",
-    } satisfies Record<CompanionCatalogCategory, string>,
+    studioNav: { skins: "Skins", name: "Name and style" },
+    freeRobots: "Free base", collectibleLooks: "Collectible looks",
+    preview: "Preview", toolBeltTitle: "Your assistant tools",
+    tryInChat: "Chat with current assistant", balance: "Coins", ownedCount: "Owned",
+    choose: "Apply", buyAndChoose: "Buy and apply", equipped: "Active",
+    locked: "Not enough coins", owned: "Owned", available: "Available", saving: "Applying...",
+    saveError: "Could not apply the look. Please try again.",
+    loadError: "Could not load the collection. Refresh to try again.",
+    refresh: "Refresh collection", loading: "Loading collection...",
+    coins: "coins", profileLook: "Profile look", freePrice: "free", renderModeLoading: "Preparing look",
+    category: "Category", pagination: "Collection pages", previous: "Previous page", next: "Next page",
+    empty: "No looks are available in this category yet.",
+    filters: { all: "All", robot: "Robots", animal: "Animals", fantasy: "Fantasy", nature: "Nature", cosmos: "Cosmos", minimal: "Minimal", premium: "Premium" },
+    rarity: { common: "Common", rare: "Rare", epic: "Epic", legendary: "Legendary" } satisfies Record<CompanionCatalogRarity, string>,
   },
 } as const;
 
@@ -363,27 +184,6 @@ const assistantToolIcons: Array<{
   { key: "safety", icon: ShieldCheck, accent: "#c4b5fd" },
 ];
 
-const previewOrbitItems: Array<{
-  key: AssistantWorkerToolId;
-  x: number;
-  y: number;
-}> = [
-  { key: "planning", x: 4, y: 4 },
-  { key: "nutrition", x: 61, y: 8 },
-  { key: "water", x: 0, y: 38 },
-  { key: "health", x: 70, y: 39 },
-  { key: "family", x: 7, y: 70 },
-  { key: "reminders", x: 64, y: 73 },
-  { key: "chat", x: 32, y: 0 },
-  { key: "analytics", x: 35, y: 82 },
-  { key: "safety", x: 78, y: 4 },
-] as const;
-
-const softChipSx = {
-  color: "#e5f9ff",
-  borderColor: "rgba(229,249,255,0.22)",
-};
-
 const getShopCopy = (locale: CompanionCatalogLocale): ShopCopy => {
   switch (locale) {
     case "pl":
@@ -462,960 +262,217 @@ const getToolText = (
     getAssistantWorkerToolText(key, locale, "description"),
   ] as const;
 
-const getStatusTone = ({
-  isEquipped,
-  isLocked,
-}: {
-  isEquipped: boolean;
-  isLocked: boolean;
-}) => {
-  if (isEquipped) {
-    return "success";
-  }
-
-  if (isLocked) {
-    return "warning";
-  }
-
-  return "default";
-};
-
-const CompanionShopCard = () => {
+const CompanionShopStudio = ({ userId }: { userId: string | undefined }) => {
   const dispatch = useDispatch<AppDispatch>();
   const navigate = useNavigate();
-  const profile = useSelector((state: RootState) => state.profile);
-  const assistant = profile.assistant;
-  const userId = useSelector((state: RootState) => state.auth.user?.id);
+  const assistant = useSelector((state: RootState) => state.profile.assistant);
   const savedCompanion = useSelector((state: RootState) => state.companion);
-  const progressQuery = useQuery({ queryKey: ["companion-progress", userId], enabled: Boolean(userId), retry: false, staleTime: 30_000,
-    queryFn: ({ signal }) => refreshCompanionProgressInCloud(dispatch, { userId: userId! }, signal) });
+  const progressQuery = useQuery({
+    queryKey: ["companion-progress", userId], enabled: Boolean(userId), retry: false, staleTime: 30_000,
+    queryFn: ({ signal }) => refreshCompanionProgressInCloud(dispatch, { userId: userId! }, signal),
+  });
   const canonical = Boolean(userId && savedCompanion.serverUserId === userId && savedCompanion.serverRevision);
   const companion = canonical ? savedCompanion : UNCONFIRMED_COMPANION;
   const [savingItemId, setSavingItemId] = useState<string | null>(null);
-  const [saveError, setSaveError] = useState<string | null>(null);
+  const saving = useRef(false);
+  const [saveError, setSaveError] = useState(false);
   const [activeFilter, setActiveFilter] = useState<CompanionShopFilter>("all");
+  const [page, setPage] = useState(0);
   const [previewItemId, setPreviewItemId] = useState<string | null>(null);
+  const previewRef = useRef<HTMLElement>(null);
+  const previewTitleRef = useRef<HTMLHeadingElement>(null);
+  const [toolsOpen, setToolsOpen] = useState(false);
+  const wide = useMediaQuery("(min-width: 1200px)");
+  const pageSize = wide ? 12 : 6;
   const companionRenderModePreference = useCompanionRenderModePreference();
   const { appLanguage } = useLanguage();
   const locale: CompanionCatalogLocale = appLanguage;
   const copy = getShopCopy(locale);
   const assistantDisplayName = getAssistantDisplayName(assistant.name, appLanguage);
-  const equippedItems = useMemo(
-    () => getEquippedCompanionItems(companion),
-    [companion]
-  );
-  const ownedItems = useMemo(
-    () => getOwnedCompanionItems(companion),
-    [companion]
-  );
-  const activePreview =
-    equippedItems.find((item) => item.slot === "companion") ??
-    companionShopCatalog.find((item) => item.companionKind === assistant.companionKind) ??
-    null;
-  const availableCatalogItems = useMemo(
-    () => companionShopCatalog.filter((item) => item.available),
-    []
-  );
-  const visibleCatalogItems = useMemo(
-    () =>
-      availableCatalogItems.filter((item) =>
-        matchesCompanionShopFilter(item, activeFilter)
-      ),
-    [activeFilter, availableCatalogItems]
-  );
-  const freeBaseCount = availableCatalogItems.filter(
-    (item) => item.category === "robot" && item.price === 0
-  ).length;
-  const collectibleCount = availableCatalogItems.filter(
-    (item) => item.category !== "robot" && item.price > 0
-  ).length;
-  const focusedPreview =
-    availableCatalogItems.find((item) => item.id === previewItemId) ?? activePreview;
-  const focusedPreviewOwned = focusedPreview
-    ? hasCompanionItem(companion, focusedPreview.id)
-    : false;
-  const focusedPreviewEquipped = focusedPreview
-    ? isCompanionItemEquipped(companion, focusedPreview.id)
-    : false;
-  const focusedPreviewCanBuy = focusedPreview
-    ? canPurchaseCompanionItem(companion, focusedPreview)
-    : false;
-  const focusedPreviewLocked =
-    Boolean(focusedPreview?.available) && !focusedPreviewOwned && !focusedPreviewCanBuy;
-  const focusedPreviewIsFree = (focusedPreview?.price ?? 0) === 0;
-  const focusedPreviewActionLabel =
-    focusedPreviewOwned || focusedPreviewIsFree ? copy.choose : copy.buyAndChoose;
-  const focusedPreviewStatus = focusedPreviewEquipped
-    ? copy.equipped
-    : focusedPreviewOwned
-      ? copy.owned
-      : focusedPreviewLocked
-        ? copy.locked
-        : copy.available;
+  const equippedItems = getEquippedCompanionItems(companion);
+  const ownedItems = getOwnedCompanionItems(companion);
+  const activePreview = equippedItems.find((item) => item.slot === "companion") ??
+    companionShopCatalog.find((item) => item.companionKind === assistant.companionKind) ?? null;
+  const availableCatalogItems = useMemo(() => companionShopCatalog.filter((item) => item.available), []);
+  const visibleCatalogItems = useMemo(() => availableCatalogItems.filter((item) =>
+    matchesCompanionShopFilter(item, activeFilter)), [activeFilter, availableCatalogItems]);
+  const pageCount = Math.max(1, Math.ceil(visibleCatalogItems.length / pageSize));
+  const currentPage = Math.min(page, pageCount - 1);
+  const pageItems = visibleCatalogItems.slice(currentPage * pageSize, (currentPage + 1) * pageSize);
+  const focusedPreview = availableCatalogItems.find((item) => item.id === previewItemId) ?? activePreview;
+  const owned = Boolean(focusedPreview && hasCompanionItem(companion, focusedPreview.id));
+  const equipped = Boolean(canonical && focusedPreview && isCompanionItemEquipped(companion, focusedPreview.id));
+  const locked = Boolean(focusedPreview && !owned && !canPurchaseCompanionItem(companion, focusedPreview));
+  const price = focusedPreview?.price ?? 0;
+  const actionLabel = owned || price === 0 ? copy.choose : `${copy.buyAndChoose} · ${price} ${copy.coins}`;
+  const selectedStatus = equipped ? copy.equipped : owned ? copy.owned : locked ? copy.locked : copy.available;
+  const freeBaseCount = availableCatalogItems.filter((item) => item.category === "robot" && item.price === 0).length;
+  const collectibleCount = availableCatalogItems.filter((item) => item.category !== "robot" && item.price > 0).length;
+  const previewItem = (itemId: string) => {
+    setPreviewItemId(itemId);
+    setSaveError(false);
+    if (!wide) {
+      previewRef.current?.scrollIntoView?.({ block: "start" });
+      previewTitleRef.current?.focus({ preventScroll: true });
+    }
+  };
 
   const handleItemAction = async (item: CompanionCatalogItem) => {
-    const isOwned = hasCompanionItem(companion, item.id);
-    const canBuy = canPurchaseCompanionItem(companion, item);
-
-    if (
-      !canonical ||
-      savingItemId !== null ||
-      !item.available ||
-      isCompanionItemEquipped(companion, item.id)
-    ) {
-      return;
-    }
-
-    if (!isOwned && !canBuy) {
-      return;
-    }
-
+    if (!canonical || saving.current || !item.available || isCompanionItemEquipped(companion, item.id) ||
+      (!hasCompanionItem(companion, item.id) && !canPurchaseCompanionItem(companion, item))) return;
+    saving.current = true;
     setSavingItemId(item.id);
-    setSaveError(null);
-
+    setSaveError(false);
     try {
-      await applyCompanionShopSelectionInCloud(
-        dispatch,
-        {
-          userId: userId ?? "",
-        },
-        item
-      );
+      await applyCompanionShopSelectionInCloud(dispatch, { userId: userId ?? "" }, item);
     } catch {
-      setSaveError(copy.saveError);
+      setSaveError(true);
     } finally {
+      saving.current = false;
       setSavingItemId(null);
     }
   };
+
   return (
-    <Paper
-      elevation={0}
-      className="sn-premium-panel"
-      data-companion-shop-studio="true"
-      sx={{
-        p: { xs: 1, md: 3 },
-        borderRadius: 1,
-        overflow: "hidden",
-        border: "1px solid rgba(34, 211, 238, 0.22)",
-        color: "#e5f9ff",
-        background:
-          "linear-gradient(115deg, rgba(34,211,238,0.08) 0 1px, transparent 1px 128px), linear-gradient(145deg, #020617 0%, #071322 46%, #061f1b 100%)",
-        "body[data-sn-color-mode='light'] &.MuiPaper-root": {
-          backgroundColor: "#020617",
-          backgroundImage: "none",
-          "& .MuiPaper-root": {
-            backgroundColor: "#0b1924",
-            backgroundImage: "none",
-          },
-          "& .MuiChip-colorDefault": {
-            color: "#e5f9ff",
-            backgroundColor: "rgba(229,249,255,0.1)",
-          },
-        },
-      }}
-    >
-      <Stack spacing={{ xs: 1.2, md: 2.5 }}>
-        <Stack
-          direction={{ xs: "column", md: "row" }}
-          spacing={{ xs: 1, md: 1.5 }}
-          justifyContent="space-between"
-          alignItems={{ xs: "flex-start", md: "center" }}
-        >
-          <Stack spacing={{ xs: 0.3, md: 0.8 }} sx={{ maxWidth: 780 }}>
-            <Stack direction="row" spacing={1} alignItems="center">
-              <Sparkles size={18} color="#67e8f9" />
-              <Typography
-                variant="overline"
-                sx={{ color: "#67e8f9", fontWeight: 900, letterSpacing: 0 }}
-              >
-                {copy.studioEyebrow}
-              </Typography>
-            </Stack>
-            <Typography
-              component="h2"
-              variant="h5"
-              sx={{ fontWeight: 950, fontSize: { xs: 18, md: 24 } }}
-            >
-              {copy.title}
-            </Typography>
-            <Typography
-              sx={{
-                color: "rgba(229,249,255,0.78)",
-                display: { xs: "none", md: "block" },
-              }}
-            >
-              {copy.subtitle}
-            </Typography>
-            <Typography
-              variant="body2"
-              sx={{ color: "#a7f3d0", fontWeight: 900, display: { xs: "none", md: "block" } }}
-            >
-              {copy.sameBrain}
-            </Typography>
+    <Box className="sn-premium-panel" data-companion-shop-studio="true" sx={{ minWidth: 0 }}>
+      <Stack spacing={2}>
+        <Stack direction="row" useFlexGap flexWrap="wrap" gap={1} alignItems="center" justifyContent="space-between">
+          <Stack component="nav" aria-label={copy.title} direction="row" gap={1} useFlexGap flexWrap="wrap">
+            <Button component="a" href="#companion-collection" startIcon={<Sparkles size={17} />} aria-current="page">
+              {copy.studioNav.skins}
+            </Button>
+            <Button component={RouterLink} to="/profile#assistant" startIcon={<Pencil size={17} />}>
+              {copy.studioNav.name}
+            </Button>
           </Stack>
-          <Stack
-            direction="row"
-            spacing={1}
-            useFlexGap
-            flexWrap={{ xs: "nowrap", sm: "wrap" }}
-            sx={{
-              maxWidth: "100%",
-              overflowX: { xs: "auto", sm: "visible" },
-              scrollbarWidth: "none",
-              "&::-webkit-scrollbar": { display: "none" },
-            }}
-          >
-            <Tooltip title={copy.refresh}><span><IconButton aria-label={copy.refresh} disabled={!userId || progressQuery.isFetching || savingItemId !== null} onClick={() => void progressQuery.refetch()}><RefreshCw size={18} /></IconButton></span></Tooltip>
-            <Chip label={`${copy.balance}: ${canonical ? companion.coins : "..."}`} color="primary" size="small" />
-            <Chip
-              label={`${copy.equippedCount}: ${companion.equippedItemIds.length}`}
-              variant="outlined"
-              size="small"
-              sx={softChipSx}
-            />
-            <Chip
-              label={`${copy.ownedCount}: ${ownedItems.length}`}
-              variant="outlined"
-              size="small"
-              sx={softChipSx}
-            />
+          <Stack direction="row" alignItems="center" spacing={1}>
+            <Typography variant="body2" role="status">{copy.balance}: {canonical ? companion.coins : "—"}</Typography>
+            <Tooltip title={copy.refresh}><span>
+              <IconButton aria-label={copy.refresh} disabled={!userId || progressQuery.isFetching || savingItemId !== null}
+                onClick={() => void progressQuery.refetch()}><RefreshCw size={18} /></IconButton>
+            </span></Tooltip>
           </Stack>
         </Stack>
-
-        {progressQuery.isFetching && <Typography role="status" variant="body2">{copy.loading}</Typography>}
-        {progressQuery.isError && <Alert severity="warning">{copy.saveError}</Alert>}
-        {saveError ? (
-          <Typography color="error" variant="body2" sx={{ fontWeight: 800 }}>
-            {saveError}
-          </Typography>
-        ) : null}
-
-        <Box
-          sx={{
-            display: "grid",
-            gridTemplateColumns: {
-              xs: "minmax(0, 1fr)",
-              lg: "190px minmax(0, 0.98fr) minmax(0, 1.02fr)",
-            },
-            gap: 2,
-            alignItems: "start",
-          }}
-        >
-          <Paper
-            variant="outlined"
-            data-companion-shop-studio-nav="true"
-            sx={{
-              p: 1.25,
-              borderRadius: 1,
-              borderColor: "rgba(139, 92, 246, 0.28)",
-              color: "inherit",
-              background:
-                "linear-gradient(160deg, rgba(17,24,39,0.84), rgba(15,23,42,0.52))",
-              display: { xs: "none", lg: "block" },
-            }}
-          >
-            <Stack spacing={1}>
-              {[
-                { key: "skins", Icon: Sparkles },
-                { key: "name", Icon: MessageCircle },
-                { key: "voice", Icon: Bell },
-                { key: "personality", Icon: HeartPulse },
-                { key: "greeting", Icon: MessageCircle },
-                { key: "motion", Icon: Activity },
-                { key: "themes", Icon: Droplets },
-              ].map(({ key, Icon }, index) => (
-                <Box
-                  key={key}
-                  sx={{
-                    px: 1.15,
-                    py: 1,
-                    display: "flex",
-                    alignItems: "center",
-                    gap: 1,
-                    borderRadius: 1,
-                    border:
-                      index === 0
-                        ? "1px solid rgba(168,85,247,0.58)"
-                        : "1px solid transparent",
-                    color: index === 0 ? "#d8b4fe" : "rgba(229,249,255,0.74)",
-                    background:
-                      index === 0
-                        ? "linear-gradient(90deg, rgba(88,28,135,0.52), rgba(14,165,233,0.08))"
-                        : "transparent",
-                  }}
-                >
-                  <Icon size={17} />
-                  <Typography variant="body2" sx={{ fontWeight: 900 }}>
-                    {copy.studioNav[key as keyof typeof copy.studioNav]}
-                  </Typography>
-                </Box>
-              ))}
-              <Box
-                sx={{
-                  mt: 1,
-                  p: 1.25,
-                  borderRadius: 1,
-                  border: "1px solid rgba(251,191,36,0.24)",
-                  background: "rgba(251,191,36,0.08)",
-                }}
-              >
-                <Stack spacing={0.8}>
-                  <Stack direction="row" spacing={0.8} alignItems="center">
-                    <Sparkles size={17} color="#facc15" />
-                    <Typography variant="body2" sx={{ fontWeight: 950 }}>
-                      {copy.studioNav.premium}
-                    </Typography>
-                  </Stack>
-                  <Typography variant="caption" sx={{ color: "rgba(229,249,255,0.65)" }}>
-                    {copy.collectibleLooks}
-                  </Typography>
-                </Stack>
-              </Box>
-              <Box
-                sx={{
-                  mt: 1,
-                  p: 1.25,
-                  borderRadius: 1,
-                  border: "1px solid rgba(34,211,238,0.2)",
-                  background: "rgba(34,211,238,0.06)",
-                }}
-              >
-                <Typography variant="body2" sx={{ fontWeight: 950 }}>
-                  {copy.studioNav.helpTitle}
-                </Typography>
-                <Typography
-                  variant="caption"
-                  sx={{ color: "rgba(229,249,255,0.64)", lineHeight: 1.35 }}
-                >
-                  {copy.studioNav.helpBody}
-                </Typography>
-              </Box>
-            </Stack>
-          </Paper>
-
-          <Paper
-            variant="outlined"
-            sx={{
-              p: { xs: 1, md: 2.5 },
-              borderRadius: 1,
-              borderColor: "rgba(34, 211, 238, 0.2)",
-              color: "inherit",
-              background:
-                "linear-gradient(155deg, rgba(15,23,42,0.82), rgba(8,47,73,0.42))",
-            }}
-          >
-            <Stack spacing={{ xs: 1, md: 2 }}>
-              <Stack spacing={0.35}>
-                <Typography sx={{ fontWeight: 950 }}>
-                  {copy.studioTitle}
-                </Typography>
-                <Typography
-                  variant="body2"
-                  sx={{ color: "rgba(229,249,255,0.7)", display: { xs: "none", md: "block" } }}
-                >
-                  {copy.studioSubtitle}
-                </Typography>
-              </Stack>
-
-              <Stack
-                data-companion-shop-collection-summary="true"
-                direction="row"
-                spacing={1}
-                useFlexGap
-                flexWrap={{ xs: "nowrap", sm: "wrap" }}
-                sx={{
-                  overflowX: { xs: "auto", sm: "visible" },
-                  scrollbarWidth: "none",
-                  "&::-webkit-scrollbar": { display: "none" },
-                }}
-              >
-                <Chip
-                  label={`${copy.freeRobots}: ${freeBaseCount}`}
-                  size="small"
-                  sx={{
-                    color: "#dffbff",
-                    borderColor: "rgba(34,211,238,0.42)",
-                    background: "rgba(34,211,238,0.1)",
-                    fontWeight: 900,
-                  }}
-                  variant="outlined"
-                />
-                <Chip
-                  label={`${copy.collectibleLooks}: ${collectibleCount}`}
-                  size="small"
-                  sx={{
-                    color: "#fef3c7",
-                    borderColor: "rgba(251,191,36,0.42)",
-                    background: "rgba(251,191,36,0.1)",
-                    fontWeight: 900,
-                  }}
-                  variant="outlined"
-                />
-              </Stack>
-
-              <Stack
-                direction="row"
-                spacing={1}
-                useFlexGap
-                flexWrap={{ xs: "nowrap", sm: "wrap" }}
-                sx={{
-                  overflowX: { xs: "auto", sm: "visible" },
-                  scrollbarWidth: "none",
-                  "&::-webkit-scrollbar": { display: "none" },
-                }}
-              >
-                {companionShopFilters.map((filter) => (
-                  <Chip
-                    key={filter}
-                    label={getFilterLabel(copy.filters, filter)}
-                    color={activeFilter === filter ? "primary" : "default"}
-                    variant={activeFilter === filter ? "filled" : "outlined"}
-                    size="small"
-                    onClick={() => setActiveFilter(filter)}
-                    sx={{
-                      fontWeight: 900,
-                      color: activeFilter === filter ? undefined : "#dffbff",
-                      borderColor: "rgba(229,249,255,0.2)",
-                      "&:focus-visible": {
-                        outline: "2px solid #67e8f9",
-                        outlineOffset: 2,
-                      },
-                    }}
-                  />
-                ))}
-              </Stack>
-
-              <Box
-                data-companion-shop-mobile-collection-rail="true"
-                sx={{
-                  display: "grid",
-                  gridTemplateColumns: {
-                    xs: "repeat(2, minmax(0, 1fr))",
-                    sm: "repeat(3, minmax(0, 1fr))",
-                  },
-                  gap: 1.1,
-                  maxHeight: { xs: "min(54vh, 560px)", md: "min(64vh, 680px)" },
-                  overflowY: "auto",
-                  overscrollBehavior: "contain",
-                  pr: { xs: 0.5, md: 0 },
-                  scrollPaddingBottom: 12,
-                  "&::-webkit-scrollbar": {
-                    width: 8,
-                  },
-                  "&::-webkit-scrollbar-thumb": {
-                    background: "rgba(34,211,238,0.28)",
-                    borderRadius: 999,
-                  },
-                }}
-              >
-                {visibleCatalogItems.map((item) => {
-                  const isOwned = hasCompanionItem(companion, item.id);
-                  const isEquipped = isCompanionItemEquipped(companion, item.id);
-                  const canBuy = canPurchaseCompanionItem(companion, item);
-                  const isLocked = item.available && !isOwned && !canBuy;
-                  const isFree = item.price === 0;
-                  const isFocused = focusedPreview?.id === item.id;
-                  const statusLabel = isEquipped
-                    ? copy.equipped
-                    : isOwned
-                      ? copy.owned
-                      : isLocked
-                        ? copy.locked
-                        : copy.available;
-                  const actionLabel = isOwned || isFree ? copy.choose : copy.buyAndChoose;
-                  const priceLabel = isFree ? copy.freePrice : `${item.price} ${copy.coins}`;
-                  const isSaving = savingItemId === item.id;
-                  const buttonDisabled = !canonical || savingItemId !== null || isEquipped || isLocked;
-
-                  return (
-                    <Paper
-                      key={item.id}
-                      variant="outlined"
-                      tabIndex={0}
-                      onMouseEnter={() => setPreviewItemId(item.id)}
-                      onFocus={() => setPreviewItemId(item.id)}
-                      onClick={() => setPreviewItemId(item.id)}
-                      sx={{
-                        p: 1,
-                        minWidth: 0,
-                        borderRadius: 1,
-                        minHeight: { xs: 188, md: 230 },
-                        cursor: "pointer",
-                        borderColor: isFocused
-                          ? "rgba(34,211,238,0.72)"
-                          : isEquipped
-                            ? "rgba(74,222,128,0.6)"
-                            : "rgba(148,163,184,0.2)",
-                        color: "inherit",
-                        background: isFocused
-                          ? "linear-gradient(150deg, rgba(8,145,178,0.28), rgba(88,28,135,0.16))"
-                          : "linear-gradient(150deg, rgba(15,23,42,0.72), rgba(15,118,110,0.12))",
-                        boxShadow: isFocused
-                          ? "0 18px 42px rgba(34,211,238,0.16)"
-                          : "none",
-                        transition:
-                          "transform 180ms ease, border-color 180ms ease, box-shadow 180ms ease",
-                        "&:hover, &:focus-visible": {
-                          transform: "translateY(-3px)",
-                          borderColor: "rgba(34,211,238,0.72)",
-                          outline: "none",
-                        },
-                      }}
-                    >
-                      <Stack spacing={0.9} sx={{ height: "100%" }}>
-                        {item.companionKind ? (
-                          <Box
-                            sx={{
-                              minHeight: { xs: 78, md: 102 },
-                              display: "grid",
-                              placeItems: "center",
-                              borderRadius: 1,
-                              background:
-                                "linear-gradient(145deg, rgba(34,211,238,0.14), rgba(15,23,42,0.18))",
-                            }}
-                          >
-                            <AssistantAvatar
-                              name={getCatalogText(item.title, locale)}
-                              variant={item.companionKind}
-                              mood={isEquipped ? "celebrate" : isFocused ? "coach" : "happy"}
-                              size={82}
-                              active={isEquipped || isFocused}
-                            />
-                          </Box>
-                        ) : null}
-                        <Stack direction="row" spacing={0.6} useFlexGap flexWrap="wrap">
-                          <Chip
-                            label={getRarityLabel(copy.rarity, item.rarity)}
-                            size="small"
-                            color={item.rarity === "legendary" ? "secondary" : "default"}
-                          />
-                          <Chip
-                            label={statusLabel}
-                            size="small"
-                            color={getStatusTone({ isEquipped, isLocked })}
-                            variant={isEquipped ? "filled" : "outlined"}
-                            sx={{
-                              color: isEquipped ? undefined : "#dffbff",
-                              borderColor: "rgba(229,249,255,0.22)",
-                            }}
-                          />
-                        </Stack>
-                        <Typography sx={{ fontWeight: 950, lineHeight: 1.15 }}>
-                          {getCatalogText(item.title, locale)}
-                        </Typography>
-                        <Typography
-                          variant="body2"
-                          sx={{
-                            color: "rgba(229,249,255,0.68)",
-                            lineHeight: 1.35,
-                            flexGrow: 1,
-                          }}
-                        >
-                          {getCatalogText(item.tagLabel, locale)}
-                        </Typography>
-                        <Stack spacing={0.75}>
-                          <Typography sx={{ fontWeight: 700, fontSize: 14, color: "#a7f3d0", overflowWrap: "anywhere" }}>
-                            {priceLabel}
-                          </Typography>
-                          <Button
-                            size="small"
-                            variant={isEquipped ? "contained" : "outlined"}
-                            disabled={buttonDisabled}
-                            onClick={(event) => {
-                              event.stopPropagation();
-                              void handleItemAction(item);
-                            }}
-                            sx={{
-                              width: "100%",
-                              minHeight: 36,
-                              minWidth: 0,
-                              textTransform: "none",
-                              fontWeight: 900,
-                              color: isEquipped ? undefined : "#dffbff",
-                              backgroundColor: isEquipped ? undefined : COLLECTION_ACTION_BACKGROUND,
-                              borderColor: "rgba(229,249,255,0.24)",
-                              "&:hover": {
-                                backgroundColor: COLLECTION_HIGHLIGHT_COLOR,
-                              },
-                              "&.Mui-disabled": {
-                                color: "rgba(229,249,255,0.5)",
-                                borderColor: "rgba(229,249,255,0.12)",
-                              },
-                            }}
-                          >
-                            {isSaving
-                              ? copy.saving
-                              : isEquipped
-                                ? copy.equipped
-                                : actionLabel}
-                          </Button>
-                        </Stack>
-                      </Stack>
-                    </Paper>
-                  );
-                })}
-              </Box>
-            </Stack>
-          </Paper>
-
-          <Paper
-            variant="outlined"
-            data-companion-live-preview="true"
-            sx={{
-              minWidth: 0,
-              width: "100%",
-              position: "relative",
-              minHeight: { xs: 320, sm: 430, lg: 620 },
-              p: { xs: 1.25, md: 3 },
-              borderRadius: 1,
-              overflow: "hidden",
-              borderColor: "rgba(34, 211, 238, 0.24)",
-              color: "inherit",
-              background:
-                "linear-gradient(115deg, rgba(34,211,238,0.08) 0 1px, transparent 1px 118px), linear-gradient(145deg, rgba(2,6,23,0.88), rgba(8,47,73,0.5))",
-            }}
-          >
-            <Box
-              sx={{
-                position: "absolute",
-                inset: "11% 8% auto",
-                height: "48%",
-                border: "1px solid rgba(34,211,238,0.28)",
-                borderRadius: "50%",
-                transform: "rotate(-10deg)",
-              }}
-            />
-            <Box
-              sx={{
-                position: "absolute",
-                right: { xs: 18, md: 34 },
-                bottom: 18,
-                width: { xs: 120, md: 190 },
-                height: 2,
-                background: "linear-gradient(90deg, transparent, rgba(34,211,238,0.56), transparent)",
-              }}
-            />
-            <Stack spacing={{ xs: 1.1, md: 2.2 }} sx={{ position: "relative", zIndex: 1, height: "100%" }}>
-              <Stack spacing={0.5}>
-                <Typography variant="overline" sx={{ color: "#67e8f9", fontWeight: 900 }}>
-                  {copy.preview}
-                </Typography>
-                <Typography sx={{ color: "rgba(229,249,255,0.68)", display: { xs: "none", md: "block" } }}>
-                  {copy.previewHint}
-                </Typography>
-              </Stack>
-
-              <Box
-                sx={{
-                  position: "relative",
-                  minHeight: { xs: 180, md: 320 },
-                  display: "grid",
-                  placeItems: "center",
-                }}
-              >
-                {previewOrbitItems.map(({ key, x, y }, index) => {
-                  const [label, description] = getToolText(locale, key);
-                  const toolMeta = assistantToolIcons.find((item) => item.key === key);
-                  const OrbitIcon = toolMeta?.icon ?? Sparkles;
-                  const accent = toolMeta?.accent ?? "#67e8f9";
-
-                  return (
-                    <Paper
-                      key={key}
-                      variant="outlined"
-                      data-companion-live-preview-orbit="true"
-                      sx={{
-                        position: "absolute",
-                        left: `${x}%`,
-                        top: `${y}%`,
-                        transform: x > 55 ? "translateX(-50%)" : "none",
-                        p: 1.1,
-                        borderRadius: 1,
-                        width: { xs: 128, md: 158 },
-                        color: "inherit",
-                        borderColor: `${accent}55`,
-                        background: "rgba(15,23,42,0.72)",
-                        backdropFilter: "blur(14px)",
-                        display: {
-                          xs: "none",
-                          md: index > 5 ? "none" : "block",
-                          xl: "block",
-                        },
-                      }}
-                    >
-                      <Stack direction="row" spacing={0.75} alignItems="flex-start">
-                        <Box
-                          sx={{
-                            width: 24,
-                            height: 24,
-                            mt: 0.15,
-                            flex: "0 0 auto",
-                            display: "grid",
-                            placeItems: "center",
-                            borderRadius: "50%",
-                            color: accent,
-                            background: `${accent}1f`,
-                          }}
-                        >
-                          <OrbitIcon size={14} />
-                        </Box>
-                        <Box sx={{ minWidth: 0 }}>
-                          <Typography
-                            variant="caption"
-                            sx={{ color: "#f8fafc", fontWeight: 950, lineHeight: 1.15 }}
-                          >
-                            {label}
-                          </Typography>
-                          <Typography
-                            variant="caption"
-                            sx={{
-                              color: "rgba(229,249,255,0.64)",
-                              display: { xs: "none", md: "block" },
-                              lineHeight: 1.25,
-                            }}
-                          >
-                            {description}
-                          </Typography>
-                        </Box>
-                      </Stack>
-                    </Paper>
-                  );
-                })}
-
-                <Box
-                  sx={{
-                    width: { xs: 220, md: 280 },
-                    aspectRatio: "1",
-                    borderRadius: "50%",
-                    display: "grid",
-                    placeItems: "center",
-                    background:
-                      "linear-gradient(145deg, rgba(103,232,249,0.18), rgba(15,23,42,0.04) 58%, transparent 64%)",
-                    boxShadow: "0 0 90px rgba(34,211,238,0.18)",
-                  }}
-                >
-                  <AssistantAvatar
-                    name={assistantDisplayName}
-                    variant={focusedPreview?.companionKind ?? assistant.companionKind}
-                    mood={focusedPreviewEquipped ? "celebrate" : "coach"}
-                    size={companionRenderModePreference.value === "3d" ? 190 : 136}
+        {progressQuery.isError && <Alert severity="warning">{copy.loadError}</Alert>}
+        {!canonical && !progressQuery.isError && <Typography role="status" variant="body2" color="text.secondary">{copy.loading}</Typography>}
+        <Box sx={{ display: "grid", gridTemplateColumns: { xs: "minmax(0, 1fr)", lg: "minmax(0, 1fr) minmax(280px, 340px)" }, gap: 2, alignItems: "start" }}>
+          <Paper ref={previewRef} component="section" variant="outlined" data-companion-live-preview="true" aria-label={copy.preview}
+            sx={{ order: { xs: 0, lg: 1 }, p: 2, minWidth: 0, borderRadius: 1, background: "var(--sn-surface-glass)", borderColor: "var(--sn-border-strong)", scrollMarginTop: "calc(var(--sn-shell-header-height, 64px) + 12px)" }}>
+            <Stack spacing={1.5}>
+              <Stack direction="row" spacing={1.5} alignItems="center">
+                <Box data-companion-preview-art="true" sx={{ width: 104, height: 144, flex: "0 0 104px", display: "grid", placeItems: "center" }}>
+                  <AssistantAvatar name={assistantDisplayName} variant={focusedPreview?.companionKind ?? assistant.companionKind}
+                    mood={equipped ? "celebrate" : "coach"} size={88}
                     renderMode={companionRenderModePreference.value}
-                    loadingFallback={
-                      <Companion3DLoadingFallback
-                        label={copy.renderModeLoading}
-                        size={148}
-                      />
-                    }
-                    on3dLoadError={companionRenderModePreference.mark3dRuntimeError}
-                    active
-                  />
+                    loadingFallback={<Companion3DLoadingFallback label={copy.renderModeLoading} size={88} />}
+                    on3dLoadError={companionRenderModePreference.mark3dRuntimeError} active />
                 </Box>
-              </Box>
-
-              <Paper
-                variant="outlined"
-                sx={{
-                  p: { xs: 1.1, md: 2 },
-                  mt: "auto",
-                  borderRadius: 1,
-                  color: "inherit",
-                  borderColor: COLLECTION_HIGHLIGHT_COLOR,
-                  background: "rgba(2,6,23,0.62)",
-                }}
-              >
-                <Stack spacing={1.4}>
-                  <Stack
-                    direction={{ xs: "column", sm: "row" }}
-                    spacing={1}
-                    justifyContent="space-between"
-                    alignItems={{ xs: "flex-start", sm: "center" }}
-                  >
-                    <Stack spacing={0.4}>
-                      <Typography variant="overline" sx={{ color: "#a7f3d0", fontWeight: 900 }}>
-                        {copy.currentSelection}
-                      </Typography>
-                      <Typography variant="h6" sx={{ fontWeight: 950, fontSize: { xs: 17, md: 20 } }}>
-                        {focusedPreview
-                          ? getCatalogText(focusedPreview.title, locale)
-                          : copy.profileLook}
-                      </Typography>
-                    </Stack>
-                    {focusedPreview ? (
-                      <Chip
-                        label={focusedPreviewStatus}
-                        color={getStatusTone({
-                          isEquipped: focusedPreviewEquipped,
-                          isLocked: focusedPreviewLocked,
-                        })}
-                      />
-                    ) : null}
-                  </Stack>
-                  <Typography
-                    sx={{
-                      color: "rgba(229,249,255,0.72)",
-                      display: { xs: "none", md: "block" },
-                    }}
-                  >
-                    {focusedPreview
-                      ? getCatalogText(focusedPreview.description, locale)
-                      : assistantDisplayName}
+                <Stack spacing={0.7} sx={{ minWidth: 0 }}>
+                  <Typography variant="caption" color="text.secondary">{copy.preview}</Typography>
+                  <Typography ref={previewTitleRef} component="h2" tabIndex={-1} aria-live="polite" variant="subtitle1" sx={{ fontWeight: 800, overflowWrap: "anywhere" }}>
+                    {focusedPreview ? getCatalogText(focusedPreview.title, locale) : copy.profileLook}
                   </Typography>
-                  {focusedPreview ? (
-                    <Stack
-                      direction={{ xs: "column", sm: "row" }}
-                      spacing={1}
-                      alignItems={{ xs: "stretch", sm: "center" }}
-                    >
-                      <Button
-                        variant="contained"
-                        disabled={
-                          !canonical ||
-                          savingItemId !== null ||
-                          focusedPreviewEquipped ||
-                          focusedPreviewLocked
-                        }
-                        onClick={() => void handleItemAction(focusedPreview)}
-                        sx={{ textTransform: "none", fontWeight: 950 }}
-                      >
-                        {savingItemId === focusedPreview.id
-                          ? copy.saving
-                          : focusedPreviewEquipped
-                            ? copy.equipped
-                            : focusedPreviewActionLabel}
-                      </Button>
-                      <Button
-                        variant="outlined"
-                        startIcon={<MessageCircle size={16} />}
-                        onClick={() => navigate("/coach?section=chat")}
-                        sx={{
-                          textTransform: "none",
-                          fontWeight: 900,
-                          color: "#dffbff",
-                          backgroundColor: COLLECTION_ACTION_BACKGROUND,
-                          borderColor: "rgba(229,249,255,0.24)",
-                          "&:hover": {
-                            backgroundColor: COLLECTION_HIGHLIGHT_COLOR,
-                            borderColor: "#67e8f9",
-                          },
-                        }}
-                      >
-                        {copy.tryInChat}
-                      </Button>
-                      <Typography sx={{ ml: { sm: "auto" }, fontWeight: 950, color: "#a7f3d0" }}>
-                        {focusedPreview.price === 0
-                          ? copy.freePrice
-                          : `${focusedPreview.price} ${copy.coins}`}
-                      </Typography>
-                    </Stack>
-                  ) : null}
+                  {canonical && <Typography variant="body2" color={equipped ? "success.main" : "text.secondary"} role="status">
+                    {selectedStatus}{locked ? ` · ${price} ${copy.coins}` : ""}
+                  </Typography>}
                 </Stack>
-              </Paper>
+              </Stack>
+              {saveError && <Alert severity="error">{copy.saveError}</Alert>}
+              <Button variant="contained" disabled={!canonical || savingItemId !== null || equipped || locked || !focusedPreview}
+                onClick={() => { if (focusedPreview) void handleItemAction(focusedPreview); }}
+                data-companion-confirm="true" sx={{ minHeight: 64, whiteSpace: "normal", "&.Mui-disabled": { background: "var(--sn-surface-elevated)", color: "text.secondary", border: "1px solid var(--sn-border-soft)" } }}>
+                {savingItemId ? copy.saving : equipped ? copy.equipped : actionLabel}
+              </Button>
+              {canonical && activePreview && !equipped && <Typography variant="caption" color="text.secondary" data-companion-active-look="true">
+                {copy.equipped}: {getCatalogText(activePreview.title, locale)}
+              </Typography>}
+              <Button variant="text" startIcon={<MessageCircle size={17} />} onClick={() => navigate("/coach?section=chat")}
+                sx={{ minHeight: 44, whiteSpace: "normal" }}>{copy.tryInChat}</Button>
             </Stack>
           </Paper>
-        </Box>
 
-        <Paper
-          variant="outlined"
-          data-companion-shop-capabilities="true"
-          sx={{
-            p: 2,
-            borderRadius: 1,
-            color: "inherit",
-            borderColor: "rgba(34, 211, 238, 0.18)",
-            background: "rgba(2,6,23,0.46)",
-          }}
-        >
-          <Stack spacing={1.5}>
-            <Stack spacing={0.4}>
-              <Typography sx={{ fontWeight: 950 }}>{copy.toolBeltTitle}</Typography>
-              <Typography variant="body2" sx={{ color: "rgba(229,249,255,0.7)" }}>
-                {copy.toolBeltSubtitle}
-              </Typography>
-            </Stack>
-            <Box
-              data-companion-shop-tool-rail="true"
-              sx={{
-                display: { xs: "flex", md: "grid" },
-                gridTemplateColumns: {
-                  md: "repeat(3, minmax(0, 1fr))",
-                  lg: "repeat(5, minmax(0, 1fr))",
-                },
-                gap: 1,
-                overflowX: { xs: "auto", md: "visible" },
-                overscrollBehaviorX: "contain",
-                pb: { xs: 0.5, md: 0 },
-                scrollSnapType: { xs: "x mandatory", md: "none" },
-                "& > *": {
-                  flex: { xs: "0 0 176px", md: "initial" },
-                  scrollSnapAlign: "start",
-                },
-                "&::-webkit-scrollbar": {
-                  height: 8,
-                },
-                "&::-webkit-scrollbar-thumb": {
-                  background: "rgba(34,211,238,0.28)",
-                  borderRadius: 999,
-                },
-              }}
-            >
-              {assistantWorkerTools.map((tool) => {
-                const toolMeta =
-                  assistantToolIcons.find((item) => item.key === tool.id) ??
-                  assistantToolIcons[0]!;
-                const ToolIcon = toolMeta.icon;
-                const accent = tool.accent || toolMeta.accent;
-                const [title, description] = getToolText(locale, tool.id);
-
-                return (
-                  <Box
-                    key={tool.id}
-                    sx={{
-                      p: 1.2,
-                      minHeight: 112,
-                      borderRadius: 1,
-                      border: "1px solid rgba(148,163,184,0.16)",
-                      background:
-                        "linear-gradient(150deg, rgba(15,23,42,0.72), rgba(15,118,110,0.1))",
-                      transition: "transform 180ms ease, border-color 180ms ease",
-                      "&:hover": {
-                        transform: "translateY(-2px)",
-                        borderColor: accent,
-                      },
-                    }}
-                  >
-                    <Stack spacing={0.8}>
-                      <Box
-                        sx={{
-                          width: 34,
-                          height: 34,
-                          display: "grid",
-                          placeItems: "center",
-                          borderRadius: "50%",
-                          color: accent,
-                          background: `${accent}1f`,
-                        }}
-                      >
-                        <ToolIcon size={18} />
+          <Box component="section" id="companion-collection" aria-label={copy.studioNav.skins} sx={{ order: { xs: 1, lg: 0 }, minWidth: 0, scrollMarginTop: "calc(var(--sn-shell-header-height, 64px) + 12px)" }}>
+            <Stack spacing={1.5}>
+              <Stack direction={{ xs: "column", sm: "row" }} spacing={1.5} alignItems={{ xs: "stretch", sm: "center" }} justifyContent="space-between">
+                <Box sx={{ minWidth: 0 }}>
+                  <Typography component="h2" variant="subtitle1" sx={{ fontWeight: 800 }}>{copy.studioNav.skins}</Typography>
+                  <Typography variant="caption" color="text.secondary" data-companion-shop-collection-summary="true">
+                    {copy.freeRobots}: {freeBaseCount} · {copy.collectibleLooks}: {collectibleCount} · {copy.ownedCount}: {canonical ? ownedItems.length : "—"}
+                  </Typography>
+                </Box>
+                <TextField select size="small" label={copy.category} value={activeFilter} disabled={savingItemId !== null}
+                  onChange={(event) => { setActiveFilter(event.target.value as CompanionShopFilter); setPage(0); }}
+                  sx={{ minWidth: { xs: 0, sm: 180 }, "& .MuiInputBase-root": { minHeight: 44 } }}>
+                  {companionShopFilters.map((filter) => <MenuItem key={filter} value={filter}>{getFilterLabel(copy.filters, filter)}</MenuItem>)}
+                </TextField>
+              </Stack>
+              <Box data-companion-shop-collection="true" sx={{ display: "grid", gridTemplateColumns: { xs: "repeat(2, minmax(0, 1fr))", sm: "repeat(3, minmax(0, 1fr))", lg: "repeat(4, minmax(0, 1fr))" }, gap: 1 }}>
+                {pageItems.map((item) => {
+                  const isFocused = focusedPreview?.id === item.id;
+                  const isEquipped = canonical && isCompanionItemEquipped(companion, item.id);
+                  const isOwned = canonical && hasCompanionItem(companion, item.id);
+                  return (
+                    <ButtonBase key={item.id} data-companion-preview={item.id} aria-pressed={isFocused}
+                      aria-label={`${copy.preview}: ${getCatalogText(item.title, locale)}`}
+                      disabled={savingItemId !== null}
+                      onClick={() => previewItem(item.id)}
+                      sx={{ display: "flex", flexDirection: "column", alignItems: "stretch", gap: 0.5, minWidth: 0, minHeight: 196, p: 1, borderRadius: 1,
+                        border: "1px solid", borderColor: isFocused ? "var(--sn-accent)" : "var(--sn-border-soft)", background: isFocused ? "var(--sn-accent-soft)" : "var(--sn-surface-glass)",
+                        color: "text.primary", textAlign: "left", "&.Mui-focusVisible": { outline: "2px solid var(--sn-accent)", outlineOffset: 2 } }}>
+                      <Box sx={{ height: 96, display: "grid", placeItems: "center", width: "100%" }}>
+                        <AssistantAvatar name={getCatalogText(item.title, locale)} variant={item.companionKind ?? assistant.companionKind}
+                          mood={isEquipped ? "celebrate" : "happy"} size={56} active={isEquipped || isFocused} />
                       </Box>
-                      <Typography sx={{ fontWeight: 950, lineHeight: 1.2 }}>
-                        {title}
+                      <Typography component="span" variant="body2" sx={{ fontWeight: 800, minHeight: 36, lineHeight: "18px", overflowWrap: "anywhere" }}>
+                        {getCatalogText(item.title, locale)}
                       </Typography>
-                      <Typography
-                        variant="caption"
-                        sx={{ color: "rgba(229,249,255,0.62)", lineHeight: 1.35 }}
-                      >
-                        {description}
+                      <Typography component="span" variant="caption" color="text.secondary">
+                        {isEquipped ? copy.equipped : isOwned ? copy.owned : getRarityLabel(copy.rarity, item.rarity)}
                       </Typography>
-                    </Stack>
-                  </Box>
-                );
+                      <Typography component="span" variant="caption" sx={{ color: "text.primary", fontWeight: 700 }}>
+                        {item.price === 0 ? copy.freePrice : `${item.price} ${copy.coins}`}
+                      </Typography>
+                    </ButtonBase>
+                  );
+                })}
+              </Box>
+              {pageItems.length === 0 && <Typography color="text.secondary" role="status">{copy.empty}</Typography>}
+              <Stack component="nav" aria-label={copy.pagination} direction="row" justifyContent="space-between" alignItems="center" sx={{ minHeight: 44 }}>
+                <Tooltip title={copy.previous}><span><IconButton aria-label={copy.previous} disabled={currentPage === 0 || savingItemId !== null}
+                  onClick={() => setPage(currentPage - 1)}><ChevronLeft size={20} /></IconButton></span></Tooltip>
+                <Typography variant="body2" color="text.secondary" role="status" aria-live="polite" sx={{ textAlign: "center" }}>
+                  {visibleCatalogItems.length ? `${currentPage * pageSize + 1}–${Math.min((currentPage + 1) * pageSize, visibleCatalogItems.length)} / ${visibleCatalogItems.length}` : "0 / 0"}
+                </Typography>
+                <Tooltip title={copy.next}><span><IconButton aria-label={copy.next} disabled={currentPage >= pageCount - 1 || savingItemId !== null}
+                  onClick={() => setPage(currentPage + 1)}><ChevronRight size={20} /></IconButton></span></Tooltip>
+              </Stack>
+            </Stack>
+          </Box>
+        </Box>
+        <Box component="details" onToggle={(event) => setToolsOpen(event.currentTarget.open)}
+          data-companion-shop-capabilities="true" sx={{ borderTop: "1px solid var(--sn-border-soft)", "&[open] > summary svg": { transform: "rotate(180deg)" } }}>
+          <Box component="summary" sx={{ minHeight: 44, display: "flex", alignItems: "center", justifyContent: "space-between", gap: 1, cursor: "pointer", listStyle: "none", "&::-webkit-details-marker": { display: "none" }, "&:focus-visible": { outline: "2px solid var(--sn-accent)", outlineOffset: 2 } }}>
+            <Typography variant="body2">{copy.toolBeltTitle}</Typography><ChevronDown size={18} />
+          </Box>
+          <Box>
+            {toolsOpen && <Box data-companion-shop-tool-rail="true" sx={{ display: "grid", gridTemplateColumns: { xs: "minmax(0, 1fr)", sm: "repeat(2, minmax(0, 1fr))", lg: "repeat(3, minmax(0, 1fr))" }, gap: 1 }}>
+              {assistantWorkerTools.map((tool) => {
+                const ToolIcon = assistantToolIcons.find((item) => item.key === tool.id)?.icon ?? Sparkles;
+                const [title] = getToolText(locale, tool.id);
+                return <Button key={tool.id} component={RouterLink} to={tool.route} startIcon={<ToolIcon size={17} />}
+                  sx={{ minHeight: 44, justifyContent: "flex-start", whiteSpace: "normal", color: "text.primary" }}>{title}</Button>;
               })}
-            </Box>
-          </Stack>
-        </Paper>
+            </Box>}
+          </Box>
+        </Box>
       </Stack>
-    </Paper>
+    </Box>
   );
+};
+
+const CompanionShopCard = () => {
+  const userId = useSelector((state: RootState) => state.auth.user?.id);
+  return <CompanionShopStudio key={userId ?? "signed-out"} userId={userId} />;
 };
 
 export default CompanionShopCard;

@@ -1,4 +1,5 @@
 import crypto from "node:crypto";
+import { normalizeOnboardingDraft } from "../../contracts/onboardingDraft.mjs";
 import { createEmptyNutrients, StateApiError } from "../lib/domain.mjs";
 
 const isRecord = (value) => Boolean(value) && typeof value === "object" && !Array.isArray(value);
@@ -199,6 +200,16 @@ const requireSavedState = (value) =>
   requireRecord(value, "STATE_SYNC_UNAVAILABLE", "Cloud write did not return confirmed state.");
 
 export const createStateService = ({ stateRepository }) => {
+  const prepareProfile = async (user, value) => {
+    const profile = requireProfileState(value);
+    if (!profile.onboardingDraft) return profile;
+    const draft = normalizeOnboardingDraft(profile.onboardingDraft, user.id);
+    if (!draft) throw new StateApiError("INVALID_PROFILE_STATE", "Invalid account-scoped onboarding draft.");
+    if (profile.assistant?.onboarding?.completedAt) return { ...profile, onboardingDraft: null };
+    const current = await stateRepository.getProfileStateByUserId(user.id, user);
+    if (current?.assistant?.onboarding?.completedAt) throw new StateApiError("STATE_CONFLICT", "Onboarding was completed. Reload the saved profile.");
+    return { ...profile, onboardingDraft: { ...draft, updatedAt: new Date().toISOString() } };
+  };
   const service = {
   getSnapshot: async (user) => stateRepository.getSnapshotByUserId(user.id, user),
 
@@ -206,6 +217,7 @@ export const createStateService = ({ stateRepository }) => {
 
   saveSnapshot: async (user, snapshot, syncContext = undefined) => {
     const nextSnapshot = requireSnapshot(snapshot);
+    nextSnapshot.profile = await prepareProfile(user, nextSnapshot.profile);
 
     return requireSavedState(await stateRepository.upsertSnapshot(user.id, {
       ...nextSnapshot,
@@ -218,7 +230,7 @@ export const createStateService = ({ stateRepository }) => {
   saveProfileState: async (user, profileState, syncContext = undefined) =>
     requireSavedState(await stateRepository.upsertProfileState(
       user.id,
-      requireProfileState(profileState),
+      await prepareProfile(user, profileState),
       syncContext
     )),
 
@@ -402,7 +414,7 @@ export const createStateService = ({ stateRepository }) => {
     ) =>
       stateRepository.upsertUserProfileAndState(
         user.id,
-        requireProfileState(profileState),
+        await prepareProfile(user, profileState),
         nextUser,
         syncContext
       );

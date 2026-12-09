@@ -6,6 +6,8 @@ interface LoadingSkeletonProps {
   cards?: number;
   chart?: boolean;
   compact?: boolean;
+  page?: boolean;
+  ariaLabel?: string;
   sx?: SxProps<Theme>;
 }
 
@@ -15,21 +17,11 @@ export const LoadingSkeleton = ({
   cards = 0,
   chart = false,
   compact = false,
+  page = false,
+  ariaLabel = "Loading",
   sx,
-}: LoadingSkeletonProps) => (
-  <Paper
-    elevation={0}
-    aria-busy="true"
-    sx={[
-      {
-        p: compact ? 2 : { xs: 2.25, md: 3 },
-        borderRadius: 1,
-        border: "1px solid var(--sn-border-soft)",
-        backgroundColor: "var(--sn-surface-glass)",
-      },
-      ...(Array.isArray(sx) ? sx : sx ? [sx] : []),
-    ]}
-  >
+}: LoadingSkeletonProps) => {
+  const content = (
     <Stack spacing={2}>
       <Stack spacing={0.8}>
         {Array.from({ length: titleRows }).map((_, index) => (
@@ -73,5 +65,18 @@ export const LoadingSkeleton = ({
         ))}
       </Stack>
     </Stack>
-  </Paper>
-);
+  );
+  const customSx = Array.isArray(sx) ? sx : sx ? [sx] : [];
+  return page ? (
+    <Box component="section" data-page-loading="true" role="status" aria-label={ariaLabel} aria-busy="true"
+      sx={[{ width: "100%", minWidth: 0, minHeight: 360, py: 1 }, ...customSx]}>
+      {content}
+    </Box>
+  ) : (
+    <Paper elevation={0} aria-busy="true" aria-label={ariaLabel}
+      sx={[{ p: compact ? 2 : { xs: 2.25, md: 3 }, borderRadius: 1,
+        border: "1px solid var(--sn-border-soft)", backgroundColor: "var(--sn-surface-glass)" }, ...customSx]}>
+      {content}
+    </Paper>
+  );
+};

@@ -42,7 +42,8 @@ describe("ProfilePage contract", () => {
   it("keeps reminders as a compact profile entrypoint instead of a long settings drawer", async () => {
     const source = await readSource(PROFILE_PAGE_SOURCE_PATH);
 
-    expect(source).toContain("<ReminderCenterEntryCard />");
+    expect(source).toContain("<ReminderCenterEntryCard>");
+    expect(source).toMatch(/<ReminderCenterEntryCard>\s*<SupplementRecommendationCard\s*\/>\s*<\/ReminderCenterEntryCard>/);
     expect(source).not.toContain("<ReminderManagementCard />");
   });
 });

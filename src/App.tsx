@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect } from "react";
+import { lazy, useEffect } from "react";
 import { Helmet } from "react-helmet-async";
 import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
 import { useDispatch, useSelector } from "react-redux";
@@ -10,7 +10,6 @@ import {
 } from "./features/auth/authSlice";
 import Layout from "@app/layouts/AppLayout";
 import ErrorBoundary from "./shared/components/ErrorBoundary";
-import Loader from "./shared/components/Loader/PacmanLoader";
 import ProtectedRoute from "./routes/ProtectedRoute";
 import PublicRoute from "./routes/PublicRoute";
 import { useLanguage } from "./shared/language";
@@ -68,8 +67,6 @@ const ForgotPasswordPage = lazy(loadForgotPasswordPage);
 const ResetPasswordPage = lazy(loadResetPasswordPage);
 const NotFoundPage = lazy(loadNotFoundPage);
 const ONBOARDING_ENTRY_PATH = "/onboarding/choice";
-
-const RouteFallback = () => <Loader fullScreen={false} size={80} />;
 
 function App() {
   const dispatch = useDispatch<AppDispatch>();
@@ -209,7 +206,6 @@ function App() {
         />
       </Helmet>
       <BrowserRouter>
-        <Suspense fallback={<RouteFallback />}>
           <Routes>
             <Route element={<Layout />}>
               <Route
@@ -472,7 +468,6 @@ function App() {
               />
             </Route>
           </Routes>
-        </Suspense>
       </BrowserRouter>
     </ErrorBoundary>
   );

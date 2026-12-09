@@ -52,6 +52,7 @@ const robotsTxt = readSource("public/robots.txt");
 const sitemapXml = readSource("public/sitemap.xml");
 const imageSitemapXml = readSource("public/sitemap-images.xml");
 const llmsTxt = readSource("public/llms.txt");
+const llmsLinks = [...llmsTxt.matchAll(/\[[^\]\r\n]+\]\((https:\/\/[^\s)]+)\)/g)].map((match) => match[1]);
 const aiTxt = readSource("public/ai.txt");
 const manifest = JSON.parse(readSource("public/manifest.webmanifest"));
 
@@ -152,10 +153,12 @@ addCheck(
 
 addCheck(
   "AI answer engines receive a public project summary without private data",
-  llmsTxt.includes(`Canonical site: ${canonicalOrigin}/`) &&
+  /^# Smart Nutrition\s*$/m.test(llmsTxt) &&
+    llmsTxt.includes(`Canonical site: [Smart Nutrition](${canonicalOrigin}/)`) &&
     llmsTxt.includes("Backend/cloud state is the source of truth") &&
     llmsTxt.includes("should not be indexed") &&
-    topicSeoUrls.every((route) => llmsTxt.includes(`${canonicalOrigin}${route}`)) &&
+    publicSeoUrls.every((route) => llmsLinks.includes(`${canonicalOrigin}${route}`)) &&
+    llmsLinks.every((url) => publicSeoUrls.some((route) => url === `${canonicalOrigin}${route}`)) &&
     aiTxt.includes(`LLM summary: ${canonicalOrigin}/llms.txt`) &&
     aiTxt.includes(`Image sitemap: ${canonicalOrigin}/sitemap-images.xml`) &&
     aiTxt.includes("Topic pages cover") &&

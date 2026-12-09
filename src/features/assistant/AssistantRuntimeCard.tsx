@@ -681,7 +681,7 @@ export const AssistantRuntimeCard = () => {
           {followUpQuestionIds.slice(0, 3).map((id) => (
             <Chip key={id} clickable disabled={loading || !historyReady} variant="outlined"
               label={getQuickQuestionLabel(copy, id)} onClick={() => handleFollowUpClick(id)}
-              sx={{ minHeight: 40, maxWidth: "100%", "& .MuiChip-label": { whiteSpace: "normal", py: 0.5 } }} />
+              sx={{ minHeight: 44, maxWidth: "100%", "& .MuiChip-label": { whiteSpace: "normal", py: 0.5 } }} />
           ))}
         </Stack>
         <Box component="details" sx={{ fontSize: 14, color: "text.secondary",
@@ -690,7 +690,7 @@ export const AssistantRuntimeCard = () => {
           <Stack direction="row" spacing={0.75} useFlexGap flexWrap="wrap" sx={{ pt: 0.5 }}>
             {assistantQuickQuestionIds.map((id) => <Chip key={id} clickable disabled={loading || !historyReady}
               label={getQuickQuestionLabel(copy, id)} onClick={() => handleFollowUpClick(id)}
-              sx={{ minHeight: 40, maxWidth: "100%", "& .MuiChip-label": { whiteSpace: "normal" } }} />)}
+              sx={{ minHeight: 44, maxWidth: "100%", "& .MuiChip-label": { whiteSpace: "normal" } }} />)}
           </Stack>
         </Box>
       </Stack>

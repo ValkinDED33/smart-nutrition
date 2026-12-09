@@ -101,7 +101,6 @@ describe("profile feature warehouse contract", () => {
     expect(source).toContain('data-companion-shop-studio="true"');
     expect(source).toContain('data-companion-live-preview="true"');
     expect(source).toContain('data-companion-shop-capabilities="true"');
-    expect(source).toContain('data-companion-live-preview-orbit="true"');
     expect(source).toContain('data-companion-shop-collection-summary="true"');
     expect(source).toContain("freeBaseCount");
     expect(source).toContain("collectibleCount");
@@ -110,7 +109,6 @@ describe("profile feature warehouse contract", () => {
     expect(source).toContain("Free base");
     expect(source).toContain("Collectible looks");
     expect(source).toContain('const assistantToolIcons: Array<{');
-    expect(source).toContain('const previewOrbitItems: Array<{');
     expect(source).toContain('{ key: "planning",');
     expect(source).toContain('{ key: "nutrition",');
     expect(source).toContain('{ key: "water",');
@@ -127,21 +125,20 @@ describe("profile feature warehouse contract", () => {
     expect(source).not.toContain("Available later");
   });
 
-  it("bounds the companion collection on mobile and desktop instead of stretching its preview", () => {
+  it("bounds catalog pages without a nested mobile collection scroll", () => {
     const source = readSource(COMPANION_SHOP_CARD_SOURCE_PATH);
 
-    expect(source).toContain('data-companion-shop-mobile-collection-rail="true"');
+    expect(source).toContain('data-companion-shop-collection="true"');
     expect(source).toContain('data-companion-shop-tool-rail="true"');
-    expect(source).toContain('p: { xs: 1, md: 3 }');
-    expect(source).toContain('fontSize: { xs: 18, md: 24 }');
-    expect(source).toContain('flexWrap={{ xs: "nowrap", sm: "wrap" }}');
-    expect(source).toContain('maxHeight: { xs: "min(54vh, 560px)", md: "min(64vh, 680px)" }');
-    expect(source).toContain('overflowY: "auto"');
+    expect(source).toContain('const pageSize = wide ? 12 : 6');
+    expect(source).toContain('visibleCatalogItems.slice(');
+    expect(source).not.toContain('overflowY: "auto"');
+    expect(source).not.toContain('onMouseEnter=');
     expect(source).toContain('xs: "repeat(2, minmax(0, 1fr))"');
-    expect(source).toContain('lg: "190px minmax(0, 0.98fr) minmax(0, 1.02fr)"');
-    expect(source).toContain('display: { xs: "flex", md: "grid" }');
-    expect(source).toContain('minHeight: { xs: 320, sm: 430, lg: 620 }');
-    expect(source).toContain('scrollSnapType: { xs: "x mandatory", md: "none" }');
+    expect(source).toContain('data-companion-confirm="true"');
+    expect(source).toContain('aria-pressed={isFocused}');
+    expect(source).toContain('to="/profile#assistant"');
+    expect(source).toContain('order: { xs: 0, lg: 1 }');
   });
 
   it("keeps the companion shop as a dedicated route instead of a long inline drawer", () => {
@@ -160,7 +157,7 @@ describe("profile feature warehouse contract", () => {
     expect(shopEntrySource).toContain('data-companion-shop-entry="true"');
     expect(coachSource).toContain('resetKey="ai-companion:shop"');
     expect(coachSource).toContain("<CompanionShopEntryCard />");
-    expect(profileSource).toContain("<CompanionShopEntryCard />");
+    expect(profileSource).toContain("<CompanionShopEntryCard compact />");
     expect(coachSource).not.toContain("<CompanionShopCard />");
     expect(profileSource).not.toContain("<CompanionShopCard />");
     expect(onboardingSource).toContain("companionShopCatalog");
@@ -197,7 +194,7 @@ describe("profile feature warehouse contract", () => {
     expect(reminderEntrySource).toContain('const REMINDERS_ROUTE = "/reminders"');
     expect(reminderEntrySource).toContain('data-reminder-center-entry="true"');
     expect(profileSource).toContain("<WomenHealthEntryCard />");
-    expect(profileSource).toContain("<ReminderCenterEntryCard />");
+    expect(profileSource).toContain("<ReminderCenterEntryCard>");
     expect(profileSource).not.toContain("<WomenHealthOverviewCard />");
     expect(profileSource).not.toContain("<ReminderManagementCard />");
     expect(homeSource).toContain('const WOMEN_HEALTH_ROUTE = "/women-health"');
@@ -289,15 +286,19 @@ describe("profile feature warehouse contract", () => {
   it("gates AI provider diagnostics away from the regular assistant settings", () => {
     const source = readSource(AI_COMPANION_PAGE_SOURCE_PATH);
 
-    expect(source).toContain("canAccessAdminCenter(user?.role)");
-    expect(source).toContain("const canSeeAssistantOperations");
-    expect(source).toContain("canSeeAssistantOperations ? copy.operationsTitle : copy.readinessTitle");
+    const operations = readSource("src/features/platform/AssistantOperationsPanel.tsx");
+    const admin = readSource("src/features/platform/AdminCenterCard.tsx");
+    expect(source).not.toContain("canSeeAssistantOperations");
+    expect(source).not.toContain("provider.model");
+    expect(source).not.toContain("provider.priority");
+    expect(operations).toContain("canAccessAdminCenter(user.role)");
+    expect(operations).toContain("provider.model");
+    expect(admin).toContain("<AssistantOperationsPanel />");
     expect(source).toContain("Assistant readiness");
     expect(source).toContain("Gotowość asystenta");
     expect(source).toContain("Готовність помічника");
-    expect(source).toContain("Team diagnostics");
     expect(source).toContain("Osobisty asystent");
-    expect(source).toContain("Dostawcy AI");
+    expect(operations).toContain("Dostawcy AI");
     expect(source).toContain("Uwaga na wodę");
     expect(source).toContain("Особистий помічник");
     expect(source).toContain("Перевіримо прогрес");

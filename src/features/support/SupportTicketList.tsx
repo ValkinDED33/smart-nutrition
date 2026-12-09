@@ -19,7 +19,7 @@ export const SupportTicketList = ({ tickets, language, onOpen, admin = false }: 
           <Chip size="small" label={copy.statuses[ticket.status]} sx={{ maxWidth: "100%", height: "auto", minHeight: 24,
             "& .MuiChip-label": { whiteSpace: "normal", py: 0.25 } }} />
         </Stack>
-        <Typography variant="caption" sx={{ overflowWrap: "anywhere" }}>#{ticket.id} · {copy.categories[ticket.category]}</Typography>
+        <Typography variant="caption" sx={{ overflowWrap: "anywhere" }}>{admin ? `#${ticket.id} · ` : ""}{copy.categories[ticket.category]}</Typography>
         {admin && <Typography variant="body2" sx={{ overflowWrap: "anywhere" }}>{ticket.userName} · {ticket.userEmail}</Typography>}
         <Typography variant="caption" color="text.secondary">
           {copy.created}: {supportDate(ticket.createdAt, language)} · {copy.lastReply}: {ticket.lastSupportMessageAt ? supportDate(ticket.lastSupportMessageAt, language) : copy.noReply}

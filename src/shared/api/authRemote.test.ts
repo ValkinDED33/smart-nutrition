@@ -7,6 +7,9 @@ import {
   getRemoteBaseUrl,
   remoteAuthProvider,
   updateRemoteProfileWithState,
+  updateRemoteAccountName,
+  createRemoteProfileSaveScope,
+  pushRemoteProfileState,
 } from "./authRemote";
 import {
   getClientStorageItem,
@@ -17,6 +20,7 @@ import {
   clearCachedRemoteState,
   readCachedRemoteSnapshot,
   setCachedRemoteStateOwner,
+  writeCachedRemoteSnapshot,
 } from "../lib/remoteStateCache";
 
 const loopbackHostname = ["local", "host"].join("");
@@ -48,6 +52,41 @@ describe("remote API base URL guards", () => {
     clearCachedRemoteState();
     removeClientStorageItem(REMOTE_BASE_URL_KEY);
     removeClientStorageItem(AUTH_SESSION_HINT_KEY);
+  });
+  it("renames only the expected account through the existing authenticated profile endpoint", async () => {
+    vi.stubGlobal("window", { location: { hostname: loopbackIpv4, origin: LOCAL_DEV_ORIGIN } });
+    const user = { id: "name-owner", email: "name@example.test", role: "OWNER", name: "ADMIN" };
+    const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify(user), { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+    await expect(updateRemoteAccountName("  ADMIN  ", user.id)).resolves.toEqual(user);
+    expect(fetchMock).toHaveBeenCalledWith(`${LOCAL_DEV_ORIGIN}/api/auth/profile`, expect.objectContaining({
+      method: "PATCH", credentials: "include", body: JSON.stringify({ name: "ADMIN", expectedUserId: user.id }),
+    }));
+    fetchMock.mockResolvedValue(new Response(JSON.stringify({ ...user, id: "foreign-account" }), { status: 200 }));
+    await expect(updateRemoteAccountName(user.name, user.id)).rejects.toMatchObject({ code: "REMOTE_API_UNAVAILABLE" });
+    await expect(updateRemoteAccountName(" ", user.id)).rejects.toMatchObject({ code: "INVALID_PROFILE" });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("scopes draft requests and rejects late profile responses before writing another account's cache", async () => {
+    vi.stubGlobal("window", { location: { hostname: loopbackIpv4, origin: LOCAL_DEV_ORIGIN } });
+    const user = { id: "draft-a", name: "QA", email: "draft-a@example.test" };
+    const fetchMock = vi.fn().mockResolvedValueOnce(new Response(JSON.stringify({ user, snapshot: null }), { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+    await remoteAuthProvider.login(user.email, "synthetic-unit-fixture");
+    const scope = createRemoteProfileSaveScope(user.id);
+    let finish!: (value: Response) => void;
+    fetchMock.mockReturnValueOnce(new Promise<Response>((done) => { finish = done; }));
+    const saving = pushRemoteProfileState({ onboardingDraft: { ownerUserId: user.id } }, scope);
+    expect(fetchMock.mock.calls[1]![1].body).toContain('"expectedUserId":"draft-a"');
+    setCachedRemoteStateOwner("draft-b");
+    const other = { profile: { onboardingDraft: null }, meal: null, water: null, fridge: null, community: null, updatedAt: "2026-11-17T10:00:00.000Z" };
+    writeCachedRemoteSnapshot(other);
+    finish(new Response(JSON.stringify({ profile: { onboardingDraft: { ownerUserId: user.id } }, meta: { updatedAt: "2026-11-17T11:00:00.000Z" } }), { status: 200 }));
+    expect((await saving).ok).toBe(false);
+    expect(readCachedRemoteSnapshot()).toEqual(other);
+    setCachedRemoteStateOwner(null); setCachedRemoteStateOwner(user.id);
+    expect(() => scope.assertCurrent()).toThrow();
   });
 
   it("shares the local same-origin proxy with auxiliary authenticated APIs", () => {

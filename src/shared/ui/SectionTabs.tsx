@@ -44,8 +44,7 @@ export const SectionTabs = ({
       scrollbarWidth: "thin",
       ...(stickyOnMobile && {
         position: { xs: "sticky", md: "static" },
-        // Keep in sync with the AppLayout mobile Toolbar minHeight.
-        top: { xs: 64, md: "auto" },
+        top: { xs: "var(--sn-shell-header-height, 64px)", md: "auto" },
         zIndex: { xs: 6, md: "auto" },
         mx: { xs: -1, md: 0 },
         px: { xs: 1, md: 0 },
@@ -100,7 +99,7 @@ export const SectionTabs = ({
               }
             }}
             sx={{
-              minHeight: workspace ? 44 : { xs: 34, sm: 42 },
+              minHeight: 44,
               minWidth: { xs: 76, sm: 118 },
               px: { xs: 0.9, sm: 1.6 },
               borderRadius: 1,
@@ -155,8 +154,8 @@ export const SectionTabs = ({
                 },
               },
               "&:focus-visible": {
-                outline: "3px solid rgba(20,184,166,0.28)",
-                outlineOffset: 2,
+                outline: "2px solid var(--sn-accent)",
+                outlineOffset: -3,
               },
             }}
           >

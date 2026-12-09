@@ -1,6 +1,7 @@
 import { productCatalog } from "./productCatalog";
 import type { Recipe } from "@domain/meal/types";
 import type { Product } from "@domain/products/types";
+import { calculateMealTotalNutrients } from "./nutrients";
 
 const legacyProductIds: Record<string, string> = {
   "manual-chicken": "manual-chicken-breast",
@@ -23,13 +24,33 @@ const requireProduct = (id: string): Product => {
   return product;
 };
 
-export const recipes: Recipe[] = [
+const recipeDefinitions: Omit<Recipe, "calories" | "protein" | "fat" | "carbs">[] = [
   {
     id: "recipe-breakfast-bowl",
     title: "Протеїнова вівсянка з бананом",
     mealType: "breakfast",
     description:
       "Ситний солодкий сніданок з повільними вуглеводами та білком.",
+    textByLanguage: {
+      pl: {
+        title: "Białkowa owsianka z bananem",
+        description: "Sycące, słodkie śniadanie z węglowodanami złożonymi i białkiem.",
+        steps: [
+          "Zalej płatki owsiane gorącą wodą lub mlekiem.",
+          "Dodaj jogurt i pokrojonego banana.",
+          "Wymieszaj i odstaw na 3-4 minuty.",
+        ],
+      },
+      en: {
+        title: "Protein oatmeal with banana",
+        description: "A filling, sweet breakfast with slow-release carbohydrates and protein.",
+        steps: [
+          "Pour hot water or milk over the oats.",
+          "Add the yogurt and sliced banana.",
+          "Stir and leave to stand for 3-4 minutes.",
+        ],
+      },
+    },
     ingredients: [
       { product: requireProduct("manual-oats"), quantity: 60 },
       { product: requireProduct("manual-greek-yogurt"), quantity: 180 },
@@ -40,10 +61,6 @@ export const recipes: Recipe[] = [
       "Додай йогурт і нарізаний банан.",
       "Перемішай та дай настоятися 3-4 хвилини.",
     ],
-    calories: 427,
-    protein: 30.6,
-    fat: 8.4,
-    carbs: 58.2,
   },
   {
     id: "recipe-lunch-bowl",
@@ -51,6 +68,26 @@ export const recipes: Recipe[] = [
     mealType: "lunch",
     description:
       "Класичний фіт-обід для стабільної енергії всередині дня.",
+    textByLanguage: {
+      pl: {
+        title: "Bowl z kurczakiem, ryżem i pomidorami",
+        description: "Klasyczny, zbilansowany obiad zapewniający stabilną energię w ciągu dnia.",
+        steps: [
+          "Usmaż lub upiecz pierś z kurczaka bez nadmiaru oleju.",
+          "Dodaj ugotowany ryż.",
+          "Podawaj ze świeżymi pomidorami i ogórkiem.",
+        ],
+      },
+      en: {
+        title: "Chicken, rice and tomato bowl",
+        description: "A classic balanced lunch for steady energy during the day.",
+        steps: [
+          "Pan-fry or bake the chicken breast without excess oil.",
+          "Add the cooked rice.",
+          "Serve with fresh tomatoes and cucumber.",
+        ],
+      },
+    },
     ingredients: [
       { product: requireProduct("manual-chicken"), quantity: 160 },
       { product: requireProduct("manual-rice"), quantity: 180 },
@@ -62,10 +99,6 @@ export const recipes: Recipe[] = [
       "Додай відварений рис.",
       "Подавай зі свіжими томатами та огірком.",
     ],
-    calories: 527,
-    protein: 54.1,
-    fat: 6.4,
-    carbs: 56.1,
   },
   {
     id: "recipe-dinner-salmon",
@@ -73,6 +106,26 @@ export const recipes: Recipe[] = [
     mealType: "dinner",
     description:
       "Легка вечеря з корисними жирами та хорошим насиченням.",
+    textByLanguage: {
+      pl: {
+        title: "Łosoś z awokado i sałatką",
+        description: "Lekka, sycąca kolacja ze zdrowymi tłuszczami.",
+        steps: [
+          "Upiecz łososia do pełnej gotowości.",
+          "Pokrój warzywa i awokado.",
+          "Podawaj rybę z sałatką bez ciężkich sosów.",
+        ],
+      },
+      en: {
+        title: "Salmon with avocado and salad",
+        description: "A light, satisfying dinner with healthy fats.",
+        steps: [
+          "Bake the salmon until cooked through.",
+          "Chop the vegetables and avocado.",
+          "Serve the fish with salad, without heavy sauces.",
+        ],
+      },
+    },
     ingredients: [
       { product: requireProduct("manual-salmon"), quantity: 150 },
       { product: requireProduct("manual-avocado"), quantity: 70 },
@@ -84,10 +137,6 @@ export const recipes: Recipe[] = [
       "Наріж овочі та авокадо.",
       "Подавай рибу з салатом без важких соусів.",
     ],
-    calories: 464,
-    protein: 32.5,
-    fat: 30.8,
-    carbs: 13.7,
   },
   {
     id: "recipe-snack-curd",
@@ -95,6 +144,26 @@ export const recipes: Recipe[] = [
     mealType: "snack",
     description:
       "Швидкий білковий перекус між основними прийомами їжі.",
+    textByLanguage: {
+      pl: {
+        title: "Przekąska z twarogiem i jabłkiem",
+        description: "Szybka białkowa przekąska między głównymi posiłkami.",
+        steps: [
+          "Przełóż twaróg do miski.",
+          "Dodaj kawałki jabłka.",
+          "Przed podaniem posyp migdałami.",
+        ],
+      },
+      en: {
+        title: "Cottage cheese and apple snack",
+        description: "A quick protein snack between main meals.",
+        steps: [
+          "Place the cottage cheese in a bowl.",
+          "Add the apple pieces.",
+          "Sprinkle with almonds before serving.",
+        ],
+      },
+    },
     ingredients: [
       { product: requireProduct("manual-cottage-cheese"), quantity: 180 },
       { product: requireProduct("manual-apple"), quantity: 120 },
@@ -105,9 +174,10 @@ export const recipes: Recipe[] = [
       "Додай шматочки яблука.",
       "Посип мигдалем перед подачею.",
     ],
-    calories: 333,
-    protein: 34.0,
-    fat: 16.1,
-    carbs: 24.9,
   },
 ];
+
+export const recipes: Recipe[] = recipeDefinitions.map((recipe) => {
+  const { calories, protein, fat, carbs } = calculateMealTotalNutrients(recipe.ingredients);
+  return { ...recipe, calories, protein, fat, carbs };
+});

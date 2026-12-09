@@ -20,6 +20,7 @@ import {
 import type { AppDispatch, RootState } from "../../app/store";
 import type { MealType } from "@domain/meal/types";
 import type { Product } from "@domain/products/types";
+import { getProductDisplayName } from "@domain/products/productDisplay";
 import { selectInputValue } from "../../shared/lib/inputSelection";
 import { useLanguage } from "../../shared/language";
 import { searchProducts } from "../../shared/api/products";
@@ -200,8 +201,8 @@ export const FridgeRecipePlanner = ({ mealType }: Props) => {
 
   const displayedResults = deferredQuery.trim() ? results : [];
   const suggestions = useMemo(
-    () => getFridgeRecipeSuggestions(fridgeItems, mealType, preferences),
-    [fridgeItems, mealType, preferences],
+    () => getFridgeRecipeSuggestions(fridgeItems, mealType, preferences, appLanguage),
+    [fridgeItems, mealType, preferences, appLanguage],
   );
 
   const createRecipeEntryId = () => {
@@ -392,7 +393,7 @@ export const FridgeRecipePlanner = ({ mealType }: Props) => {
                   key={`saved-${product.id}`}
                   clickable
                   disabled={Boolean(savingFridgeAction)}
-                  label={product.name}
+                  label={getProductDisplayName(product, appLanguage)}
                   onClick={() => {
                     void runFridgeAction(
                       `saved-${product.id}`,
@@ -430,7 +431,7 @@ export const FridgeRecipePlanner = ({ mealType }: Props) => {
                 disabled={Boolean(savingFridgeAction)}
                 color="info"
                 variant="outlined"
-                label={product.name}
+                label={getProductDisplayName(product, appLanguage)}
                 onClick={() => {
                   void runFridgeAction(
                     `search-${product.id}`,
@@ -483,7 +484,7 @@ export const FridgeRecipePlanner = ({ mealType }: Props) => {
                           overflowWrap: "anywhere",
                         }}
                       >
-                        {item.product.name}
+                        {getProductDisplayName(item.product, appLanguage)}
                       </Typography>
                       <TextField
                         type="text"

@@ -951,9 +951,14 @@ const RegisterPage = () => {
                   {deliveryUnavailableEmail}
                 </Typography>
                 {deliveryUnavailableRequestId && (
-                  <Typography color="text.secondary" sx={{ fontSize: 13 }}>
-                    request:{deliveryUnavailableRequestId}
-                  </Typography>
+                  <Box component="details" data-registration-diagnostics="true">
+                    <Box component="summary" sx={{ minHeight: 44, display: "list-item", alignContent: "center", cursor: "pointer", color: "text.secondary" }}>
+                      {t("errorBoundary.diagnostic")}
+                    </Box>
+                    <Typography component="code" color="text.secondary" sx={{ fontSize: 13, overflowWrap: "anywhere" }}>
+                      request:{deliveryUnavailableRequestId}
+                    </Typography>
+                  </Box>
                 )}
                 <Stack direction={{ xs: "column", sm: "row" }} spacing={1}>
                   <Button

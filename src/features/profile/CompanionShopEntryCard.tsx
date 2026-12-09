@@ -21,27 +21,27 @@ const copyByLanguage: Record<
     eyebrow: "Магазин помічника",
     title: "Образи, скіни і стиль помічника",
     body:
-      "Магазин винесено в окремий екран: без довгої штори всередині профілю, але з тим самим cloud-sync і єдиним помічником.",
+      "Безкоштовні роботи та колекційні образи за монети.",
     open: "Відкрити магазин",
-    helper: "Один магазин, одна колекція, без дублювання системи.",
+    helper: "Образ не змінює можливості помічника.",
     chips: ["безкоштовні роботи", "колекційні образи", "живий preview"],
   },
   pl: {
     eyebrow: "Sklep asystenta",
     title: "Wygląd, skórki i styl asystenta",
     body:
-      "Sklep działa na osobnym ekranie: bez długiego panelu w profilu, ale z tym samym cloud-sync i jednym asystentem.",
+      "Darmowe roboty i kolekcjonerskie wyglądy za monety.",
     open: "Otwórz sklep",
-    helper: "Jeden sklep, jedna kolekcja, bez duplikowania systemu.",
+    helper: "Wygląd nie zmienia możliwości asystenta.",
     chips: ["darmowe roboty", "kolekcja wyglądów", "żywy podgląd"],
   },
   en: {
     eyebrow: "Assistant shop",
     title: "Assistant looks, skins, and style",
     body:
-      "The shop now lives on its own screen: no long drawer inside profile, with the same cloud sync and one assistant system.",
+      "Free robots and collectible looks for coins.",
     open: "Open shop",
-    helper: "One shop, one collection, no duplicate system.",
+    helper: "Appearance does not change assistant capabilities.",
     chips: ["free robots", "collectible looks", "live preview"],
   },
 };
@@ -58,9 +58,14 @@ const getCopy = (language: AppLanguage) => {
   }
 };
 
-export const CompanionShopEntryCard = () => {
-  const { language } = useLanguage();
-  const copy = getCopy(language);
+export const CompanionShopEntryCard = ({ compact = false }: { compact?: boolean }) => {
+  const { appLanguage } = useLanguage();
+  const copy = getCopy(appLanguage);
+
+  if (compact) {
+    return <Button component={RouterLink} to={SHOP_ROUTE} variant="outlined" startIcon={<Store size={18} aria-hidden="true" />}
+      sx={{ alignSelf: "flex-start", minHeight: 44, maxWidth: "100%", whiteSpace: "normal", overflowWrap: "anywhere" }}>{copy.open}</Button>;
+  }
 
   return (
     <Paper

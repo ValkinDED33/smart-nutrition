@@ -74,7 +74,7 @@ export const createMongoAdminRepository = (storage) => ({
       productsPending: products.filter((product) => product.status === "pending").length,
       reportsOpen: 0,
       suspiciousAccounts: 0,
-      photoAnalysesTotal: 0,
+      photoAnalysesTotal: null,
     };
   },
 });

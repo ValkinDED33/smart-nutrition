@@ -80,7 +80,7 @@ const getRuntimeLabels = (copy: AccountCopy) => ({
   security: copy.securityRemote,
 });
 
-const AccountDataContent = () => {
+const AccountDataContent = ({ operational }: { operational: boolean }) => {
   const dispatch = useDispatch<AppDispatch>();
   const navigate = useNavigate();
   const user = useSelector((state: RootState) => state.auth.user);
@@ -101,7 +101,7 @@ const AccountDataContent = () => {
   const [deleting, setDeleting] = useState(false);
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [backupLoadRevision, setBackupLoadRevision] = useState(0);
-  const canSeeOperationalDetails = canAccessAdminCenter(user?.role);
+  const canSeeOperationalDetails = operational && canAccessAdminCenter(user?.role);
   const backupsLoading = canSeeOperationalDetails && backups === null;
   const requests = useRef(new Set<AbortController>());
   const mounted = useRef(true);
@@ -255,13 +255,13 @@ const AccountDataContent = () => {
       <Stack spacing={{ xs: 1.35, md: 2.5 }}>
         <Box>
           <Typography component="h2" variant="h6" sx={{ fontWeight: 800 }}>
-            {copy.title}
+            {operational ? copy.operationsTitle : copy.title}
           </Typography>
           <Typography
             color="text.secondary"
             sx={{ mt: 0.8, display: { xs: "none", sm: "block" } }}
           >
-            {copy.subtitle}
+            {operational ? copy.operationsSubtitle : copy.subtitle}
           </Typography>
         </Box>
 
@@ -397,7 +397,7 @@ const AccountDataContent = () => {
           useFlexGap
           flexWrap="wrap"
         >
-          {runtime.supportsDataExport && (
+          {!operational && runtime.supportsDataExport && (
             <Button
               size="small"
               variant="contained"
@@ -414,7 +414,7 @@ const AccountDataContent = () => {
             </Button>
           )}
 
-          {runtime.supportsSessionRevocation && (
+          {!operational && runtime.supportsSessionRevocation && (
             <Button
               size="small"
               variant="outlined"
@@ -430,7 +430,7 @@ const AccountDataContent = () => {
             </Button>
           )}
 
-          {runtime.supportsAccountDeletion && (
+          {!operational && runtime.supportsAccountDeletion && (
             <Button
               size="small"
               variant="outlined"
@@ -494,7 +494,8 @@ const AccountDataContent = () => {
   );
 };
 
-export const AccountDataCard = () => {
+export const AccountDataCard = ({ operational = false }: { operational?: boolean }) => {
   const user = useSelector((state: RootState) => state.auth.user);
-  return user ? <AccountDataContent key={`${user.id}:${user.role}`} /> : null;
+  return user && (!operational || canAccessAdminCenter(user.role))
+    ? <AccountDataContent key={`${user.id}:${user.role}:${operational}`} operational={operational} /> : null;
 };

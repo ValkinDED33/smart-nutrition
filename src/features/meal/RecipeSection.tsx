@@ -6,7 +6,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { useDispatch } from "react-redux";
+import { shallowEqual, useDispatch, useSelector } from "react-redux";
 import {
   Alert,
   Box,
@@ -21,6 +21,7 @@ import {
   Typography,
 } from "@mui/material";
 import { recipes } from "@domain/meal/recipes";
+import { getRecipeDisplayText } from "@domain/meal/recipeDisplay";
 import type {
   MealEntry,
   MealTemplate,
@@ -33,7 +34,6 @@ import type { AppDispatch } from "../../app/store";
 import { useLanguage } from "../../shared/language";
 import type { AppLanguage } from "../../shared/types/i18n";
 import { getProductDisplayName } from "@domain/products/productDisplay";
-import { useSelector } from "react-redux";
 import type { RootState } from "../../app/store";
 import {
   productMatchesPreferences,
@@ -186,7 +186,7 @@ export const RecipeSection = ({ mealType }: Props) => {
     allergies: state.profile.allergies,
     excludedIngredients: state.profile.excludedIngredients,
     adaptiveMode: state.profile.adaptiveMode,
-  }));
+  }), shallowEqual);
   const [recipeName, setRecipeName] = useState("");
   const [ingredientQuery, setIngredientQuery] = useState("");
   const deferredIngredientQuery = useDeferredValue(ingredientQuery);
@@ -482,7 +482,10 @@ export const RecipeSection = ({ mealType }: Props) => {
     });
   };
 
-  const allRecipes = [...customRecipes, ...filteredRecipes];
+  const allRecipes = [...customRecipes, ...filteredRecipes].map((recipe) => ({
+    ...recipe,
+    ...getRecipeDisplayText(recipe, appLanguage),
+  }));
 
   return (
     <Stack spacing={{ xs: 1.25, md: 2 }}>
@@ -727,7 +730,7 @@ export const RecipeSection = ({ mealType }: Props) => {
                   <Stack direction="row" spacing={1} useFlexGap flexWrap="wrap">
                     <Chip
                       size="small"
-                      label={`${recipe.calories} ${t(COMMON_KCAL_KEY)}`}
+                      label={`${recipe.calories.toFixed(0)} ${t(COMMON_KCAL_KEY)}`}
                     />
                     <Chip
                       size="small"

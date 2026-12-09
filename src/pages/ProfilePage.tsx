@@ -1,13 +1,10 @@
 import { lazy, Suspense, useState, type ReactNode } from "react";
-import { Link as RouterLink, useNavigate } from "react-router-dom";
+import { Link as RouterLink } from "react-router-dom";
 import { useSelector } from "react-redux";
 import {
   ArrowRight,
-  HeartPulse,
   MessageCircle,
-  ShieldCheck,
-  Sparkles,
-  Target,
+  Scale,
   UserRound,
 } from "lucide-react";
 import type { RootState } from "../app/store";
@@ -20,13 +17,13 @@ import {
   Paper,
   Stack,
   Typography,
-  useMediaQuery,
 } from "@mui/material";
 import ProfileForm from "../features/profile/ProfileForm";
+import { AccountNameSetting } from "@features/profile/AccountNameSetting";
 import { ProfileSectionTabs } from "../features/profile/ProfileSectionTabs";
+import { ProfileSettingsDisclosure } from "../features/profile/ProfileSettingsDisclosure";
 import { useLanguage } from "../shared/language";
 import {
-  AIMasterBlueprintPanel,
   buildLazyModuleRecoveryCopy,
   EmptyState,
   LazyModuleBoundary,
@@ -48,7 +45,6 @@ import {
 import type { CommunityMemberStatus, UserRole } from "@domain/user/types";
 import type { AppLanguage } from "@shared/types/i18n";
 import { EcosystemPulse } from "@features/assistant/EcosystemPulse";
-import { getAssistantDisplayName } from "@features/assistant/assistantDisplayName";
 import { CompanionShopEntryCard } from "@features/profile/CompanionShopEntryCard";
 import { ReminderCenterEntryCard } from "@features/profile/ReminderCenterEntryCard";
 import { WomenHealthEntryCard } from "@features/profile/WomenHealthEntryCard";
@@ -68,40 +64,13 @@ const USER_ROLE_LABEL = "User";
 const VERIFIED_USER_ROLE_LABEL = "Verified user";
 const OWNER_ROLE_LABEL = "Owner";
 
-const WeightTrendCard = lazy(() =>
-  import("../features/profile/WeightTrendCard").then((module) => ({
-    default: module.WeightTrendCard,
-  }))
-);
-const MeasurementsCheckInCard = lazy(() =>
-  import("../features/profile/MeasurementsCheckInCard").then((module) => ({
-    default: module.MeasurementsCheckInCard,
-  }))
-);
-const BodyProgressPhotosCard = lazy(() =>
-  import("../features/profile/BodyProgressPhotosCard").then((module) => ({
-    default: module.BodyProgressPhotosCard,
-  }))
-);
-const BodyWeeklyReportCard = lazy(() =>
-  import("../features/profile/BodyWeeklyReportCard").then((module) => ({
-    default: module.BodyWeeklyReportCard,
-  }))
-);
 const AdaptiveGoalCard = lazy(() =>
   import("../features/profile/AdaptiveGoalCard").then((module) => ({
     default: module.AdaptiveGoalCard,
   }))
 );
 const MealDayOverview = lazy(() =>
-  import("../features/meal/MealDayOverview").then((module) => ({
-    default: module.MealDayOverview,
-  }))
-);
-const DailyHistoryExplorer = lazy(() =>
-  import("../features/meal/DailyHistoryExplorer").then((module) => ({
-    default: module.DailyHistoryExplorer,
-  }))
+  import("../features/meal/MealDayOverview").then((module) => ({ default: module.MealDayOverview }))
 );
 const AssistantCustomizationCard = lazy(
   () => import("../features/profile/AssistantCustomizationCard")
@@ -136,11 +105,6 @@ const AccountDataCard = lazy(() =>
     default: module.AccountDataCard,
   }))
 );
-const AdminCenterCard = lazy(() =>
-  import("../features/platform/AdminCenterCard").then((module) => ({
-    default: module.AdminCenterCard,
-  }))
-);
 
 const profileCopy = {
   uk: {
@@ -156,7 +120,18 @@ const profileCopy = {
     targetAway: (value: string) => `До цілі залишилось ${value} кг.`,
     preferencesTitle: "Налаштування",
     profileInfoTitle: "Інформація профілю",
-    profileInfoSubtitle: "Спочатку показуємо спокійний підсумок. Поля редагування відкриваються тільки за потреби.",
+    profileInfoSubtitle: "Особисті дані, харчові вподобання та цілі.",
+    bodyProgress: "Заміри та фото прогресу",
+    weightHistory: "Історія ваги",
+    trendReport: "Звіти та прогрес",
+    foodDiary: "Щоденник харчування",
+    adaptiveGoal: "Адаптивна ціль",
+    mealOverview: "Прийоми їжі: огляд і поширення",
+    notifications: "Сповіщення та звички",
+    schedule: "Нагадування та задачі",
+    accountData: "Акаунт і дані",
+    personalization: "Персоналізація звичок",
+    motivationTools: "Центр мотивації та Premium",
     editProfile: "Редагувати",
     hideEditor: "Сховати редагування",
     noRestrictions: "Алергії або виключення ще не додані.",
@@ -194,6 +169,8 @@ const profileCopy = {
       assistant: "Асистент",
       motivation: "Мотивація",
       security: "Безпека",
+      telegram: "Telegram",
+      support: "Підтримка",
     },
     sectionsAriaLabel: "Розділи профілю",
   },
@@ -210,7 +187,18 @@ const profileCopy = {
     targetAway: (value: string) => `Do celu pozostało ${value} kg.`,
     preferencesTitle: "Preferencje",
     profileInfoTitle: "Informacje profilu",
-    profileInfoSubtitle: "Najpierw pokazujemy spokojne podsumowanie. Pola edycji otwierają się tylko wtedy, gdy są potrzebne.",
+    profileInfoSubtitle: "Dane osobiste, preferencje żywieniowe i cele.",
+    bodyProgress: "Pomiary i zdjęcia postępu",
+    weightHistory: "Historia wagi",
+    trendReport: "Raporty i postępy",
+    foodDiary: "Dziennik żywienia",
+    adaptiveGoal: "Cel adaptacyjny",
+    mealOverview: "Posiłki: podsumowanie i udostępnianie",
+    notifications: "Powiadomienia i nawyki",
+    schedule: "Przypomnienia i zadania",
+    accountData: "Konto i dane",
+    personalization: "Personalizacja nawyków",
+    motivationTools: "Centrum motywacji i Premium",
     editProfile: "Edytuj",
     hideEditor: "Ukryj edycję",
     noRestrictions: "Nie dodano jeszcze alergii ani wykluczeń.",
@@ -248,6 +236,8 @@ const profileCopy = {
       assistant: "Asystent",
       motivation: "Motywacja",
       security: "Bezpieczeństwo",
+      telegram: "Telegram",
+      support: "Wsparcie",
     },
     sectionsAriaLabel: "Sekcje profilu",
   },
@@ -264,7 +254,18 @@ const profileCopy = {
     targetAway: (value: string) => `${value} kg left to the goal.`,
     preferencesTitle: "Preferences",
     profileInfoTitle: "Profile information",
-    profileInfoSubtitle: "We show a calm summary first. Editing fields open only when you need them.",
+    profileInfoSubtitle: "Personal details, food preferences, and goals.",
+    bodyProgress: "Measurements and progress photos",
+    weightHistory: "Weight history",
+    trendReport: "Reports and progress",
+    foodDiary: "Food diary",
+    adaptiveGoal: "Adaptive goal",
+    mealOverview: "Meal overview and sharing",
+    notifications: "Notifications and habits",
+    schedule: "Reminders and tasks",
+    accountData: "Account and data",
+    personalization: "Habit personalization",
+    motivationTools: "Motivation center and Premium",
     editProfile: "Edit",
     hideEditor: "Hide editor",
     noRestrictions: "No allergies or exclusions added yet.",
@@ -289,7 +290,7 @@ const profileCopy = {
     womenHealthEntrySubtitle:
       "Pregnancy, planning, postpartum, and family support live inside this same profile.",
     womenHealthEntryAction: "Open section",
-    telegramEntryTitle: "Telegram is ready",
+    telegramEntryTitle: "Telegram",
     telegramEntrySubtitle:
       "Connect the same assistant for reminders, tasks, and personal nudges.",
     telegramEntryAction: "Connect",
@@ -302,6 +303,8 @@ const profileCopy = {
       assistant: "Assistant",
       motivation: "Motivation",
       security: "Security",
+      telegram: "Telegram",
+      support: "Support",
     },
     sectionsAriaLabel: "Profile sections",
   },
@@ -629,7 +632,6 @@ const getLanguageLabel = (
 
 const ProfilePage = () => {
   const [profileEditorOpen, setProfileEditorOpen] = useState(false);
-  const navigate = useNavigate();
   const user = useSelector((state: RootState) => state.auth.user);
   const profile = useSelector((state: RootState) => state.profile);
   const {
@@ -649,11 +651,6 @@ const ProfilePage = () => {
   const macroProgress = useSelector(selectDailyMacroProgress);
   const { t, appLanguage, languageLabels } = useLanguage();
   const copy = getProfileCopy(appLanguage);
-  const isCompactProfile = useMediaQuery("(max-width: 599.95px)");
-  const assistantDisplayName = getAssistantDisplayName(
-    profile.assistant.name,
-    appLanguage
-  );
   const renderLazySection = (
     tabKey: string,
     tabLabel: string,
@@ -673,44 +670,9 @@ const ProfilePage = () => {
       </LazyModuleBoundary>
     );
   };
-  const renderCompactDisclosure = (label: string, children: ReactNode) => {
-    if (!isCompactProfile) {
-      return children;
-    }
-
-    return (
-      <Paper
-        component="details"
-        elevation={0}
-        sx={{
-          p: 0,
-          borderRadius: 1,
-          border: PROFILE_CARD_BORDER,
-          background:
-            "linear-gradient(135deg, var(--sn-surface-elevated), var(--sn-surface-glass))",
-          overflow: "hidden",
-          "&[open]": {
-            boxShadow: "var(--sn-shadow-soft)",
-          },
-          "& > summary": {
-            listStyle: "none",
-            cursor: "pointer",
-          },
-          "& > summary::-webkit-details-marker": {
-            display: "none",
-          },
-        }}
-      >
-        <Box component="summary" sx={{ p: 1.25 }}>
-          <Stack direction="row" spacing={1} alignItems="center" justifyContent="space-between">
-            <Typography sx={{ fontWeight: 950 }}>{label}</Typography>
-            <ArrowRight size={17} aria-hidden="true" />
-          </Stack>
-        </Box>
-        <Box sx={{ p: 1.1, pt: 0 }}>{children}</Box>
-      </Paper>
-    );
-  };
+  const renderCompactDisclosure = (label: string, children: ReactNode, initiallyOpen = false) => (
+    <ProfileSettingsDisclosure label={label} initiallyOpen={initiallyOpen}>{children}</ProfileSettingsDisclosure>
+  );
   const localizedDietLabels = getDietStyleLabels(appLanguage);
   const localizedPersonalDetails = getPersonalDetailLabels(appLanguage);
 
@@ -760,56 +722,6 @@ const ProfilePage = () => {
         ? copy.targetSame
         : copy.targetReached
       : copy.targetAway(remainingWeight.toFixed(1));
-  const profileBlueprintPatterns = [
-    {
-      key: "data",
-      label: copy.tabs.data,
-      description: copy.profileInfoSubtitle,
-      icon: UserRound,
-      accent: "#22d3ee",
-      onClick: () => navigate("/profile#data"),
-    },
-    {
-      key: "goal",
-      label: copy.tabs.goal,
-      description: weightSummary,
-      icon: Target,
-      accent: "#84cc16",
-      onClick: () => navigate("/profile#goal"),
-    },
-    {
-      key: "assistant",
-      label: copy.tabs.assistant,
-      description: copy.telegramEntrySubtitle,
-      icon: Sparkles,
-      accent: "#a78bfa",
-      onClick: () => navigate("/profile#assistant"),
-    },
-    {
-      key: "motivation",
-      label: copy.tabs.motivation,
-      description: copy.adaptiveAuto,
-      icon: HeartPulse,
-      accent: "#fb7185",
-      onClick: () => navigate("/profile#motivation"),
-    },
-    {
-      key: "security",
-      label: copy.tabs.security,
-      description: `${copy.roleLabel}, ${copy.emailLabel}, ${copy.statusLabel}`,
-      icon: ShieldCheck,
-      accent: "#f59e0b",
-      onClick: () => navigate("/profile#security"),
-    },
-    {
-      key: "telegram",
-      label: "Telegram",
-      description: copy.telegramEntrySubtitle,
-      icon: MessageCircle,
-      accent: "#14b8a6",
-      onClick: () => navigate("/profile#telegram"),
-    },
-  ];
 
   return (
     <PageShell
@@ -821,7 +733,7 @@ const ProfilePage = () => {
       <Paper
         elevation={0}
         sx={{
-          p: { xs: 1.25, md: 4 },
+          p: { xs: 1.25, md: 2 },
           borderRadius: 1,
           border: PROFILE_CARD_BORDER,
           background:
@@ -835,10 +747,10 @@ const ProfilePage = () => {
           justifyContent="space-between"
         >
           <Stack direction="row" spacing={{ xs: 1.2, md: 2 }} alignItems="center">
-            <Avatar src={user.avatar} sx={{ width: { xs: 56, md: 84 }, height: { xs: 56, md: 84 } }}>
+            <Avatar src={user.avatar} sx={{ width: 56, height: 56, flexShrink: 0 }}>
               {user.name[0]}
             </Avatar>
-            <Box>
+            <Box sx={{ minWidth: 0, overflowWrap: "anywhere" }}>
               <Typography
                 component="h2"
                 variant="h5"
@@ -1052,21 +964,9 @@ const ProfilePage = () => {
         </Stack>
       </Paper>
 
-      {renderLazySection(
-        "telegram",
-        "Telegram",
-        <LoadingSkeleton cards={1} bodyRows={2} />,
-        <TelegramConnectionCard />
-      )}
-
-      {renderLazySection(
-        "support",
-        getSupportCopy(appLanguage).title,
-        <LoadingSkeleton cards={1} bodyRows={2} />,
-        <SupportCard key={user.id} ownerId={user.id} language={appLanguage} />
-      )}
 
       <ProfileSectionTabs
+        key={user.id}
         ariaLabel={copy.sectionsAriaLabel}
         sections={[
           {
@@ -1074,14 +974,6 @@ const ProfilePage = () => {
             label: copy.tabs.data,
             content: (
               <Stack spacing={3}>
-                <AIMasterBlueprintPanel
-                  eyebrow="Smart Nutrition Profile"
-                  title={copy.preferencesTitle}
-                  description={copy.profileInfoSubtitle}
-                  patterns={profileBlueprintPatterns}
-                  assistantName={assistantDisplayName}
-                  assistantVariant={profile.assistant.companionKind}
-                />
                 <Paper
                   elevation={0}
                   sx={{
@@ -1141,19 +1033,10 @@ const ProfilePage = () => {
                 </Paper>
 
                 {profileEditorOpen && <ProfileForm />}
-                {renderCompactDisclosure(
-                  copy.tabs.data,
-                  renderLazySection(
-                    "data",
-                    copy.tabs.data,
-                    <LoadingSkeleton cards={3} chart bodyRows={3} />,
-                    <Stack spacing={{ xs: 1.4, md: 3 }}>
-                      <WeightTrendCard />
-                      <MeasurementsCheckInCard />
-                      <BodyProgressPhotosCard />
-                    </Stack>
-                  )
-                )}
+                <Stack direction="row" useFlexGap flexWrap="wrap" gap={1}>
+                  <Button component={RouterLink} to="/progress?section=weight" startIcon={<Scale size={18} aria-hidden="true" />}>{copy.weightHistory}</Button>
+                  <Button component={RouterLink} to="/progress?section=body" endIcon={<ArrowRight size={18} aria-hidden="true" />}>{copy.bodyProgress}</Button>
+                </Stack>
               </Stack>
             ),
           },
@@ -1355,19 +1238,23 @@ const ProfilePage = () => {
                 </Paper>
 
                 {renderCompactDisclosure(
-                  copy.tabs.goal,
+                  copy.adaptiveGoal,
                   renderLazySection(
                     "goal",
                     copy.tabs.goal,
                     <LoadingSkeleton cards={3} chart bodyRows={3} />,
                     <Stack spacing={{ xs: 1.4, md: 3 }}>
                       <AdaptiveGoalCard />
-                      <BodyWeeklyReportCard />
-                      <MealDayOverview />
-                      <DailyHistoryExplorer />
                     </Stack>
                   )
                 )}
+                {renderCompactDisclosure(copy.mealOverview, renderLazySection(
+                  "meal-overview", copy.mealOverview, <LoadingSkeleton cards={1} bodyRows={3} />, <MealDayOverview />
+                ))}
+                <Stack direction="row" useFlexGap flexWrap="wrap" gap={1}>
+                  <Button component={RouterLink} to="/progress?section=trends" endIcon={<ArrowRight size={18} aria-hidden="true" />}>{copy.trendReport}</Button>
+                  <Button component={RouterLink} to="/meals" endIcon={<ArrowRight size={18} aria-hidden="true" />}>{copy.foodDiary}</Button>
+                </Stack>
               </Stack>
             ),
           },
@@ -1383,65 +1270,79 @@ const ProfilePage = () => {
           {
             id: "assistant",
             label: copy.tabs.assistant,
-            content: (
-              renderCompactDisclosure(
-                copy.tabs.assistant,
-                renderLazySection(
-                  "assistant",
-                  copy.tabs.assistant,
-                  <LoadingSkeleton cards={3} bodyRows={3} />,
-                  <Stack spacing={{ xs: 1.4, md: 3 }}>
-                    <CompanionShopEntryCard />
-                    <AssistantCustomizationCard />
-                    <Button component={RouterLink} to="/community"
-                      startIcon={<MessageCircle size={18} aria-hidden="true" />}>
-                      {t("page.community.title")}
-                    </Button>
-                  </Stack>
-                )
-              )
+            content: renderLazySection(
+              "assistant",
+              copy.tabs.assistant,
+              <LoadingSkeleton cards={3} bodyRows={3} />,
+              <Stack spacing={{ xs: 1.4, md: 3 }}>
+                <AssistantCustomizationCard />
+                <CompanionShopEntryCard compact />
+                <Button component={RouterLink} to="/community"
+                  startIcon={<MessageCircle size={18} aria-hidden="true" />}>
+                  {t("page.community.title")}
+                </Button>
+              </Stack>
             ),
           },
           {
             id: "motivation",
             label: copy.tabs.motivation,
             content: (
-              renderCompactDisclosure(
-                copy.tabs.motivation,
-                renderLazySection(
-                  "motivation",
-                  copy.tabs.motivation,
-                  <LoadingSkeleton cards={3} bodyRows={3} />,
-                  <Stack spacing={{ xs: 1.4, md: 3 }}>
+              <Stack spacing={1.5}>
+                {renderCompactDisclosure(
+                  copy.personalization,
+                  renderLazySection(
+                    "motivation",
+                    copy.tabs.motivation,
+                    <LoadingSkeleton cards={3} bodyRows={3} />,
                     <BehaviorPersonalizationCard />
-                    <MotivationHubCard />
-                    <PremiumAccessCard />
-                  </Stack>
-                )
-              )
+                  )
+                )}
+                {renderCompactDisclosure(copy.motivationTools, renderLazySection(
+                  "motivation-tools", copy.motivationTools, <LoadingSkeleton cards={2} bodyRows={2} />,
+                  <Stack spacing={2}><MotivationHubCard /><PremiumAccessCard /></Stack>
+                ))}
+              </Stack>
             ),
           },
           {
             id: "security",
             label: copy.tabs.security,
             content: (
-              renderCompactDisclosure(
-                copy.tabs.security,
-                renderLazySection(
-                  "security",
-                  copy.tabs.security,
-                  <LoadingSkeleton cards={4} bodyRows={3} />,
-                  <Stack spacing={{ xs: 1.4, md: 3 }}>
+              <Stack spacing={{ xs: 1.4, md: 3 }}>
+                <AccountNameSetting key={user.id} />
+                {renderCompactDisclosure(
+                  copy.notifications,
+                  renderLazySection(
+                    "security",
+                    copy.tabs.security,
+                    <LoadingSkeleton cards={4} bodyRows={3} />,
                     <NotificationSettingsCard />
-                    <SupplementRecommendationCard />
-                    <ReminderCenterEntryCard />
-                    {canSeeOperationalDetails && <CloudSyncStatusCard />}
-                    <AccountDataCard />
-                    {canSeeOperationalDetails && <AdminCenterCard />}
-                  </Stack>
-                )
-              )
+                  )
+                )}
+                {renderCompactDisclosure(copy.schedule, renderLazySection("schedule", copy.schedule, <LoadingSkeleton cards={1} bodyRows={2} />,
+                    <ReminderCenterEntryCard>
+                      <SupplementRecommendationCard />
+                    </ReminderCenterEntryCard>
+                ))}
+                {renderLazySection("sync-status", copy.tabs.security, <LoadingSkeleton cards={1} bodyRows={2} />, <CloudSyncStatusCard />)}
+                {renderCompactDisclosure(copy.accountData, renderLazySection(
+                  "account-data", copy.accountData, <LoadingSkeleton cards={1} bodyRows={3} />, <AccountDataCard />
+                ))}
+              </Stack>
             ),
+          },
+          {
+            id: "telegram",
+            aliases: ["telegram-connect"],
+            label: copy.tabs.telegram,
+            content: renderLazySection("telegram", "Telegram", <LoadingSkeleton cards={1} bodyRows={2} />, <TelegramConnectionCard />),
+          },
+          {
+            id: "support",
+            label: copy.tabs.support,
+            content: renderLazySection("support", getSupportCopy(appLanguage).title, <LoadingSkeleton cards={1} bodyRows={2} />,
+              <SupportCard key={user.id} ownerId={user.id} language={appLanguage} />),
           },
         ]}
       />

@@ -15,6 +15,7 @@ import {
 import {
   syncRemoteProfileState,
   syncRemoteProfileWithUser,
+  type RemoteProfileSaveScope,
 } from "@shared/api/auth";
 import { clearSyncOutbox } from "@shared/lib/syncOutbox";
 import { resolveCloudSyncFailureMessage } from "@shared/lib/cloudSyncErrors";
@@ -35,6 +36,8 @@ type ProfileSyncAction =
   | AnyAction;
 
 type ProfileSyncDispatch = (action: ProfileSyncAction) => unknown;
+const scopedDispatch = (dispatch: ProfileSyncDispatch, scope?: RemoteProfileSaveScope): ProfileSyncDispatch =>
+  scope ? (action) => { scope.assertCurrent(); return dispatch(action); } : dispatch;
 
 type ProfileConflictRebase = (freshProfile: ProfileState) => ProfileState;
 
@@ -181,10 +184,13 @@ export const saveProfileStateToCloudWithConflictRebase = async (
   nextProfile: ProfileState,
   rebaseProfile: ProfileConflictRebase = (freshProfile) =>
     rebaseProfileStateChange(baseProfile, nextProfile, freshProfile),
-  confirmedAt = new Date().toISOString()
+  confirmedAt = new Date().toISOString(),
+  scope?: RemoteProfileSaveScope
 ) => {
+  dispatch = scopedDispatch(dispatch, scope);
   dispatch(markSyncStarted());
-  const result = await syncRemoteProfileState(nextProfile);
+  const result = scope ? await syncRemoteProfileState(nextProfile, scope) : await syncRemoteProfileState(nextProfile);
+  scope?.assertCurrent();
 
   if (!result.ok) {
     if (!isCloudStateConflict(result)) {
@@ -193,14 +199,15 @@ export const saveProfileStateToCloudWithConflictRebase = async (
       throw new Error(message);
     }
 
-    const snapshot = await recoverLatestCloudSnapshotAfterConflict(dispatch);
+    const snapshot = scope ? await recoverLatestCloudSnapshotAfterConflict(dispatch, scope) : await recoverLatestCloudSnapshotAfterConflict(dispatch);
     const freshProfile = normalizeProfileState(snapshot.profile);
     const rebasedProfile = rebaseProfile(freshProfile);
-    const rebasedResult = await syncRemoteProfileState(rebasedProfile);
+    const rebasedResult = scope ? await syncRemoteProfileState(rebasedProfile, scope) : await syncRemoteProfileState(rebasedProfile);
+    scope?.assertCurrent();
 
     if (!rebasedResult.ok) {
       if (isCloudStateConflict(rebasedResult)) {
-        await recoverLatestCloudSnapshotAfterConflict(dispatch);
+        if (scope) await recoverLatestCloudSnapshotAfterConflict(dispatch, scope); else await recoverLatestCloudSnapshotAfterConflict(dispatch);
         throw new Error(PROFILE_CONFLICT_RETRY_MESSAGE);
       }
 
@@ -209,6 +216,7 @@ export const saveProfileStateToCloudWithConflictRebase = async (
       throw new Error(message);
     }
 
+    if (scope && !isPlainObject(rebasedResult.profile)) throw new Error("Cloud sync could not save the latest profile data.");
     dispatch(hydrateSyncOutbox(clearSyncOutbox()));
     dispatch(setCloudMeta(rebasedResult.meta ?? null));
     dispatch(markSyncSuccess(rebasedResult.meta?.updatedAt ?? confirmedAt));
@@ -217,6 +225,7 @@ export const saveProfileStateToCloudWithConflictRebase = async (
     return { profile: normalizeProfileState(rebasedResult.profile ?? rebasedProfile), result: rebasedResult };
   }
 
+  if (scope && !isPlainObject(result.profile)) throw new Error("Cloud sync could not save the latest profile data.");
   dispatch(hydrateSyncOutbox(clearSyncOutbox()));
   dispatch(setCloudMeta(result.meta ?? null));
   dispatch(markSyncSuccess(result.meta?.updatedAt ?? confirmedAt));
@@ -258,10 +267,13 @@ export const saveProfileAndUserToCloudWithConflictRebase = async (
   user: User,
   profile: ProfileState,
   rebaseProfile: ProfileConflictRebase,
-  confirmedAt = new Date().toISOString()
+  confirmedAt = new Date().toISOString(),
+  scope?: RemoteProfileSaveScope
 ) => {
+  dispatch = scopedDispatch(dispatch, scope);
   dispatch(markSyncStarted());
-  const result = await syncRemoteProfileWithUser(user, profile);
+  const result = scope ? await syncRemoteProfileWithUser(user, profile, scope) : await syncRemoteProfileWithUser(user, profile);
+  scope?.assertCurrent();
 
   if (!result.ok || !result.user) {
     if (!isCloudStateConflict(result)) {
@@ -270,14 +282,15 @@ export const saveProfileAndUserToCloudWithConflictRebase = async (
       throw new Error(message);
     }
 
-    const snapshot = await recoverLatestCloudSnapshotAfterConflict(dispatch);
+    const snapshot = scope ? await recoverLatestCloudSnapshotAfterConflict(dispatch, scope) : await recoverLatestCloudSnapshotAfterConflict(dispatch);
     const freshProfile = normalizeProfileState(snapshot.profile);
     const rebasedProfile = rebaseProfile(freshProfile);
-    const rebasedResult = await syncRemoteProfileWithUser(user, rebasedProfile);
+    const rebasedResult = scope ? await syncRemoteProfileWithUser(user, rebasedProfile, scope) : await syncRemoteProfileWithUser(user, rebasedProfile);
+    scope?.assertCurrent();
 
     if (!rebasedResult.ok || !rebasedResult.user) {
       if (isCloudStateConflict(rebasedResult)) {
-        await recoverLatestCloudSnapshotAfterConflict(dispatch);
+        if (scope) await recoverLatestCloudSnapshotAfterConflict(dispatch, scope); else await recoverLatestCloudSnapshotAfterConflict(dispatch);
         throw new Error(PROFILE_CONFLICT_RETRY_MESSAGE);
       }
 
@@ -286,6 +299,7 @@ export const saveProfileAndUserToCloudWithConflictRebase = async (
       throw new Error(message);
     }
 
+    if (scope && (rebasedResult.user?.id !== scope.expectedUserId || !isPlainObject(rebasedResult.profile))) throw new Error("Cloud sync could not save the latest profile data.");
     dispatch(hydrateSyncOutbox(clearSyncOutbox()));
     dispatch(setCloudMeta(rebasedResult.meta ?? null));
     dispatch(markSyncSuccess(rebasedResult.meta?.updatedAt ?? confirmedAt));
@@ -297,6 +311,7 @@ export const saveProfileAndUserToCloudWithConflictRebase = async (
     };
   }
 
+  if (scope && (result.user?.id !== scope.expectedUserId || !isPlainObject(result.profile))) throw new Error("Cloud sync could not save the latest profile data.");
   dispatch(hydrateSyncOutbox(clearSyncOutbox()));
   dispatch(setCloudMeta(result.meta ?? null));
   dispatch(markSyncSuccess(result.meta?.updatedAt ?? confirmedAt));

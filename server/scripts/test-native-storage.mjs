@@ -12,6 +12,8 @@ import { createCommunityService } from "../services/communityService.mjs";
 import { createPlatformService } from "../services/platformService.mjs";
 import { createPlatformRepository } from "../repositories/platformRepository.mjs";
 import { createInitialProfileState } from "../lib/domain.mjs";
+import { createStateService } from "../services/stateService.mjs";
+import { createStateRepository } from "../repositories/stateRepository.mjs";
 import { createSupportService } from "../services/supportService.mjs";
 import { companionCatalog } from "../services/companionProgressPolicy.mjs";
 
@@ -108,10 +110,34 @@ const runNativeStorageAcceptance = async (target) => {
     second = connections[1].status === "fulfilled" ? connections[1].value : undefined;
     const failedConnection = connections.find((connection) => connection.status === "rejected");
     if (failedConnection) throw failedConnection.reason;
+    step = "admin-photo-statistics-unavailable";
+    assert.equal((await first.getAdminStats()).photoAnalysesTotal, null);
+    assert.equal((await second.getAdminStats()).photoAnalysesTotal, null);
     for (const user of users) {
       await first.insertUser(user);
       await first.upsertSnapshot(user.id, { profile: createInitialProfileState(user) });
     }
+    step = "onboarding-draft-owner-and-restore";
+    const draftUser = { ...b, id: `nativeqa_${randomUUID()}`, email: `nativeqa-${randomUUID()}@example.test` };
+    users.push(draftUser);
+    await first.insertUser(draftUser);
+    await first.upsertSnapshot(draftUser.id, { profile: createInitialProfileState(draftUser) });
+    const draftService = createStateService({ stateRepository: createStateRepository(first) });
+    const draftBase = await first.getProfileStateByUserId(draftUser.id, draftUser);
+    const privateDraft = { ownerUserId: draftUser.id, step: "women-health", updatedAt: new Date().toISOString(), answers: { name: "Private unfinished name", gender: "female", womenHealthMode: "pregnant", pregnancyWeek: 12, pregnancyDay: 3, personality: "scientific", supportNote: "Synthetic draft only" } };
+    await draftService.saveProfileState(draftUser, { ...draftBase, onboardingDraft: privateDraft });
+    const restoredDraft = await second.getProfileStateByUserId(draftUser.id, draftUser);
+    assert.deepEqual(restoredDraft.onboardingDraft.answers, privateDraft.answers);
+    assert.equal(restoredDraft.assistant.onboarding.completedAt, null);
+    await assert.rejects(draftService.saveProfileState(draftUser, { ...draftBase, onboardingDraft: { ...privateDraft, ownerUserId: a.id } }), { code: "INVALID_PROFILE_STATE" });
+    const staleDraftVersion = (await second.getSnapshotMetaByUserId(draftUser.id)).updatedAt;
+    await draftService.saveProfileState(draftUser, { ...restoredDraft, onboardingDraft: { ...privateDraft, answers: { ...privateDraft.answers, name: "Latest unfinished name" } } }, { baseVersion: staleDraftVersion });
+    await assert.rejects(second.upsertProfileState(draftUser.id, restoredDraft, { baseVersion: staleDraftVersion }), { code: "STATE_CONFLICT" });
+    const completedDraft = { ...restoredDraft, onboardingDraft: null, assistant: { ...restoredDraft.assistant, onboarding: { ...restoredDraft.assistant.onboarding, completedAt: new Date().toISOString() } } };
+    await draftService.saveProfileStateWithUser(draftUser, completedDraft, draftUser);
+    assert.equal((await second.getProfileStateByUserId(draftUser.id, draftUser)).onboardingDraft, null);
+    await assert.rejects(draftService.saveProfileState(draftUser, restoredDraft), { code: "STATE_CONFLICT" });
+    await first.deleteUser(draftUser.id);
     step = "legacy-companion-import";
     const paidAppearance = companionCatalog.find((item) => item.available && item.price > 0 && item.companionKind);
     const legacy = { coins: paidAppearance.price + 7, xp: 120 };

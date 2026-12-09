@@ -5,6 +5,7 @@ import {
   Collapse,
   Paper,
   Stack,
+  Tooltip,
   Typography,
 } from "@mui/material";
 import { ChevronDown, type LucideIcon } from "lucide-react";
@@ -68,7 +69,7 @@ export const AIMasterBlueprintPanel = ({
   const hiddenPatterns = patterns.slice(VISIBLE_ACTION_COUNT);
   const hasHiddenActions = hiddenPatterns.length > 0;
   const textColor = isDarkMode ? "#e5e7eb" : "#0f172a";
-  const mutedColor = isDarkMode ? "rgba(203,213,225,0.76)" : "rgba(15,23,42,0.64)";
+  const mutedColor = "var(--sn-text-secondary-strong)";
   const panelBackground = isDarkMode
     ? "linear-gradient(135deg, rgba(2,6,23,0.82), rgba(6,26,23,0.76))"
     : "linear-gradient(135deg, rgba(255,255,255,0.9), rgba(236,253,245,0.72))";
@@ -104,8 +105,8 @@ export const AIMasterBlueprintPanel = ({
             boxShadow: `0 14px 34px ${pattern.accent}20`,
           },
           "&:focus-visible": {
-            outline: `3px solid ${pattern.accent}55`,
-            outlineOffset: 2,
+            outline: "2px solid var(--sn-accent)",
+            outlineOffset: -3,
           },
         }}
       >
@@ -180,6 +181,8 @@ export const AIMasterBlueprintPanel = ({
       data-ai-action-hub-panel="true"
       className="sn-companion-panel"
       sx={{
+        position: "relative",
+        isolation: "isolate",
         p: { xs: 0.85, sm: 1.4, md: 1.8 },
         borderRadius: 1,
         border: "1px solid rgba(45,212,191,0.22)",
@@ -191,7 +194,7 @@ export const AIMasterBlueprintPanel = ({
         overflow: "hidden",
       }}
     >
-      <Stack spacing={{ xs: 1, sm: 1.25 }}>
+      <Stack data-ai-action-hub-content="true" spacing={{ xs: 1, sm: 1.25 }} sx={{ position: "relative", zIndex: 1 }}>
         <Stack
           direction="row"
           spacing={1}
@@ -223,7 +226,7 @@ export const AIMasterBlueprintPanel = ({
               <Typography
                 variant="caption"
                 sx={{
-                  color: "#22d3ee",
+                  color: "var(--sn-accent)",
                   fontWeight: 900,
                   textTransform: "uppercase",
                   display: "block",
@@ -245,23 +248,25 @@ export const AIMasterBlueprintPanel = ({
             </Box>
           </Stack>
           {hasHiddenActions ? (
+            <Tooltip title={isExpanded ? toggleCopy.collapse : toggleCopy.expand}>
             <ButtonBase
               type="button"
+              aria-label={isExpanded ? toggleCopy.collapse : toggleCopy.expand}
               aria-expanded={isExpanded}
               aria-controls={actionRegionId}
               onClick={() => setIsExpanded((previous) => !previous)}
               data-ai-action-hub-toggle="true"
               sx={{
                 display: { xs: "none", sm: "inline-flex" },
-                width: 38,
-                height: 38,
+                width: 44,
+                height: 44,
                 borderRadius: 1,
                 border: "1px solid rgba(34,211,238,0.28)",
                 color: textColor,
                 flexShrink: 0,
                 background: isDarkMode ? "rgba(34,211,238,0.12)" : "rgba(34,211,238,0.16)",
                 "&:focus-visible": {
-                  outline: "3px solid rgba(34,211,238,0.38)",
+                  outline: "2px solid var(--sn-accent)",
                   outlineOffset: 2,
                 },
               }}
@@ -275,6 +280,7 @@ export const AIMasterBlueprintPanel = ({
                 }}
               />
             </ButtonBase>
+            </Tooltip>
           ) : null}
         </Stack>
 
@@ -347,11 +353,13 @@ export const AIMasterBlueprintPanel = ({
               justifyContent: "center",
               gap: 0.5,
               py: 0.65,
+              minHeight: 44,
               borderRadius: 1,
               border: "1px solid rgba(34,211,238,0.22)",
               color: textColor,
               fontSize: 13,
               fontWeight: 900,
+              "&:focus-visible": { outline: "2px solid var(--sn-accent)", outlineOffset: 2 },
             }}
           >
             {isExpanded ? toggleCopy.collapse : toggleCopy.expand}

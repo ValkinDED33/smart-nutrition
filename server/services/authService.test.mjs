@@ -104,6 +104,20 @@ const createAuthServiceFixture = ({ configOverrides = {}, supportRepository = nu
 };
 
 describe("authService", () => {
+  it("renames the authenticated account without changing stable identity, role or profile state", async () => {
+    const { authRepository, stateRepository, service } = createAuthServiceFixture();
+    const user = { id: "rename-owner", email: "rename@example.test", name: "QA Owner", role: "OWNER",
+      age: 30, weight: 70, height: 175, gender: "male", activity: "moderate", goal: "maintain" };
+    authRepository.updateUser.mockImplementation((next) => next);
+    const renamed = await service.updateUserProfile({ name: "  ADMIN  ", expectedUserId: user.id,
+      id: "forged-id", role: "USER", email: "forged@example.test" }, user);
+    expect(renamed).toMatchObject({ id: user.id, email: user.email, role: user.role, name: "ADMIN", weight: user.weight });
+    expect(stateRepository.upsertSnapshot).not.toHaveBeenCalled();
+    expect(stateRepository.upsertUserProfileAndState).not.toHaveBeenCalled();
+    expect(authRepository.createAuditLog).toHaveBeenCalledWith(expect.objectContaining({ action: "auth.profile_updated", targetId: user.id }));
+    await expect(service.updateUserProfile({ name: "Changed", expectedUserId: "different-account" }, user)).rejects.toMatchObject({ code: "FORBIDDEN" });
+    expect(authRepository.updateUser).toHaveBeenCalledTimes(1);
+  });
   it("records a deletion request without claiming deletion or revoking sessions when storage refuses", async () => {
     const { authRepository, service } = createAuthServiceFixture();
     authRepository.deleteUser.mockRejectedValue(new Error("Storage unavailable"));
@@ -1347,6 +1361,17 @@ describe("authService", () => {
         code: "Error",
       })
     );
+  });
+
+  it("guards scoped onboarding completion against account change and non-atomic fallback", async () => {
+    const { authRepository, service } = createAuthServiceFixture();
+    const currentUser = { id: "completion-a", name: "QA", email: "completion@example.test", age: 30, weight: 70, height: 175, gender: "male", activity: "moderate", goal: "maintain", role: "USER" };
+    const profile = { onboardingDraft: null, assistant: { onboarding: { completedAt: "2026-11-17T12:00:00.000Z" } } };
+    const saveProfileState = vi.fn();
+    await expect(service.updateUserProfileAndState({ body: { expectedUserId: "other-account", user: currentUser, profile }, currentUser, saveProfileState })).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(service.updateUserProfileAndState({ body: { expectedUserId: currentUser.id, user: currentUser, profile }, currentUser, saveProfileState })).rejects.toMatchObject({ code: "STATE_SYNC_UNAVAILABLE" });
+    expect(saveProfileState).not.toHaveBeenCalled();
+    expect(authRepository.updateUser).not.toHaveBeenCalled();
   });
 
   it("rejects duplicate profile names before saving profile state in combined updates", async () => {

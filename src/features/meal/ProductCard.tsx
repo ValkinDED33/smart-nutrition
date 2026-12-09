@@ -236,7 +236,7 @@ export const ProductCard = ({
       repeat: `${copy.addedToMeal}: ${displayName}`,
       saveTemplate: copy.savedToLibrary,
       applyTemplate: `${copy.addedToMeal}: ${displayName}`,
-      saveProduct: isSaved ? copy.removedFromLibrary : copy.savedToLibrary,
+      saveProduct: copy.savedToLibrary,
     },
     failed: {
       add: copy.failedAdd,

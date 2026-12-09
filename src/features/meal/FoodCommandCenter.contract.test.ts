@@ -26,8 +26,9 @@ describe("FoodCommandCenter production contract", () => {
     expect(commandSource).toContain('data-food-command-target="search"');
     expect(commandSource).toContain('| "catalog"');
     expect(commandSource).toContain('onClick={() => onOpenTarget("catalog")}');
-    expect(mealBuilderSource).toContain('target === "catalog"');
-    expect(mealBuilderSource).toContain('setActiveSection("templates")');
+    expect(mealBuilderSource).toContain('setActiveAddTool(target)');
+    expect(mealBuilderSource).toContain('displayedActiveAddTool === "catalog"');
+    expect(mealBuilderSource).toContain('<CatalogContributionCard compact />');
   });
 
   it("renders the canonical user assistant as the food command worker", () => {

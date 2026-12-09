@@ -24,6 +24,7 @@ import {
   pushRemoteMealState,
   pushRemoteProfileState,
   updateRemoteProfileWithState,
+  updateRemoteAccountName,
   remoteAuthProvider,
   purgeLegacyBrowserAuthStorage,
   type ProductIntakePayload,
@@ -47,6 +48,8 @@ export type {
   RegistrationVerificationResendPayload,
 } from "./authProvider";
 export type { RemoteSyncResult };
+export { createRemoteProfileSaveScope } from "./authRemote";
+export type { RemoteProfileSaveScope } from "./authRemote";
 export type { ProductIntakePayload };
 export type { TelegramConnectionStatus, TelegramConnectLink };
 export { AuthApiError };
@@ -114,6 +117,7 @@ export const getAuthRuntimeInfo = () => remoteAuthProvider.getRuntimeInfo();
 export const isCloudSyncActive = () => isRemoteAuthMode();
 export const syncRemoteProfileState = pushRemoteProfileState;
 export const syncRemoteProfileWithUser = updateRemoteProfileWithState;
+export const updateAccountName = updateRemoteAccountName;
 export const syncRemoteMealState = pushRemoteMealState;
 export const syncRemoteWaterState = pushRemoteWaterState;
 export const syncRemoteFridgeState = pushRemoteFridgeState;

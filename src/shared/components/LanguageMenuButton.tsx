@@ -1,4 +1,4 @@
-import { useId, useState, type MouseEvent } from "react";
+import { useId, useRef, useState, type MouseEvent } from "react";
 import { Globe2 } from "lucide-react";
 import {
   Box,
@@ -54,6 +54,7 @@ export const LanguageMenuButton = ({
   const buttonId = id ?? `language-menu-button-${getSafeDomId(generatedId)}`;
   const menuId = `${buttonId}-menu`;
   const [anchorEl, setAnchorEl] = useState<HTMLElement | null>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
   const isOpen = Boolean(anchorEl);
   const activeLanguageOption =
     languageOptions.find((option) => option.value === value) ??
@@ -81,7 +82,9 @@ export const LanguageMenuButton = ({
   return (
     <>
       <Tooltip title={ariaLabel}>
+        <Box component="span" sx={{ display: "inline-flex" }}>
         <Button
+          ref={triggerRef}
           id={buttonId}
           aria-controls={isOpen ? menuId : undefined}
           aria-expanded={isOpen ? "true" : undefined}
@@ -95,10 +98,10 @@ export const LanguageMenuButton = ({
           sx={[
             {
               minWidth: { xs: 76, sm: 84 },
-              height: 40,
+              height: 44,
               px: { xs: 1, sm: 1.15 },
               borderRadius: 999,
-              color: "primary.main",
+              color: "var(--sn-accent)",
               borderColor: "var(--sn-border-soft)",
               bgcolor: "var(--sn-surface-glass)",
               textTransform: "none",
@@ -130,19 +133,23 @@ export const LanguageMenuButton = ({
             </Box>
           </Stack>
         </Button>
+        </Box>
       </Tooltip>
       <Menu
         id={menuId}
         anchorEl={anchorEl}
         open={isOpen}
         onClose={handleClose}
-        autoFocus={false}
-        disableAutoFocusItem
         disableRestoreFocus
         MenuListProps={{
           "aria-labelledby": buttonId,
         }}
         slotProps={{
+          transition: {
+            onExited: () => {
+              if (triggerRef.current?.isConnected && !triggerRef.current.disabled) triggerRef.current.focus();
+            },
+          },
           paper: {
             sx: {
               mt: 1,
@@ -165,7 +172,7 @@ export const LanguageMenuButton = ({
               onClick={() => handleSelect(option.value)}
               sx={{
                 gap: 1,
-                minHeight: 42,
+                minHeight: 44,
                 color: "text.primary",
                 fontWeight: selected ? 900 : 800,
                 "&.Mui-selected": {

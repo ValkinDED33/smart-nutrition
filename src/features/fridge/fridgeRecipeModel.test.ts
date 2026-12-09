@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { recipes } from "@domain/meal/recipes";
+import { getRecipeDisplayText } from "@domain/meal/recipeDisplay";
+import { getProductDisplayName } from "@domain/products/productDisplay";
 import { createDefaultNutritionPreferences } from "@domain/user/preferences";
 import type { FridgeItem } from "@shared/types/fridge";
 import { getFridgeRecipeSuggestions } from "./fridgeRecipeModel";
@@ -15,6 +17,21 @@ const pantry: FridgeItem[] = [{
 }];
 
 describe("fridge recipe relevance", () => {
+  it.each(["uk", "pl", "en"] as const)("localizes recipe and missing-food labels without changing matching in %s", (language) => {
+    const before = JSON.stringify({ pantry, recipes });
+    const canonical = getFridgeRecipeSuggestions(pantry, recipe.mealType, preferences);
+    const localized = getFridgeRecipeSuggestions(pantry, recipe.mealType, preferences, language);
+    expect(localized.map(({ id, recipeId, coverage }) => ({ id, recipeId, coverage })))
+      .toEqual(canonical.map(({ id, recipeId, coverage }) => ({ id, recipeId, coverage })));
+    expect(localized[0]).toMatchObject({
+      title: getRecipeDisplayText(recipe, language).title,
+      description: getRecipeDisplayText(recipe, language).description,
+      missingIngredients: recipe.ingredients.slice(1).map(({ product }) => getProductDisplayName(product, language)),
+    });
+    expect(JSON.stringify({ pantry, recipes })).toBe(before);
+    const blocked = { ...preferences, allergies: [ingredient.product.name.toLowerCase()] };
+    expect(getFridgeRecipeSuggestions(pantry, recipe.mealType, blocked, language)).toEqual([]);
+  });
   it("does not invent a match for an empty or exhausted fridge", () => {
     expect(getFridgeRecipeSuggestions([], recipe.mealType, preferences)).toEqual([]);
     for (const quantity of [0, -1, NaN, Infinity]) {

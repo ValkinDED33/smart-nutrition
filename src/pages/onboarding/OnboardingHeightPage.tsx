@@ -13,7 +13,7 @@ import {
   type OnboardingStepProps,
 } from "./types";
 
-export const OnboardingHeightPage = ({ state, updateState }: OnboardingStepProps) => {
+export const OnboardingHeightPage = ({ state, updateState, draftControl }: OnboardingStepProps) => {
   const navigate = useNavigate();
   const { t } = useLanguage();
   const [heightInput, setHeightInput] = useState(String(state.height));
@@ -26,6 +26,7 @@ export const OnboardingHeightPage = ({ state, updateState }: OnboardingStepProps
     setHeightInput(safeValue);
 
     const parsedValue = parseOnboardingNumber(safeValue);
+    draftControl?.reportValidity("height", parsedValue !== null && parsedValue >= 120 && parsedValue <= 250);
     if (parsedValue !== null && parsedValue >= 120 && parsedValue <= 250) {
       updateState({ height: clampNumber(parsedValue, 120, 250) });
     }
@@ -48,6 +49,7 @@ export const OnboardingHeightPage = ({ state, updateState }: OnboardingStepProps
             {t("onboarding.heightTitle")}
           </Typography>
           <TextField
+            label={t("onboarding.heightTitle")}
             autoFocus
             fullWidth
             type="text"

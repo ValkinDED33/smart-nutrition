@@ -38,6 +38,7 @@ import {
   CompanionAvatar as AssistantAvatar,
 } from "@features/assistant-3d";
 import CompanionProgressCard from "../companion/CompanionProgressCard";
+import { ProfileSettingsDisclosure } from "./ProfileSettingsDisclosure";
 import { useCompanionRenderModePreference } from "./useCompanionRenderModePreference";
 import { getProfileCloudActionCopy } from "./profileCloudActionCopy";
 import { useProfileCloudAction } from "./useProfileCloudAction";
@@ -549,6 +550,56 @@ const AssistantCustomizationCard = () => {
           </Alert>
         ) : null}
 
+
+        <AssistantTextDraftFields
+          key={`${assistant.name}|${primaryGoalNoteValue}|${assistant.onboarding.supportNote}`}
+          copy={copy}
+          initialName={assistant.name}
+          initialPrimaryGoalNote={primaryGoalNoteValue}
+          initialSupportNote={assistant.onboarding.supportNote}
+          onboarding={assistant.onboarding}
+          onSave={commitAssistantCustomization}
+        />
+
+        <Stack direction={{ xs: "column", md: "row" }} spacing={2}>
+          <TextField
+            select
+            fullWidth
+            label={copy.role}
+            value={assistant.role}
+            disabled={profileAction.saving}
+            onChange={(event) =>
+              void commitAssistantCustomization({
+                role: event.target.value as "friend" | "assistant" | "coach",
+              }).catch(() => undefined)
+            }
+          >
+            <MenuItem value="friend">{copy.roleFriend}</MenuItem>
+            <MenuItem value="assistant">{copy.roleAssistant}</MenuItem>
+            <MenuItem value="coach">{copy.roleCoach}</MenuItem>
+          </TextField>
+
+          <TextField
+            select
+            fullWidth
+            label={copy.tone}
+            value={assistant.tone}
+            disabled={profileAction.saving}
+            onChange={(event) =>
+              void commitAssistantCustomization({
+                tone: event.target.value as AssistantTone,
+                assistantPersonality: event.target.value as AssistantTone,
+              }).catch(() => undefined)
+            }
+          >
+            <MenuItem value="gentle">{copy.toneGentle}</MenuItem>
+            <MenuItem value="focused">{copy.toneFocused}</MenuItem>
+            <MenuItem value="scientific">{copy.toneScientific}</MenuItem>
+            <MenuItem value="playful">{copy.tonePlayful}</MenuItem>
+          </TextField>
+        </Stack>
+
+        <ProfileSettingsDisclosure label={copy.workerTitle}>
         <Paper
           variant="outlined"
           data-assistant-customization-worker-card="true"
@@ -602,55 +653,9 @@ const AssistantCustomizationCard = () => {
             </Stack>
           </Stack>
         </Paper>
+        </ProfileSettingsDisclosure>
 
-        <AssistantTextDraftFields
-          key={`${assistant.name}|${primaryGoalNoteValue}|${assistant.onboarding.supportNote}`}
-          copy={copy}
-          initialName={assistant.name}
-          initialPrimaryGoalNote={primaryGoalNoteValue}
-          initialSupportNote={assistant.onboarding.supportNote}
-          onboarding={assistant.onboarding}
-          onSave={commitAssistantCustomization}
-        />
-
-        <Stack direction={{ xs: "column", md: "row" }} spacing={2}>
-          <TextField
-            select
-            fullWidth
-            label={copy.role}
-            value={assistant.role}
-            disabled={profileAction.saving}
-            onChange={(event) =>
-              void commitAssistantCustomization({
-                role: event.target.value as "friend" | "assistant" | "coach",
-              }).catch(() => undefined)
-            }
-          >
-            <MenuItem value="friend">{copy.roleFriend}</MenuItem>
-            <MenuItem value="assistant">{copy.roleAssistant}</MenuItem>
-            <MenuItem value="coach">{copy.roleCoach}</MenuItem>
-          </TextField>
-
-          <TextField
-            select
-            fullWidth
-            label={copy.tone}
-            value={assistant.tone}
-            disabled={profileAction.saving}
-            onChange={(event) =>
-              void commitAssistantCustomization({
-                tone: event.target.value as AssistantTone,
-                assistantPersonality: event.target.value as AssistantTone,
-              }).catch(() => undefined)
-            }
-          >
-            <MenuItem value="gentle">{copy.toneGentle}</MenuItem>
-            <MenuItem value="focused">{copy.toneFocused}</MenuItem>
-            <MenuItem value="scientific">{copy.toneScientific}</MenuItem>
-            <MenuItem value="playful">{copy.tonePlayful}</MenuItem>
-          </TextField>
-        </Stack>
-
+        <ProfileSettingsDisclosure label={copy.appearanceTitle}>
         <Stack
           direction={{ xs: "column", sm: "row" }}
           spacing={2}
@@ -705,8 +710,11 @@ const AssistantCustomizationCard = () => {
         </Stack>
 
         <CompanionProgressCard embedded />
+        </ProfileSettingsDisclosure>
 
-        <BoxHeader title={copy.memoryTitle} subtitle={copy.memorySubtitle} />
+        <ProfileSettingsDisclosure label={copy.memoryTitle}>
+        <Stack spacing={2}>
+        <Typography color="text.secondary">{copy.memorySubtitle}</Typography>
 
         <Stack spacing={1}>
           <Typography sx={{ fontWeight: 800 }}>{copy.mainFriction}</Typography>
@@ -840,6 +848,8 @@ const AssistantCustomizationCard = () => {
           }
           label={copy.proactiveHints}
         />
+        </Stack>
+        </ProfileSettingsDisclosure>
       </Stack>
     </Paper>
   );

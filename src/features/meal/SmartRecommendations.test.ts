@@ -7,22 +7,25 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { normalizeProfileState } from "../profile/model/store";
 import { createInitialWaterState } from "../water/waterModel";
 import { recipes } from "@domain/meal/recipes";
+import { getRecipeDisplayText } from "@domain/meal/recipeDisplay";
+import type { AppLanguage } from "@shared/types/i18n";
 import type { FridgeItem } from "@shared/types/fridge";
 import { SmartRecommendations } from "./SmartRecommendations";
 
-vi.mock("../../shared/language", () => ({ useLanguage: () => ({ appLanguage: "en", t: (key: string) => key }) }));
+const fixture = vi.hoisted(() => ({ language: "en" as AppLanguage }));
+vi.mock("../../shared/language", () => ({ useLanguage: () => ({ appLanguage: fixture.language, t: (key: string) => key }) }));
 vi.mock("@tanstack/react-query", () => ({ useQueries: ({ queries }: { queries: unknown[] }) => queries.map(() => ({ data: [] })) }));
 
 const FRIDGE_ACTION_MARKER = 'data-recommendation-fridge="true"';
 const inventory = recipes.flatMap((recipe) => recipe.ingredients.map(({ product, quantity }) => ({
   id: `qa-fridge-${product.id}`, product, quantity, createdAt: "2026-11-07T08:00:00.000Z",
 })));
-const renderRecommendations = (items: FridgeItem[], excludedIngredients: string[] = [], mainFriction = "low_energy") => {
+const renderRecommendations = (items: FridgeItem[], excludedIngredients: string[] = [], mainFriction = "low_energy", { entryCount = 1, dailyCalories = 0 } = {}) => {
   const state = {
     auth: { user: { id: "qa-recommendations", weight: 70 } },
-    profile: normalizeProfileState({ excludedIngredients, assistant: { onboarding: { mainFriction } } }),
-    meal: { items: [{ id: "qa-breakfast", product: recipes[0]!.ingredients[0]!.product, quantity: 60,
-      eatenAt: "2026-11-07T07:00:00.000Z", mealType: "breakfast" }] },
+    profile: normalizeProfileState({ dailyCalories, excludedIngredients, assistant: { onboarding: { mainFriction } } }),
+    meal: { items: Array.from({ length: entryCount }, (_, index) => ({ id: `qa-breakfast-${index}`, product: recipes[0]!.ingredients[0]!.product, quantity: 60,
+      eatenAt: "2026-11-07T07:00:00.000Z", mealType: "breakfast" })) },
     water: createInitialWaterState(),
     fridge: { items },
   };
@@ -33,7 +36,7 @@ const renderRecommendations = (items: FridgeItem[], excludedIngredients: string[
 };
 
 describe("recommendation to fridge journey", () => {
-  beforeEach(() => { vi.useFakeTimers(); vi.setSystemTime(new Date("2026-11-07T10:00:00.000Z")); });
+  beforeEach(() => { fixture.language = "en"; vi.useFakeTimers(); vi.setSystemTime(new Date("2026-11-07T10:00:00.000Z")); });
   afterEach(() => { vi.useRealTimers(); });
 
   it("turns a relevant recipe step into one primary fridge link with the meal slot", () => {
@@ -55,5 +58,16 @@ describe("recommendation to fridge journey", () => {
     const html = renderRecommendations(inventory, [], "chaotic_schedule");
     expect(html).not.toContain(FRIDGE_ACTION_MARKER);
     expect(html).toContain("Log food from a photo");
+  });
+  it.each(["uk", "pl", "en"] as const)("uses the active recipe title in recommendation copy and action labels for %s", (language) => {
+    fixture.language = language;
+    const html = renderRecommendations(inventory, [], "low_energy", { entryCount: 2, dailyCalories: 2000 });
+    const suggested = recipes.find((recipe) => html.includes(getRecipeDisplayText(recipe, language).title));
+    expect(suggested).toBeDefined();
+    expect(html).toContain(`~${suggested!.calories.toFixed(0)}`);
+    expect(html.split(getRecipeDisplayText(suggested!, language).title).length).toBeGreaterThanOrEqual(3);
+    if (language !== "uk") {
+      for (const recipe of recipes) expect(html).not.toContain(recipe.title);
+    }
   });
 });

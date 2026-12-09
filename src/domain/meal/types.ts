@@ -30,13 +30,17 @@ interface RecipeIngredient {
   quantity: number;
 }
 
-export interface Recipe {
-  id: string;
+export interface RecipeText {
   title: string;
-  mealType: MealType;
   description: string;
-  ingredients: RecipeIngredient[];
   steps: string[];
+}
+
+export interface Recipe extends RecipeText {
+  id: string;
+  mealType: MealType;
+  ingredients: RecipeIngredient[];
+  textByLanguage?: Partial<Record<"uk" | "pl" | "en", RecipeText>>;
   calories: number;
   protein: number;
   fat: number;

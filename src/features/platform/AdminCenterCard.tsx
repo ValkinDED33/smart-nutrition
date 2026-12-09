@@ -62,8 +62,11 @@ import { LazyModuleBoundary, LoadingSkeleton } from "@shared/ui";
 import { getSupportCopy } from "@features/support/supportCopy";
 
 const AdminSupportPanel = lazy(() => import("@features/support/AdminSupportPanel").then((module) => ({ default: module.AdminSupportPanel })));
+const AssistantOperationsPanel = lazy(() => import("./AssistantOperationsPanel").then((module) => ({ default: module.AssistantOperationsPanel })));
+const CloudSyncStatusCard = lazy(() => import("@features/profile/CloudSyncStatusCard").then((module) => ({ default: module.CloudSyncStatusCard })));
+const AccountDataCard = lazy(() => import("@features/profile/AccountDataCard").then((module) => ({ default: module.AccountDataCard })));
 
-type AdminTab = "reports" | "support" | "queue" | "stats" | "users" | "audit" | "system";
+type AdminTab = "reports" | "support" | "queue" | "stats" | "users" | "audit" | "system" | "diagnostics";
 
 const ADMIN_CENTER_TITLE = "Admin Center";
 const ANALYTICS_LABEL = "Analytics";
@@ -107,6 +110,7 @@ const adminCopy = {
       users: UK_USERS_LABEL,
       audit: "Аудит",
       system: "Система",
+      diagnostics: "Діагностика",
     },
     statsTitle: "Платформа",
     statsSubtitle: "Ключові показники користувачів, AI і каталогу.",
@@ -119,6 +123,8 @@ const adminCopy = {
     productsTotal: "Продукти",
     productsPending: "На модерації",
     photoAnalysesTotal: "Фото-аналіз",
+    metricUnavailable: "Дані недоступні",
+    photoMetricUnavailable: "Загальний лічильник фотоаналізів поки недоступний. Це не означає, що аналізів не було.",
     suspiciousAccounts: "Підозрілі акаунти",
     moderationTitle: "Модерація",
     reportsLabel: "Скарги",
@@ -187,6 +193,7 @@ const adminCopy = {
       users: PL_USERS_LABEL,
       audit: "Audyt",
       system: "System",
+      diagnostics: "Diagnostyka",
     },
     statsTitle: "Platforma",
     statsSubtitle: "Kluczowe wskaźniki użytkowników, AI i katalogu.",
@@ -199,6 +206,8 @@ const adminCopy = {
     productsTotal: "Produkty",
     productsPending: "W moderacji",
     photoAnalysesTotal: "Analiza zdjęć",
+    metricUnavailable: "Dane niedostępne",
+    photoMetricUnavailable: "Łączny licznik analiz zdjęć jest obecnie niedostępny. Nie oznacza to braku analiz.",
     suspiciousAccounts: "Podejrzane konta",
     moderationTitle: "Moderacja",
     reportsLabel: PL_REPORTS_LABEL,
@@ -268,6 +277,7 @@ const adminCopy = {
       users: "Users",
       audit: "Audit",
       system: "System",
+      diagnostics: "Diagnostics",
     },
     statsTitle: "Platform",
     statsSubtitle: "Key indicators for users, AI, and catalog.",
@@ -280,6 +290,8 @@ const adminCopy = {
     productsTotal: "Products",
     productsPending: "Pending moderation",
     photoAnalysesTotal: "Photo analysis",
+    metricUnavailable: "Data unavailable",
+    photoMetricUnavailable: "The total photo analysis count is currently unavailable. This does not mean no analyses took place.",
     suspiciousAccounts: "Suspicious accounts",
     moderationTitle: "Moderation",
     reportsLabel: REPORTS_LABEL,
@@ -370,6 +382,8 @@ const getAdminTabLabel = (
   tabId: AdminTab,
 ) => {
   switch (tabId) {
+    case "diagnostics":
+      return tabs.diagnostics;
     case "support":
       return tabs.support;
     case "reports":
@@ -447,6 +461,7 @@ const getVisibleAdminTabs = (access: AccessOverview | null): AdminTab[] => {
       : null,
     access.permissions.viewAuditLogs ? "audit" : null,
     access.permissions.manageAdmins ? "system" : null,
+    canAccessAdminCenter(access.role) ? "diagnostics" : null,
   ].filter(Boolean) as AdminTab[];
 };
 
@@ -489,7 +504,7 @@ const getPlatformStatsCards = ({
     label: copy.productsPending,
     value: stats?.productsPending ?? queue.length,
   },
-  { label: copy.photoAnalysesTotal, value: stats?.photoAnalysesTotal ?? 0 },
+  { label: copy.photoAnalysesTotal, value: stats?.photoAnalysesTotal ?? copy.metricUnavailable },
 ];
 
 const getModerationStatsCards = ({
@@ -503,7 +518,7 @@ const getModerationStatsCards = ({
 }) => [
   { label: copy.reportsLabel, value: stats?.reportsOpen ?? 0 },
   { label: copy.contentLabel, value: stats?.productsPending ?? queue.length },
-  { label: copy.photoAnalytics, value: stats?.photoAnalysesTotal ?? 0 },
+  { label: copy.photoAnalytics, value: stats?.photoAnalysesTotal ?? copy.metricUnavailable },
   { label: copy.suspicious, value: stats?.suspiciousAccounts ?? 0 },
 ];
 
@@ -700,18 +715,10 @@ const AdminCenterContent = () => {
   };
 
   return (
-    <Paper
-      elevation={0}
-      sx={{
-        p: { xs: 1.25, md: 3 },
-        borderRadius: 1,
-        border: ADMIN_SOFT_BORDER,
-        backgroundColor: "var(--sn-surface-glass)",
-      }}
-    >
+    <Box data-admin-center="true" sx={{ minWidth: 0 }}>
       <Stack spacing={{ xs: 1.25, md: 2 }}>
         <Stack spacing={0.6}>
-          <Typography component="h2" variant="h6" sx={{ fontWeight: 800 }}>
+          <Typography component="h1" sx={{ fontWeight: 800, fontSize: 24, overflowWrap: "anywhere" }}>
             {copy.title}
           </Typography>
           <Typography
@@ -791,15 +798,16 @@ const AdminCenterContent = () => {
 
         {visibleTabs.length > 0 && (
           <Tabs
+            aria-label={copy.title}
             value={activeTab}
             onChange={(_, value: AdminTab) => setTab(value)}
             variant="scrollable"
             allowScrollButtonsMobile
             sx={{
-              minHeight: { xs: 38, md: 48 },
+              minHeight: { xs: 44, md: 48 },
               "& .MuiTabs-flexContainer": { gap: { xs: 0.25, md: 0.5 } },
               "& .MuiTab-root": {
-                minHeight: { xs: 38, md: 48 },
+                minHeight: { xs: 44, md: 48 },
                 px: { xs: 1.2, md: 2 },
                 textTransform: "none",
                 fontWeight: 800,
@@ -865,13 +873,16 @@ const AdminCenterContent = () => {
                     <Typography color="text.secondary" variant="body2">
                       {label}
                     </Typography>
-                    <Typography sx={{ fontWeight: 900, fontSize: 26 }}>
+                    <Typography sx={{ fontWeight: 900, fontSize: typeof value === "number" ? 26 : 16 }}>
                       {value}
                     </Typography>
                   </Box>
                 ),
               )}
             </Box>
+            {stats?.photoAnalysesTotal == null ? (
+              <Typography color="text.secondary" variant="body2">{copy.photoMetricUnavailable}</Typography>
+            ) : null}
             <Box
               data-admin-mobile-moderation-rail="true"
               sx={{
@@ -1473,8 +1484,20 @@ const AdminCenterContent = () => {
             </Paper>
           </Stack>
         )}
+        {activeTab === "diagnostics" && access && canAccessAdminCenter(access.role) && (
+          <LazyModuleBoundary errorTitle={copy.systemTitle} errorBody={copy.backendUnavailable}
+            reloadLabel={getSupportCopy(appLanguage).refresh} resetKey="admin:diagnostics">
+            <Suspense fallback={<LoadingSkeleton page />}>
+              <Stack spacing={3}>
+                <AssistantOperationsPanel />
+                <CloudSyncStatusCard diagnostics />
+                <AccountDataCard operational />
+              </Stack>
+            </Suspense>
+          </LazyModuleBoundary>
+        )}
       </Stack>
-    </Paper>
+    </Box>
   );
 };
 

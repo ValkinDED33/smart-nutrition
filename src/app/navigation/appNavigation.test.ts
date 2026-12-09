@@ -6,6 +6,7 @@ import {
   mobileNavigationItems,
   mobileMoreNavigationItems,
   getActiveMobileNavigation,
+  isNavigationItemActive,
 } from "./appNavigation";
 
 const WOMEN_HEALTH_ROUTE = "/women-health";
@@ -51,6 +52,20 @@ describe("appNavigation", () => {
     expect(contextual).toContain(WOMEN_HEALTH_ROUTE);
     expect(contextual).toContain("/admin");
   });
+
+  it("uses the same working assistant entry and includes the organizer in the side navigation", () => {
+    const desktopAssistant = desktopNavigationItems.find((item) => item.value === ASSISTANT_ROUTE);
+    const mobileAssistant = mobileNavigationItems.find((item) => item.value === ASSISTANT_ROUTE);
+    expect(desktopAssistant?.target).toBe("/coach?section=chat");
+    expect(desktopAssistant?.target).toBe(mobileAssistant?.target);
+    expect(getVisibleNavigationItems(desktopNavigationItems, "USER").map((item) => item.value)).toContain("/reminders");
+    expect(desktopNavigationItems.every((item) => item.icon)).toBe(true);
+  });
+
+  it.each([["/meals", true], ["/meals/history", true], ["/meals-other", false], ["/meal", false]])
+    ("matches a complete route segment for %s", (pathname, expected) => {
+      expect(isNavigationItemActive({ value: FOOD_ROUTE }, pathname as string)).toBe(expected);
+    });
 
   it.each([[TODAY_ROUTE, TODAY_ROUTE], [FOOD_ROUTE, FOOD_ROUTE], [ASSISTANT_ROUTE, ASSISTANT_ROUTE], ["/progress/body", PROGRESS_ROUTE],
     ["/profile", "more"], [WOMEN_HEALTH_ROUTE, "more"], ["/admin", "more"], ["/recipes", "more"], ["/meals-other", "more"]])

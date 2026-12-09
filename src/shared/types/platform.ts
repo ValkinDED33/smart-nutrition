@@ -77,7 +77,7 @@ export interface AdminPlatformStats {
   productsPending: number;
   reportsOpen: number;
   suspiciousAccounts: number;
-  photoAnalysesTotal: number;
+  photoAnalysesTotal: number | null;
 }
 
 export interface ContentReportItem {

@@ -42,7 +42,7 @@ import {
   type OnboardingStepProps,
 } from "./types";
 
-export const OnboardingFinishPage = ({ state }: OnboardingStepProps) => {
+export const OnboardingFinishPage = ({ state, draftControl }: OnboardingStepProps) => {
   const dispatch = useDispatch<AppDispatch>();
   const navigate = useNavigate();
   const user = useSelector((rootState: RootState) => rootState.auth.user);
@@ -51,13 +51,14 @@ export const OnboardingFinishPage = ({ state }: OnboardingStepProps) => {
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const profileActionCopy = getProfileCloudActionCopy(appLanguage);
-  const profileAction = useProfileCloudAction(profileActionCopy);
+  const profileAction = useProfileCloudAction(profileActionCopy, draftControl?.scope);
   const canContinuePersonalization = !state.personalizationCompleted;
   const recoveryBackPath = state.personalizationCompleted
     ? stepPaths.motivation
     : stepPaths.goal;
 
   const preserveDraft = () => {
+    if (user) { draftControl?.retry(); return; }
     writePreAuthOnboardingDraft({
       language: appLanguage,
       assistantName: state.assistantName.trim(),
@@ -142,6 +143,14 @@ export const OnboardingFinishPage = ({ state }: OnboardingStepProps) => {
 
     setSaving(true);
     setSaveError(null);
+    let baseProfile = profile;
+    try { if (draftControl) baseProfile = await draftControl.prepareCompletion(); }
+    catch {
+      draftControl?.completionFailed();
+      setSaveError(profileActionCopy.saveFailed);
+      setSaving(false);
+      return;
+    }
 
     const trimmedName = state.name.trim();
     const nextUser = {
@@ -290,7 +299,8 @@ export const OnboardingFinishPage = ({ state }: OnboardingStepProps) => {
         ),
         updateWomenHealth(womenHealthProfile)
       );
-    const nextProfile = applyOnboardingProfilePatch(profile);
+    const clearDraftAfterPatch = (freshProfile: typeof profile) => ({ ...applyOnboardingProfilePatch(freshProfile), onboardingDraft: null });
+    const nextProfile = clearDraftAfterPatch(baseProfile);
 
     try {
       const appearance = companionShopCatalog.find((item) => item.available && item.price === 0 && item.companionKind === state.assistantAvatar);
@@ -300,7 +310,7 @@ export const OnboardingFinishPage = ({ state }: OnboardingStepProps) => {
         nextUser,
         nextProfile,
         completedAt,
-        applyOnboardingProfilePatch
+        clearDraftAfterPatch
       );
       clearPreAuthOnboardingDraft();
       completeOnboarding();
@@ -336,6 +346,7 @@ export const OnboardingFinishPage = ({ state }: OnboardingStepProps) => {
       });
       navigate(nextPath, { replace: true });
     } catch (caughtError) {
+      draftControl?.completionFailed();
       preserveDraft();
       const message = resolveProfileCloudActionErrorMessage(
         caughtError,

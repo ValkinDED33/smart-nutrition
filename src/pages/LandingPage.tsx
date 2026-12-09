@@ -17,7 +17,6 @@ import {
   ScanBarcode,
   ShieldCheck,
   Sparkles,
-  Star,
   Utensils,
   Users,
 } from "lucide-react";
@@ -25,6 +24,8 @@ import {
   Box,
   Button,
   Chip,
+  darken,
+  lighten,
   LinearProgress,
   Paper,
   Stack,
@@ -207,12 +208,11 @@ const landingCopy = {
       "Працюю з їжею, водою, ліками, сім'єю і прогресом.",
     ],
     subtitle:
-      `Це не сайт із AI-функцією. Це простір, де ${UK_AI_ASSISTANT_LABEL} уже на зміні: помічає, пояснює, нагадує, діє через backend і веде день разом із вами.`,
+      "Ваш AI-помічник допомагає з їжею, водою, нагадуваннями й прогресом. Враховує ваші цілі та підказує наступний крок.",
     primary: "Почати безкоштовно",
     secondary: "Побачити помічника",
     telegramCta: "Підключити Telegram",
     navOverview: "Огляд продукту",
-    socialProof: "10 000+ користувачів будують звички разом з помічником",
     proof: [UK_AI_ASSISTANT_LABEL, "на зміні", "пам'ять", "Telegram поруч"],
     presencePills: ["дихає", "стежить за увагою", "змінює настрій", "пам'ятає день"],
     sceneCards: [
@@ -435,6 +435,7 @@ const landingCopy = {
     sliderAriaLabel: "Можливості помічника Smart Nutrition",
     sliderPreviousLabel: "Попередня можливість помічника",
     sliderNextLabel: "Наступна можливість помічника",
+    sliderShowLabel: (title: string) => `Показати ${title}`,
     sliderTags: {
       hydration: ["вода", "розумні підказки"],
       reminders: ["Telegram", "ліки", "звички"],
@@ -452,7 +453,7 @@ const landingCopy = {
       },
       {
         title: "Сканер їжі без загадок",
-        body: "Фото, штрихкод, пошук і ручне додавання ведуть в один backend-confirmed food flow.",
+        body: "Фото, штрихкод, пошук, ручний запис. Ви перевіряєте результат.",
         product: "Їжа і продукти",
         contains: "фото / штрихкод / каталог / БЖВ",
         benefit: "користувач бачить що розпізнано, що треба перевірити і що реально збережено",
@@ -464,7 +465,7 @@ const landingCopy = {
         body: "Помічник може вести воду, таблетки, тиск, день народження, сімейні задачі і Telegram-повідомлення.",
         product: TASKS_TELEGRAM_LABEL,
         contains: "події / ліки / тиск / повтори",
-        benefit: "не другий бот, а той самий помічник, який діє через backend-контракти",
+        benefit: "нагадування в одному місці та в підключеному Telegram",
         tags: ["Telegram", "задачі", "пам'ять"],
         tone: "#facc15",
       },
@@ -488,10 +489,10 @@ const landingCopy = {
       },
       {
         title: "AI-чат без шаблонної стелі",
-        body: "Питання про їжу, погоду, курс валют чи план тижня мають йти через актуальні інструменти, а не вигадку.",
+        body: "Відповіді, план дня й уточнення, якщо даних бракує.",
         product: UNIVERSAL_ASSISTANT_LABEL,
-        contains: "чат / інструменти / fallback / безпека",
-        benefit: "якщо дія збережена, вона підтверджена backend; якщо потрібні свіжі дані, AI не вдає що пам'ятає",
+        contains: "чат / план дня / нагадування / безпека",
+        benefit: "повідомляє лише про підтверджене збереження",
         tags: ["AI", "інструменти", "чесність"],
         tone: "#8b5cf6",
       },
@@ -515,12 +516,11 @@ const landingCopy = {
       "Pracuję z jedzeniem, wodą, lekami, rodziną i progresem.",
     ],
     subtitle:
-      `To nie strona z funkcją AI. To przestrzeń, w której ${PL_AI_ASSISTANT_LABEL} jest już na zmianie: zauważa, wyjaśnia, przypomina, działa przez backend i prowadzi dzień razem z Tobą.`,
+      "Twój asystent AI pomaga z jedzeniem, wodą, przypomnieniami i postępami. Uwzględnia Twoje cele i podpowiada kolejny krok.",
     primary: "Zacznij za darmo",
     secondary: "Zobacz asystenta",
     telegramCta: "Połącz Telegram",
     navOverview: "Przegląd produktu",
-    socialProof: "10 000+ użytkowników buduje nawyki z asystentem",
     proof: [PL_AI_ASSISTANT_LABEL, "na zmianie", "pamięć", "Telegram obok"],
     presencePills: ["oddycha", "reaguje na uwagę", "zmienia nastrój", "pamięta dzień"],
     sceneCards: [
@@ -743,6 +743,7 @@ const landingCopy = {
     sliderAriaLabel: "Możliwości asystenta Smart Nutrition",
     sliderPreviousLabel: "Poprzednia możliwość asystenta",
     sliderNextLabel: "Następna możliwość asystenta",
+    sliderShowLabel: (title: string) => `Pokaż ${title}`,
     sliderTags: {
       hydration: ["woda", "mądre podpowiedzi"],
       reminders: ["Telegram", "leki", "nawyki"],
@@ -760,7 +761,7 @@ const landingCopy = {
       },
       {
         title: "Skaner jedzenia bez zgadywania",
-        body: "Zdjęcie, kod kreskowy, wyszukiwarka i ręczny wpis prowadzą do jednego potwierdzonego przepływu jedzenia.",
+        body: "Zdjęcie, kod, wyszukiwanie, wpis. Sprawdzasz wynik.",
         product: "Jedzenie i produkty",
         contains: "zdjęcie / kod / katalog / makro",
         benefit: "użytkownik widzi co rozpoznano, co trzeba sprawdzić i co naprawdę zapisano",
@@ -772,7 +773,7 @@ const landingCopy = {
         body: "Asystent obsługuje wodę, tabletki, ciśnienie, urodziny, rodzinne zadania i Telegram.",
         product: TASKS_TELEGRAM_LABEL,
         contains: "wydarzenia / leki / ciśnienie / powtórki",
-        benefit: "to nie drugi bot, tylko ten sam asystent działający przez kontrakty backendu",
+        benefit: "przypomnienia także w połączonym Telegramie",
         tags: ["Telegram", "zadania", "pamięć"],
         tone: "#facc15",
       },
@@ -796,10 +797,10 @@ const landingCopy = {
       },
       {
         title: "AI chat bez szablonowego sufitu",
-        body: "Pytania o jedzenie, pogodę, waluty czy plan tygodnia powinny iść przez aktualne narzędzia, nie zgadywanie.",
+        body: "Odpowiedzi, plan dnia i pytania, gdy brakuje danych.",
         product: UNIVERSAL_ASSISTANT_LABEL,
-        contains: "chat / narzędzia / fallback / bezpieczeństwo",
-        benefit: "jeśli akcja jest zapisana, backend ją potwierdził; jeśli dane muszą być świeże, AI nie udaje pamięci",
+        contains: "chat / plan dnia / przypomnienia / bezpieczeństwo",
+        benefit: "informuje tylko o potwierdzonym zapisie",
         tags: ["AI", "narzędzia", "uczciwość"],
         tone: "#8b5cf6",
       },
@@ -823,12 +824,11 @@ const landingCopy = {
       "I work with food, water, medication, family, and progress.",
     ],
     subtitle:
-      `This is not a website with an AI feature. It is a space where the ${AI_COMPANION_LABEL} is on duty: noticing, explaining, reminding, acting through the backend, and moving through the day with you.`,
+      "Your AI assistant helps with food, water, reminders, and progress. It takes your goals into account and suggests the next step.",
     primary: "Start free",
     secondary: "See companion",
     telegramCta: "Connect Telegram",
     navOverview: "Product overview",
-    socialProof: "10,000+ users building habits with their assistant",
     proof: [AI_COMPANION_LABEL, "on duty", "memory", "Telegram nearby"],
     presencePills: [BREATHING_PILL, EYE_TRACKING_PILL, MOOD_SHIFT_PILL, DAILY_MEMORY_PILL],
     sceneCards: [
@@ -1051,6 +1051,7 @@ const landingCopy = {
     sliderAriaLabel: "Smart Nutrition assistant capabilities",
     sliderPreviousLabel: "Previous assistant capability",
     sliderNextLabel: "Next assistant capability",
+    sliderShowLabel: (title: string) => `Show ${title}`,
     sliderTags: {
       hydration: ["water", "smart nudges"],
       reminders: ["Telegram", "medication", "habits"],
@@ -1068,7 +1069,7 @@ const landingCopy = {
       },
       {
         title: "Food scanner without guessing",
-        body: "Photo, barcode, search, and manual add converge into one backend-confirmed food flow.",
+        body: "Photo, barcode, search, or manual entry. You review the result.",
         product: "Food and products",
         contains: "photo / barcode / catalog / macros",
         benefit: "the user sees what was detected, what needs review, and what was truly saved",
@@ -1080,7 +1081,7 @@ const landingCopy = {
         body: "The assistant can handle water, medication, blood pressure, birthdays, family tasks, and Telegram.",
         product: TASKS_TELEGRAM_LABEL,
         contains: "events / medication / pressure / repeats",
-        benefit: "not a second bot, but the same assistant acting through backend contracts",
+        benefit: "reminders in one place and in Telegram after you connect it",
         tags: ["Telegram", "tasks", "memory"],
         tone: "#facc15",
       },
@@ -1104,10 +1105,10 @@ const landingCopy = {
       },
       {
         title: "AI chat without a template ceiling",
-        body: "Questions about food, weather, exchange rates, or the week plan should use current tools instead of guesses.",
+        body: "Answers, day plans, and questions about missing information.",
         product: UNIVERSAL_ASSISTANT_LABEL,
-        contains: "chat / tools / fallback / safety",
-        benefit: "if an action is saved, the backend confirmed it; if data must be fresh, AI does not pretend to remember",
+        contains: "chat / day plan / reminders / safety",
+        benefit: "only reports a save after confirmation",
         tags: ["AI", "tools", "honesty"],
         tone: "#8b5cf6",
       },
@@ -1142,7 +1143,7 @@ const getLandingScene = (isDarkMode: boolean) => ({
     ? "linear-gradient(90deg, rgba(1,4,9,0.98) 0%, rgba(3,12,24,0.82) 39%, rgba(2,6,23,0.12) 100%), linear-gradient(180deg, rgba(2,6,23,0.72) 0%, rgba(3,14,23,0.24) 52%, rgba(20,184,166,0.16) 100%)"
     : "linear-gradient(90deg, rgba(255,255,255,0.88) 0%, rgba(240,253,250,0.58) 38%, rgba(240,249,255,0.04) 100%), linear-gradient(180deg, rgba(255,255,255,0.3) 0%, rgba(236,254,255,0.04) 52%, rgba(20,184,166,0.1) 100%)",
   heroText: isDarkMode ? "#ffffff" : "#102a43",
-  mutedText: isDarkMode ? "rgba(255,255,255,0.82)" : "rgba(15,23,42,0.68)",
+  mutedText: "var(--sn-text-secondary-strong)",
   titleShadow: isDarkMode
     ? "0 18px 80px rgba(0,0,0,0.28)"
     : "0 22px 80px rgba(15,118,110,0.12)",
@@ -1172,7 +1173,6 @@ const getLandingScene = (isDarkMode: boolean) => ({
     ? "rgba(255,255,255,0.32)"
     : "rgba(15,118,110,0.24)",
   secondaryButtonBg: isDarkMode ? GLASS_WHITE_08 : GLASS_WHITE_72,
-  socialColor: isDarkMode ? "rgba(255,255,255,0.76)" : "rgba(15,23,42,0.7)",
   sceneBackdrop: isDarkMode
     ? "linear-gradient(135deg, rgba(2,6,23,0.52), rgba(20,184,166,0.16) 48%, rgba(132,204,22,0.16))"
     : `linear-gradient(135deg, ${GLASS_WHITE_72}, rgba(186,230,253,0.28) 46%, rgba(187,247,208,0.42))`,
@@ -1203,7 +1203,7 @@ const getLandingScene = (isDarkMode: boolean) => ({
     ? "0 0 28px rgba(163,230,53,0.14)"
     : "0 0 28px rgba(20,184,166,0.12)",
   featureText: isDarkMode ? "#ffffff" : "#102a43",
-  featureMuted: isDarkMode ? "rgba(255,255,255,0.62)" : "rgba(15,23,42,0.58)",
+  featureMuted: "var(--sn-text-secondary-strong)",
   portalRing: isDarkMode
     ? "radial-gradient(circle, transparent 46%, rgba(163,230,53,0.22) 47%, rgba(94,234,212,0.1) 52%, transparent 58%)"
     : `radial-gradient(circle, transparent 42%, ${GLASS_WHITE_72} 43%, rgba(14,165,233,0.22) 50%, transparent 58%)`,
@@ -2215,59 +2215,6 @@ const Hero = ({
           {copy.telegramCta}
         </Button>
       </Stack>
-      <Stack
-        direction="row"
-        spacing={1.2}
-        alignItems="center"
-        useFlexGap
-        flexWrap="wrap"
-        sx={{
-          color: scene.socialColor,
-          display: { xs: "none", sm: "flex" },
-          "@media (min-width: 900px) and (max-height: 760px)": {
-            display: "none",
-          },
-        }}
-      >
-        <Stack direction="row" spacing={-0.5} aria-hidden="true">
-          {["I", "A", "M", "S"].map((initial, index) => (
-            <Box
-              key={initial}
-              sx={{
-                width: 30,
-                height: 30,
-                borderRadius: "50%",
-                display: "grid",
-                placeItems: "center",
-                border: `2px solid ${GLASS_WHITE_72}`,
-                color: "#ffffff",
-                fontSize: 12,
-                fontWeight: 900,
-                background:
-                  index % 2 === 0
-                    ? "linear-gradient(135deg, #0f766e, #65a30d)"
-                    : "linear-gradient(135deg, #14b8a6, #2563eb)",
-              }}
-            >
-              {initial}
-            </Box>
-          ))}
-        </Stack>
-        <Stack direction="row" spacing={0.3} aria-hidden="true">
-          {Array.from({ length: 5 }).map((_, index) => (
-            <Star
-              key={index}
-              size={16}
-              fill="#facc15"
-              color="#facc15"
-              aria-hidden="true"
-            />
-          ))}
-        </Stack>
-        <Typography sx={{ fontWeight: 800, fontSize: 13 }}>
-          {copy.socialProof}
-        </Typography>
-      </Stack>
     </Stack>
 
     <CompanionExperienceScene copy={copy} language={language} isDarkMode={isDarkMode} />
@@ -3104,6 +3051,7 @@ const CompanionCapabilitySlider = ({
   }
 
   const ActiveIcon = active.Icon;
+  const productColor = isDarkMode ? lighten(active.tone, 0.25) : darken(active.tone, 0.5);
   const goToSlide = (direction: -1 | 1) => {
     playGentleClickSound();
     setActiveSlide((current) => (current + direction + slides.length) % slides.length);
@@ -3337,9 +3285,10 @@ const CompanionCapabilitySlider = ({
               </Typography>
               {active.product ? (
                 <Typography
+                  data-landing-slide-product="true"
                   sx={{
                     m: 0,
-                    color: active.tone,
+                    color: productColor,
                     fontSize: { xs: 15, md: 24 },
                     lineHeight: 1.25,
                     fontWeight: 900,
@@ -3401,87 +3350,103 @@ const CompanionCapabilitySlider = ({
               </Typography>
             </Stack>
 
-            <Stack direction="row" spacing={{ xs: 0.75, md: 1.2 }} alignItems="center">
-              <Button
-                type="button"
-                variant="outlined"
-                onClick={() => goToSlide(-1)}
-                aria-label={copy.sliderPreviousLabel}
+            <Stack direction="row" spacing={{ xs: 1, md: 1.2 }} useFlexGap flexWrap="wrap" alignItems="center">
+              <Stack direction="row" spacing={{ xs: 0.75, md: 1.2 }}>
+                <Button
+                  type="button"
+                  variant="outlined"
+                  onClick={() => goToSlide(-1)}
+                  aria-label={copy.sliderPreviousLabel}
+                  sx={{
+                    ...iconButtonSx,
+                    width: { xs: 44, md: 58 },
+                    height: { xs: 44, md: 58 },
+                    borderRadius: "50%",
+                    minWidth: { xs: 44, md: 58 },
+                    "&:hover": {
+                      transform: LANDING_HOVER_LIFT,
+                      borderColor: active.tone,
+                    },
+                    "&:focus-visible": {
+                      outline: `3px solid ${productColor}`,
+                      outlineOffset: 3,
+                    },
+                  }}
+                >
+                  <ChevronLeft size={24} aria-hidden="true" />
+                </Button>
+                <Button
+                  type="button"
+                  variant="outlined"
+                  onClick={() => goToSlide(1)}
+                  aria-label={copy.sliderNextLabel}
+                  sx={{
+                    ...iconButtonSx,
+                    width: { xs: 44, md: 58 },
+                    height: { xs: 44, md: 58 },
+                    borderRadius: "50%",
+                    minWidth: { xs: 44, md: 58 },
+                    "&:hover": {
+                      transform: LANDING_HOVER_LIFT,
+                      borderColor: active.tone,
+                    },
+                    "&:focus-visible": {
+                      outline: `3px solid ${productColor}`,
+                      outlineOffset: 3,
+                    },
+                  }}
+                >
+                  <ChevronRight size={24} aria-hidden="true" />
+                </Button>
+              </Stack>
+              <Box
+                data-landing-slide-indicators="true"
                 sx={{
-                  ...iconButtonSx,
-                  width: { xs: 44, md: 58 },
-                  height: { xs: 44, md: 58 },
-                  borderRadius: "50%",
-                  minWidth: { xs: 44, md: 58 },
-                  "&:hover": {
-                    transform: LANDING_HOVER_LIFT,
-                    borderColor: active.tone,
-                  },
-                  "&:focus-visible": {
-                    outline: `3px solid ${active.tone}`,
-                    outlineOffset: 3,
-                  },
+                  display: "grid",
+                  gridTemplateColumns: "repeat(6, 44px)",
+                  gap: 0.5,
+                  "@media (max-width:359.95px)": { gridTemplateColumns: "repeat(3, 44px)" },
                 }}
               >
-                <ChevronLeft size={24} aria-hidden="true" />
-              </Button>
-              <Button
-                type="button"
-                variant="outlined"
-                onClick={() => goToSlide(1)}
-                aria-label={copy.sliderNextLabel}
-                sx={{
-                  ...iconButtonSx,
-                  width: { xs: 44, md: 58 },
-                  height: { xs: 44, md: 58 },
-                  borderRadius: "50%",
-                  minWidth: { xs: 44, md: 58 },
-                  "&:hover": {
-                    transform: LANDING_HOVER_LIFT,
-                    borderColor: active.tone,
-                  },
-                  "&:focus-visible": {
-                    outline: `3px solid ${active.tone}`,
-                    outlineOffset: 3,
-                  },
-                }}
-              >
-                <ChevronRight size={24} aria-hidden="true" />
-              </Button>
-              <Stack direction="row" spacing={0.7} sx={{ ml: 1 }}>
                 {slides.map((slide, index) => (
                   <Box
                     key={slide.title}
                     component="button"
                     type="button"
-                    aria-label={`Show ${slide.title}`}
+                    aria-label={copy.sliderShowLabel(slide.title)}
                     aria-current={index === activeSlide ? "true" : undefined}
                     onClick={() => {
                       playGentleClickSound();
                       setActiveSlide(index);
                     }}
                     sx={{
-                      width: index === activeSlide ? 30 : 10,
-                      height: 10,
-                      borderRadius: 999,
+                      width: 44,
+                      height: 44,
+                      minWidth: 44,
+                      flexShrink: 0,
+                      display: "grid",
+                      placeItems: "center",
+                      borderRadius: 1,
                       border: 0,
                       p: 0,
                       cursor: "pointer",
-                      bgcolor:
-                        index === activeSlide
-                          ? active.tone
-                          : isDarkMode
-                            ? "rgba(255,255,255,0.22)"
-                            : "rgba(15,23,42,0.18)",
-                      transition: "width 180ms ease, background-color 180ms ease",
+                      bgcolor: "transparent",
+                      "&::before": {
+                        content: '""',
+                        width: index === activeSlide ? 30 : 10,
+                        height: 10,
+                        borderRadius: 999,
+                        bgcolor: index === activeSlide ? productColor : "var(--sn-text-secondary)",
+                        transition: "width 180ms ease, background-color 180ms ease",
+                      },
                       "&:focus-visible": {
-                        outline: `2px solid ${active.tone}`,
+                        outline: `2px solid ${productColor}`,
                         outlineOffset: 3,
                       },
                     }}
                   />
                 ))}
-              </Stack>
+              </Box>
             </Stack>
           </Stack>
         </Box>

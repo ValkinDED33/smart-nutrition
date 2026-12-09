@@ -106,6 +106,7 @@ describe("AiCompanionPage contract", () => {
     expect(pulseSource).toContain('data-ai-worker-pulse-tools="true"');
     expect(pulseSource).toContain('data-ai-worker-pulse-drawer="true"');
     expect(pulseSource).toContain('data-ai-worker-pulse-chevron="true"');
+    expect(pulseSource).toMatch(/component="summary"\s+sx=\{\{\s+minHeight: 44,/);
     expect(pulseSource).toContain("assistantWorkerTools");
     expect(pulseSource).toContain("getAssistantWorkerToolText");
     expect(pulseSource).toContain("AI-працівник поруч");

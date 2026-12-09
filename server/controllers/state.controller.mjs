@@ -328,7 +328,10 @@ export const createStateController = ({
 
     saveProfileState: async ({ request, response, auth }) => {
       const body = await readJsonBody(request, bodyLimitBytes);
-      await stateService.saveProfileState(auth.user, body, getSyncContext(request));
+      if (body?.expectedUserId !== undefined && body.expectedUserId !== auth.user.id) throw new AuthApiError("FORBIDDEN", "Account changed. Reopen this action.");
+      const profile = body && typeof body === "object" && !Array.isArray(body)
+        ? Object.fromEntries(Object.entries(body).filter(([key]) => key !== "expectedUserId")) : body;
+      await stateService.saveProfileState(auth.user, profile, getSyncContext(request));
       await sendSavedMeta(response, auth.user, { profile: await stateService.getProfileState(auth.user) });
     },
 
