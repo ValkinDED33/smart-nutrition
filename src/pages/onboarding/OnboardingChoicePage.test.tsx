@@ -10,6 +10,8 @@ import authReducer from "@features/auth/authSlice";
 import type { OnboardingState, OnboardingStepProps } from "./types";
 import { OnboardingChoicePage } from "./OnboardingChoicePage";
 
+const UNFINISHED_NAME = "Private unfinished name";
+
 const fixture = vi.hoisted(() => ({ save: vi.fn(), complete: vi.fn() }));
 vi.mock("@features/profile/useProfileCloudAction", () => ({ useProfileCloudAction: () => ({ saving: false, error: null, runProfileStateSave: fixture.save }) }));
 vi.mock("@shared/language", () => ({ useLanguage: () => ({ appLanguage: "en", completeOnboarding: fixture.complete }) }));
@@ -20,12 +22,12 @@ afterEach(async () => { if (root) await act(async () => root!.unmount()); root =
 const setup = async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   const user = { id: "choice-owner", name: "Existing name", email: "choice@example.test", role: "USER" as const, age: 30, weight: 70, height: 175, gender: "male" as const, goal: "maintain" as const, activity: "moderate" as const };
-  const profile = normalizeProfileState({ onboardingDraft: { ownerUserId: user.id, step: "name", updatedAt: "2026-11-17T12:00:00.000Z", answers: { name: "Private unfinished name" } } });
+  const profile = normalizeProfileState({ onboardingDraft: { ownerUserId: user.id, step: "name", updatedAt: "2026-11-17T12:00:00.000Z", answers: { name: UNFINISHED_NAME } } });
   const store = configureStore({ reducer: { auth: authReducer, profile: profileReducer }, preloadedState: {
     auth: { ...authReducer(undefined, { type: "init" }), user, isAuthenticated: true }, profile,
   } });
   const state: OnboardingState = {
-    assistantName: "", assistantAvatar: "robot", personality: "supportive", name: "Private unfinished name", age: 30, gender: "male",
+    assistantName: "", assistantAvatar: "robot", personality: "supportive", name: UNFINISHED_NAME, age: 30, gender: "male",
     womenHealthMode: "none", pregnancyWeek: null, pregnancyDay: null, dueDate: "", lastPeriodStartDate: "", doctorConfirmed: false, womenHealthNotes: "",
     motherEyeColor: "unknown", partnerEyeColor: "unknown", motherZodiac: "unknown", fatherZodiac: "unknown", motherChineseZodiac: "unknown", fatherChineseZodiac: "unknown",
     height: 175, weight: 70, goal: "maintain", selectedGoals: ["maintain"], primaryGoalNote: "", mainFriction: "unknown", mainFrictions: [],
@@ -54,7 +56,7 @@ describe("explicit Later confirmation with a private draft", () => {
     expect(payload.onboardingDraft).toBeNull();
     expect(payload.assistant.onboarding.completedAt).toBeTruthy();
     expect(payload.assistant.onboarding.preferredName).toBe("Existing name");
-    expect(store.getState().profile.onboardingDraft?.answers.name).toBe("Private unfinished name");
+    expect(store.getState().profile.onboardingDraft?.answers.name).toBe(UNFINISHED_NAME);
     expect(container.querySelector("h1")?.textContent).toBe("Saved dashboard");
     expect(fixture.complete).toHaveBeenCalledOnce();
   });

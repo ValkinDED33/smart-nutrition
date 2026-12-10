@@ -9,6 +9,8 @@ import { resolveMealAddTool, resolveMealWorkspaceSection } from "@features/meal/
 import MealBuilderPage from "./MealBuilderPage";
 import RecipesPage from "./RecipesPage";
 
+const HISTORY_BACK_LABEL = "history back";
+
 const fixture = vi.hoisted(() => ({ language: "en", items: [], totals: { calories: 0 } }));
 vi.mock("react-redux", () => ({ useSelector: (selector: (state: RootState) => unknown) => selector({ profile: {
   dailyCalories: 2000, assistant: { name: "QA", companionKind: "robot" },
@@ -81,7 +83,7 @@ describe("meal workspace navigation", () => {
     await clickLink("/recipes?section=recipes&mealType=dinner");
     expect(tools()).toEqual(["recipes"]);
     expect(container.querySelector('[data-tool="recipes"]')?.getAttribute("data-meal")).toBe("dinner");
-    await clickText("history back"); expect(tools()).toEqual(["yesterday", "templates"]);
+    await clickText(HISTORY_BACK_LABEL); expect(tools()).toEqual(["yesterday", "templates"]);
     await clickLink("/recipes?section=fridge&mealType=dinner");
     expect(tools()).toEqual(["fridge"]);
     expect(container.querySelector('[data-tool="fridge"]')?.getAttribute("data-meal")).toBe("dinner");
@@ -91,7 +93,7 @@ describe("meal workspace navigation", () => {
     await clickText("open catalog");
     expect(tools()).toEqual(["catalog"]);
     expect(Object.fromEntries(params())).toMatchObject({ section: "add", tool: "catalog", mode: "search", mealType: "snack", source: "qa" });
-    await clickText("history back"); expect(tools()).toEqual(["quick"]);
+    await clickText(HISTORY_BACK_LABEL); expect(tools()).toEqual(["quick"]);
   });
   it.each(["catalog", "favorites", "composer", "search"])("restores %s from a direct/reloaded URL without mounting other tools", async (tool) => {
     await render(`/meals?section=add&tool=${tool}&mealType=lunch`);
@@ -118,7 +120,7 @@ describe("meal workspace navigation", () => {
     await render("/meals?section=add&mealType=dinner");
     await clickText("open photo");
     expect(tools()).toEqual(["photo"]); expect(params().get("mealType")).toBe("dinner");
-    await clickText("history back"); await clickText("open barcode");
+    await clickText(HISTORY_BACK_LABEL); await clickText("open barcode");
     expect(tools()).toEqual(["scanner"]); expect(params().get("mode")).toBe("barcode");
   });
   it("normalizes untrusted tool IDs and recognizes tool-only mobile deep links", () => {

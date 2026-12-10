@@ -10,6 +10,9 @@ import { createEmptyNutrients } from "@domain/meal/nutrients";
 import type { Product } from "@domain/products/types";
 import { FoodCommandCenter } from "./FoodCommandCenter";
 
+const MEAL_ADDED_MESSAGE = "Added to the current meal";
+const FOOD_SAVE_ERROR_MESSAGE = "Could not save food";
+
 const fixture = vi.hoisted(() => ({ language: "en", remember: vi.fn(), add: vi.fn() }));
 vi.mock("./mealCloudSync", () => ({ rememberRecentMealProductInCloud: fixture.remember, addProductIntakeToCloud: fixture.add }));
 vi.mock("@tanstack/react-query", () => ({ useQuery: () => ({ data: [], isError: false, isFetching: false }) }));
@@ -78,8 +81,8 @@ describe("recent-product preference and meal-add outcomes remain separate", () =
     await choose(); await click(addButton());
     await act(async () => pending.reject(new Error("Late failure")));
     expect(recentWarning()).toBeNull();
-    expect(container.textContent).toContain("Added to the current meal");
-    expect(container.textContent).not.toContain("Could not save food");
+    expect(container.textContent).toContain(MEAL_ADDED_MESSAGE);
+    expect(container.textContent).not.toContain(FOOD_SAVE_ERROR_MESSAGE);
   });
 
   it("ignores an older product preference failure after choosing a different product", async () => {
@@ -95,8 +98,8 @@ describe("recent-product preference and meal-add outcomes remain separate", () =
     fixture.remember.mockRejectedValueOnce(new Error("Recent failure")); await choose();
     fixture.add.mockRejectedValueOnce(new Error("Intake failure")); await click(addButton());
     expect(recentWarning()?.textContent).toContain("Could not update recent products");
-    expect(container.textContent).toContain("Could not save food");
-    expect(container.textContent).not.toContain("Added to the current meal");
+    expect(container.textContent).toContain(FOOD_SAVE_ERROR_MESSAGE);
+    expect(container.textContent).not.toContain(MEAL_ADDED_MESSAGE);
   });
 
   it("keeps one intake pending and cannot claim success without backend confirmation", async () => {
@@ -105,9 +108,9 @@ describe("recent-product preference and meal-add outcomes remain separate", () =
     const button = addButton(); await act(async () => { button.click(); button.click(); });
     expect(fixture.add).toHaveBeenCalledOnce();
     expect(button.disabled).toBe(true);
-    expect(container.textContent).not.toContain("Added to the current meal");
+    expect(container.textContent).not.toContain(MEAL_ADDED_MESSAGE);
     await act(async () => pending.resolve({ outcomes: { mealAdded: false } }));
-    expect(container.textContent).toContain("Could not save food");
-    expect(container.textContent).not.toContain("Added to the current meal");
+    expect(container.textContent).toContain(FOOD_SAVE_ERROR_MESSAGE);
+    expect(container.textContent).not.toContain(MEAL_ADDED_MESSAGE);
   });
 });

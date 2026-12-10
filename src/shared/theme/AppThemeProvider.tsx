@@ -20,6 +20,8 @@ import {
   type AppColorModeContextValue,
 } from "./colorMode";
 
+const FOCUS_OUTLINE = "2px solid var(--sn-accent)";
+
 const STORAGE_KEY = "smart-nutrition.color-mode";
 const NANO_PANEL_BACKGROUND =
   "linear-gradient(135deg, var(--sn-surface-elevated), var(--sn-surface-glass)), var(--sn-nano-grid)";
@@ -207,7 +209,7 @@ const buildTheme = (mode: AppColorMode) => {
               transform: "translateY(-1px)",
             },
             "&:focus-visible": {
-              outline: "2px solid var(--sn-accent)",
+              outline: FOCUS_OUTLINE,
               outlineOffset: 2,
             },
           },
@@ -235,7 +237,7 @@ const buildTheme = (mode: AppColorMode) => {
           root: {
             minWidth: 44,
             minHeight: 44,
-            "&:focus-visible": { outline: "2px solid var(--sn-accent)", outlineOffset: 2 },
+            "&:focus-visible": { outline: FOCUS_OUTLINE, outlineOffset: 2 },
           },
         },
       },
@@ -255,7 +257,7 @@ const buildTheme = (mode: AppColorMode) => {
         styleOverrides: {
           clickable: {
             minHeight: 44,
-            "&:focus-visible": { outline: "2px solid var(--sn-accent)", outlineOffset: 2 },
+            "&:focus-visible": { outline: FOCUS_OUTLINE, outlineOffset: 2 },
           },
           root: {
             fontWeight: 700,
@@ -298,7 +300,7 @@ const buildTheme = (mode: AppColorMode) => {
             textTransform: "none",
             fontWeight: 800,
             borderColor: tokens.border,
-            "&:focus-visible": { outline: "2px solid var(--sn-accent)", outlineOffset: -3 },
+            "&:focus-visible": { outline: FOCUS_OUTLINE, outlineOffset: -3 },
             "&.Mui-selected": {
               color: tokens.primary,
               borderColor: tokens.borderStrong,
@@ -313,7 +315,7 @@ const buildTheme = (mode: AppColorMode) => {
           root: {
             borderRadius: 999,
             minWidth: 0,
-            "&:focus-visible": { outline: "2px solid var(--sn-accent)", outlineOffset: -3 },
+            "&:focus-visible": { outline: FOCUS_OUTLINE, outlineOffset: -3 },
             "& .MuiBottomNavigationAction-label": {
               letterSpacing: 0,
             },

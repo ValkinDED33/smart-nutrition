@@ -8,6 +8,8 @@ import { AppThemeProvider } from "@shared/theme/AppThemeProvider";
 import { removeClientStorageItem, setClientStorageItem } from "@shared/lib/clientPersistence";
 import LandingPage from "./LandingPage";
 
+const ARIA_CURRENT_ATTRIBUTE = "aria-current";
+
 const language = vi.hoisted(() => ({ appLanguage: "uk" as "uk" | "pl" | "en" }));
 vi.mock("../shared/components/AssistantAvatar", () => ({ AssistantAvatar: () => null }));
 vi.mock("../shared/language", () => ({ useLanguage: () => language }));
@@ -47,8 +49,8 @@ describe("Landing accessibility regression", () => {
       expect(product).not.toBeNull();
       const color = getComputedStyle(product!).color;
       expect(getContrastRatio(color, mode === "light" ? "#ffffff" : "#0f172a")).toBeGreaterThanOrEqual(4.5);
-      expect(button.getAttribute("aria-current")).toBe("true");
-      expect(indicators().filter((item) => item.getAttribute("aria-current") === "true")).toHaveLength(1);
+      expect(button.getAttribute(ARIA_CURRENT_ATTRIBUTE)).toBe("true");
+      expect(indicators().filter((item) => item.getAttribute(ARIA_CURRENT_ATTRIBUTE) === "true")).toHaveLength(1);
     }
   });
   it.each(["light", "dark"] as const)("keeps secondary text opaque and readable on tinted surfaces in %s mode", async (mode) => {
@@ -121,8 +123,8 @@ describe("Landing user-facing language", () => {
         button.focus();
         await act(async () => button.click());
         expect(document.activeElement).toBe(button);
-        expect(button.getAttribute("aria-current")).toBe("true");
-        expect(indicators().filter((item) => item.getAttribute("aria-current") === "true")).toHaveLength(1);
+        expect(button.getAttribute(ARIA_CURRENT_ATTRIBUTE)).toBe("true");
+        expect(indicators().filter((item) => item.getAttribute(ARIA_CURRENT_ATTRIBUTE) === "true")).toHaveLength(1);
         expect(getComputedStyle(button).width).toBe("44px");
         expect(getComputedStyle(button).height).toBe("44px");
         expect(container.textContent).not.toMatch(/backend|fallback|cloud-sync/i);

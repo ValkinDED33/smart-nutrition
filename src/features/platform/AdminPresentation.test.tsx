@@ -18,10 +18,13 @@ import SyncStatusChip from "@widgets/SyncStatusChip";
 import { AdminCenterCard } from "./AdminCenterCard";
 import { AssistantOperationsPanel } from "./AssistantOperationsPanel";
 
+const QA_SYNC_TIMESTAMP = vi.hoisted(() => "2026-11-16T10:00:00.000Z");
+const QA_MODEL_ID = "qa-model-id";
+
 const fixture = vi.hoisted(() => ({
   language: "uk",
   auth: { user: { id: "presentation-user", name: "Presentation QA", email: "presentation@example.test", role: "USER" as UserRole },
-    isAuthenticated: true, syncStatus: "synced", lastSyncedAt: "2026-11-16T10:00:00.000Z" as string | null,
+    isAuthenticated: true, syncStatus: "synced", lastSyncedAt: QA_SYNC_TIMESTAMP as string | null,
     syncError: null as string | null, syncOutbox: { pendingChanges: 0, firstQueuedAt: null },
     cloudMeta: { lastWriterDeviceId: "other-device-987654" } },
   dispatch: vi.fn(),
@@ -47,7 +50,7 @@ beforeEach(() => {
   fixture.language = "uk";
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   container = document.createElement("div"); document.body.appendChild(container); root = createRoot(container);
-  fixture.auth.user.role = "USER"; fixture.auth.syncStatus = "synced"; fixture.auth.lastSyncedAt = "2026-11-16T10:00:00.000Z";
+  fixture.auth.user.role = "USER"; fixture.auth.syncStatus = "synced"; fixture.auth.lastSyncedAt = QA_SYNC_TIMESTAMP;
   fixture.auth.syncOutbox.pendingChanges = 0; fixture.auth.syncError = null;
   vi.mocked(getRemoteAccountBackups).mockResolvedValue([]);
   vi.mocked(getPlatformAccessOverview).mockImplementation(async () => ({ role: fixture.auth.user.role,
@@ -55,8 +58,8 @@ beforeEach(() => {
     permissions: { accessAdminCenter: canAccessAdminCenter(fixture.auth.user.role), reviewReports: canReviewReports(fixture.auth.user.role),
       moderateContent: false, reviewCatalog: false, manageModerators: false, manageAdmins: false, banUsers: false, manageSystem: false, viewAuditLogs: false } }));
   vi.mocked(getAssistantRuntimeStatus).mockResolvedValue({ configured: true, fallbackEnabled: false, providerCount: 1,
-    model: "qa-model-id", baseUrl: null, primaryProviderId: "qa-provider", primaryProviderLabel: "QA Provider", memoryMessageLimit: 10, retryCooldownMs: 0,
-    providers: [{ id: "qa-provider", label: "QA Provider", model: "qa-model-id", baseUrl: null, priority: 1, primary: true,
+    model: QA_MODEL_ID, baseUrl: null, primaryProviderId: "qa-provider", primaryProviderLabel: "QA Provider", memoryMessageLimit: 10, retryCooldownMs: 0,
+    providers: [{ id: "qa-provider", label: "QA Provider", model: QA_MODEL_ID, baseUrl: null, priority: 1, primary: true,
       coolingDown: false, coolingDownUntil: null, lastAttemptedAt: null, lastSuccessAt: null, lastFailureAt: null,
       consecutiveFailures: 0, lastError: null, lastErrorCode: null, lastErrorStatus: null }] });
 });
@@ -119,12 +122,12 @@ describe("user and admin presentation boundaries", () => {
     }
     expect(document.querySelectorAll("h1")).toHaveLength(1);
     expect(document.querySelector('[role="tablist"]')?.getAttribute("aria-label")).toBe("Admin Center");
-    expect(container.textContent).not.toContain("qa-model-id"); expect(getRemoteAccountBackups).not.toHaveBeenCalled();
+    expect(container.textContent).not.toContain(QA_MODEL_ID); expect(getRemoteAccountBackups).not.toHaveBeenCalled();
     const tabs = Array.from(document.querySelectorAll('[role="tab"]'));
     expect(tabs.some((tab) => tab.textContent === "Система" || tab.textContent === "Користувачі")).toBe(false);
     const diagnostics = tabs.find((tab) => tab.textContent === "Діагностика"); expect(diagnostics).toBeTruthy();
     await click(diagnostics!); await act(async () => vi.dynamicImportSettled());
-    expect(container.textContent).toContain("qa-model-id");
+    expect(container.textContent).toContain(QA_MODEL_ID);
     expect(getRemoteAccountBackups).toHaveBeenCalledWith(fixture.auth.user.id, expect.any(AbortSignal));
     expect(getAdminPlatformStats).not.toHaveBeenCalled(); expect(listAdminUsers).not.toHaveBeenCalled();
     expect(container.textContent).not.toContain(accountCopy.uk.deleteAction);
@@ -144,15 +147,15 @@ describe("user and admin presentation boundaries", () => {
     await render(<AccountDataCard />); await click(button(accountCopy.uk.exportAction));
     expect(exportRemoteAccountData).toHaveBeenCalledWith(fixture.auth.user.id, expect.any(AbortSignal));
     expect(download).not.toHaveBeenCalled(); expect(container.textContent).not.toContain(accountCopy.uk.exportSuccess);
-    await act(async () => confirm({ exportedAt: "2026-11-16T10:00:00.000Z", mode: "remote-cloud", snapshot: null, backups: [],
+    await act(async () => confirm({ exportedAt: QA_SYNC_TIMESTAMP, mode: "remote-cloud", snapshot: null, backups: [],
       user: { ...fixture.auth.user, age: 30, weight: 70, height: 175, gender: "male", goal: "maintain", activity: "moderate" } }));
     expect(download).toHaveBeenCalledOnce(); expect(container.textContent).toContain(accountCopy.uk.exportSuccess);
   });
   it("keeps backup download scoped to the same account in the relocated panel", async () => {
     fixture.auth.user.role = "HELPER";
-    vi.mocked(getRemoteAccountBackups).mockResolvedValueOnce([{ id: "qa-backup", name: "backup.json", reason: "qa", updatedAt: "2026-11-16T10:00:00.000Z", sizeBytes: 123 }]);
+    vi.mocked(getRemoteAccountBackups).mockResolvedValueOnce([{ id: "qa-backup", name: "backup.json", reason: "qa", updatedAt: QA_SYNC_TIMESTAMP, sizeBytes: 123 }]);
     vi.mocked(getRemoteAccountBackup).mockResolvedValueOnce({ id: "qa-backup", name: "backup.json", reason: "qa",
-      updatedAt: "2026-11-16T10:00:00.000Z", sizeBytes: 123, userId: fixture.auth.user.id, payload: {} });
+      updatedAt: QA_SYNC_TIMESTAMP, sizeBytes: 123, userId: fixture.auth.user.id, payload: {} });
     vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
     URL.createObjectURL = vi.fn(() => "blob:qa-backup"); URL.revokeObjectURL = vi.fn();
     await render(<AccountDataCard operational />); await click(button(accountCopy.uk.backupDownload));

@@ -5,6 +5,8 @@ import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ProfileSectionTabs } from "./ProfileSectionTabs";
 
+const ASSISTANT_HASH = "#assistant";
+
 vi.mock("@shared/ui", () => ({ SectionTabs: ({ sections, activeSection, onChange }: { sections: { id: string; label: string }[]; activeSection: string; onChange: (id: string) => void }) => <nav data-nano-section-tabs>{sections.map((section) => <button role="tab" key={section.id} aria-selected={section.id === activeSection} aria-current={section.id === activeSection ? "page" : undefined} onClick={() => onChange(section.id)}>{section.label}</button>)}</nav> }));
 let root: Root, container: HTMLDivElement;
 const scrolled: Element[] = [];
@@ -29,16 +31,16 @@ describe("profile settings deep links", () => {
     return new DOMRect();
   });
   it("reveals the selected tab after a resize without scrolling the page vertically again", async () => {
-    narrowRail(); await render("#assistant");
+    narrowRail(); await render(ASSISTANT_HASH);
     const rail = container.querySelector<HTMLElement>("[data-nano-section-tabs]")!;
     expect(rail.scrollLeft).toBe(120); rail.scrollLeft = 0;
     await act(async () => window.dispatchEvent(new Event("resize")));
     expect(rail.scrollLeft).toBe(120); expect(scrolled).toHaveLength(1);
   });
   it("reveals translated labels without resetting the selected section", async () => {
-    narrowRail(); await render("#assistant");
+    narrowRail(); await render(ASSISTANT_HASH);
     const rail = container.querySelector<HTMLElement>("[data-nano-section-tabs]")!; rail.scrollLeft = 0;
-    await render("#assistant", "Asystent");
+    await render(ASSISTANT_HASH, "Asystent");
     expect(rail.scrollLeft).toBe(120);
     expect(container.querySelector('[aria-selected="true"]')?.textContent).toBe("Asystent");
     expect(scrolled).toHaveLength(1);
@@ -51,9 +53,9 @@ describe("profile settings deep links", () => {
     expect([...container.querySelectorAll('button[aria-current="page"]')].map((button) => button.textContent)).toEqual(["Telegram"]);
   });
   it("scrolls a valid selected section after its lazy parent has mounted", async () => {
-    await render("#assistant");
+    await render(ASSISTANT_HASH);
     expect(container.querySelector('#assistant input[aria-label="Assistant name"]')).not.toBeNull();
-    expect(scrolled).toEqual([container.querySelector("#assistant")]);
+    expect(scrolled).toEqual([container.querySelector(ASSISTANT_HASH)]);
   });
   it("does not jump to the default section for missing or invalid hashes", async () => {
     await render("#missing");
@@ -65,6 +67,6 @@ describe("profile settings deep links", () => {
     const button = [...container.querySelectorAll("button")].find((node) => node.textContent === "Assistant")!;
     await act(async () => button.click());
     expect(button.getAttribute("aria-current")).toBe("page");
-    expect(scrolled).toEqual([container.querySelector("#assistant")]);
+    expect(scrolled).toEqual([container.querySelector(ASSISTANT_HASH)]);
   });
 });

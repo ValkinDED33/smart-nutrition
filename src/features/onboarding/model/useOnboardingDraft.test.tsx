@@ -11,6 +11,8 @@ import { syncRemoteProfileState, pullRemoteAppSnapshot, type RemoteSyncResult } 
 import { setCachedRemoteStateOwner } from "@shared/lib/remoteStateCache";
 import { useOnboardingDraft } from "./useOnboardingDraft";
 
+const SAVED_DRAFT_TIMESTAMP = "2026-11-17T12:00:00.000Z";
+
 vi.mock("@shared/api/auth", async (original) => ({ ...await original<typeof import("@shared/api/auth")>(), syncRemoteProfileState: vi.fn(), pullRemoteAppSnapshot: vi.fn() }));
 vi.mock("@app/store", () => ({ resetAppState: () => ({ type: "app/reset" }) }));
 let root: Root, container: HTMLDivElement;
@@ -58,7 +60,7 @@ describe("serialized canonical onboarding draft saves", () => {
     await act(async () => root.unmount());
     store = createStore();
     store.dispatch({ type: "profile/replaceProfileState", payload: normalizeProfileState({ onboardingDraft: {
-      ownerUserId: user.id, step: "age", updatedAt: "2026-11-17T12:00:00.000Z", answers: { name: "Restored" },
+      ownerUserId: user.id, step: "age", updatedAt: SAVED_DRAFT_TIMESTAMP, answers: { name: "Restored" },
     } }) });
     root = createRoot(container);
     await act(async () => root.render(<StrictMode><Provider store={store}><Harness /></Provider></StrictMode>));
@@ -127,7 +129,7 @@ describe("serialized canonical onboarding draft saves", () => {
   });
 
   it("rebases only edited answers and does not resurrect a completed questionnaire", async () => {
-    const completed = normalizeProfileState({ assistant: { onboarding: { completedAt: "2026-11-17T12:00:00.000Z" } } });
+    const completed = normalizeProfileState({ assistant: { onboarding: { completedAt: SAVED_DRAFT_TIMESTAMP } } });
     vi.mocked(syncRemoteProfileState).mockResolvedValueOnce({ ok: false, code: "STATE_CONFLICT" });
     vi.mocked(pullRemoteAppSnapshot).mockResolvedValueOnce({ profile: completed } as Awaited<ReturnType<typeof pullRemoteAppSnapshot>>);
     await act(async () => controller.edit({ name: "Stale edit" }));
@@ -138,7 +140,7 @@ describe("serialized canonical onboarding draft saves", () => {
 
   it("preserves another session's answers and unrelated female context when replaying one edit", async () => {
     const fresh = normalizeProfileState({ womenHealth: { mode: "pregnant", notes: "Existing confirmed context" }, onboardingDraft: {
-      ownerUserId: user.id, step: "age", updatedAt: "2026-11-17T12:00:00.000Z", answers: { age: 33, supportNote: "Other session" },
+      ownerUserId: user.id, step: "age", updatedAt: SAVED_DRAFT_TIMESTAMP, answers: { age: 33, supportNote: "Other session" },
     } });
     vi.mocked(syncRemoteProfileState).mockResolvedValueOnce({ ok: false, code: "STATE_CONFLICT" });
     vi.mocked(pullRemoteAppSnapshot).mockResolvedValueOnce({ profile: fresh } as Awaited<ReturnType<typeof pullRemoteAppSnapshot>>);

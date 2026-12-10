@@ -27,6 +27,8 @@ import profileReducer, {
   type ProfileState,
 } from "./profileSlice";
 
+const PROFILE_SYNC_FALLBACK_MESSAGE = "Cloud sync could not save the latest profile data.";
+
 type ProfileSyncAction =
   | ReturnType<typeof hydrateSyncOutbox>
   | ReturnType<typeof markSyncError>
@@ -74,7 +76,7 @@ const getProfileSyncErrorMessage = (result: {
     message: result.message,
     conflictMessage:
       "Cloud data changed on another device. Pull the latest cloud version before saving again.",
-    fallbackMessage: "Cloud sync could not save the latest profile data.",
+    fallbackMessage: PROFILE_SYNC_FALLBACK_MESSAGE,
   });
   const diagnosticParts = [
     result.code && !["STATE_CONFLICT", "SYNC_FAILED"].includes(result.code)
@@ -216,7 +218,7 @@ export const saveProfileStateToCloudWithConflictRebase = async (
       throw new Error(message);
     }
 
-    if (scope && !isPlainObject(rebasedResult.profile)) throw new Error("Cloud sync could not save the latest profile data.");
+    if (scope && !isPlainObject(rebasedResult.profile)) throw new Error(PROFILE_SYNC_FALLBACK_MESSAGE);
     dispatch(hydrateSyncOutbox(clearSyncOutbox()));
     dispatch(setCloudMeta(rebasedResult.meta ?? null));
     dispatch(markSyncSuccess(rebasedResult.meta?.updatedAt ?? confirmedAt));
@@ -225,7 +227,7 @@ export const saveProfileStateToCloudWithConflictRebase = async (
     return { profile: normalizeProfileState(rebasedResult.profile ?? rebasedProfile), result: rebasedResult };
   }
 
-  if (scope && !isPlainObject(result.profile)) throw new Error("Cloud sync could not save the latest profile data.");
+  if (scope && !isPlainObject(result.profile)) throw new Error(PROFILE_SYNC_FALLBACK_MESSAGE);
   dispatch(hydrateSyncOutbox(clearSyncOutbox()));
   dispatch(setCloudMeta(result.meta ?? null));
   dispatch(markSyncSuccess(result.meta?.updatedAt ?? confirmedAt));
@@ -299,7 +301,7 @@ export const saveProfileAndUserToCloudWithConflictRebase = async (
       throw new Error(message);
     }
 
-    if (scope && (rebasedResult.user?.id !== scope.expectedUserId || !isPlainObject(rebasedResult.profile))) throw new Error("Cloud sync could not save the latest profile data.");
+    if (scope && (rebasedResult.user?.id !== scope.expectedUserId || !isPlainObject(rebasedResult.profile))) throw new Error(PROFILE_SYNC_FALLBACK_MESSAGE);
     dispatch(hydrateSyncOutbox(clearSyncOutbox()));
     dispatch(setCloudMeta(rebasedResult.meta ?? null));
     dispatch(markSyncSuccess(rebasedResult.meta?.updatedAt ?? confirmedAt));
@@ -311,7 +313,7 @@ export const saveProfileAndUserToCloudWithConflictRebase = async (
     };
   }
 
-  if (scope && (result.user?.id !== scope.expectedUserId || !isPlainObject(result.profile))) throw new Error("Cloud sync could not save the latest profile data.");
+  if (scope && (result.user?.id !== scope.expectedUserId || !isPlainObject(result.profile))) throw new Error(PROFILE_SYNC_FALLBACK_MESSAGE);
   dispatch(hydrateSyncOutbox(clearSyncOutbox()));
   dispatch(setCloudMeta(result.meta ?? null));
   dispatch(markSyncSuccess(result.meta?.updatedAt ?? confirmedAt));

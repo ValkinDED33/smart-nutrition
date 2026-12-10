@@ -66,6 +66,9 @@ import {
   isNavigationItemActive,
 } from "@app/navigation/appNavigation";
 
+const FOCUS_OUTLINE = "2px solid var(--sn-accent)";
+const PRIMARY_NAVIGATION_ARIA_KEY = "navigation.primaryAria";
+
 const GlobalAssistantLayer = lazy(() => import("@widgets/GlobalAssistantLayer"));
 
 const LANDING_AI_HREF = "/#ai-overview";
@@ -344,7 +347,7 @@ const Layout = () => {
                 minHeight: 44,
                 textAlign: "left",
                 "&:focus-visible": {
-                  outline: "2px solid var(--sn-accent)",
+                  outline: FOCUS_OUTLINE,
                   outlineOffset: 3,
                 },
               }}
@@ -521,7 +524,7 @@ const Layout = () => {
                         width: 44,
                         height: 44,
                         "&:focus-visible": {
-                          outline: "2px solid var(--sn-accent)",
+                          outline: FOCUS_OUTLINE,
                           outlineOffset: 2,
                         },
                       }}
@@ -574,7 +577,7 @@ const Layout = () => {
         <Box
           component="nav"
           data-desktop-navigation="true"
-          aria-label={t("navigation.primaryAria")}
+          aria-label={t(PRIMARY_NAVIGATION_ARIA_KEY)}
           sx={{
             display: "none",
             [TABLET_NAVIGATION_MEDIA]: { display: "flex" },
@@ -600,7 +603,7 @@ const Layout = () => {
         >
           <IconButton
             data-tablet-navigation-toggle="true"
-            aria-label={t("navigation.primaryAria")}
+            aria-label={t(PRIMARY_NAVIGATION_ARIA_KEY)}
             aria-haspopup="dialog"
             aria-expanded={moreOpen}
             aria-controls="app-navigation-dialog"
@@ -628,7 +631,7 @@ const Layout = () => {
                     borderRadius: 1,
                     color: selected ? "var(--sn-text-primary)" : "var(--sn-text-secondary)",
                     "&.Mui-selected": { bgcolor: "var(--sn-accent-soft)" },
-                    "&.Mui-focusVisible": { outline: "2px solid var(--sn-accent)", outlineOffset: -2 },
+                    "&.Mui-focusVisible": { outline: FOCUS_OUTLINE, outlineOffset: -2 },
                   }}
                 >
                   <ListItemIcon sx={{ minWidth: 0, color: selected ? "var(--sn-primary)" : "inherit" }}>
@@ -797,7 +800,7 @@ const Layout = () => {
         >
           <Stack direction="row" alignItems="center" justifyContent="space-between" sx={{ px: 2, pt: 1 }}>
             <Typography component="h2" id="mobile-more-heading" variant="h6" sx={{ fontWeight: 800 }}>
-              {t(isTabletNavigation ? "navigation.primaryAria" : "navigation.more")}
+              {t(isTabletNavigation ? PRIMARY_NAVIGATION_ARIA_KEY : "navigation.more")}
             </Typography>
             <Tooltip title={t("navigation.closeMenu")}>
               <IconButton aria-label={t("navigation.closeMenu")} onClick={() => setMoreOpen(false)} sx={{ width: 44, height: 44 }}>
@@ -805,7 +808,7 @@ const Layout = () => {
               </IconButton>
             </Tooltip>
           </Stack>
-          <List component="nav" aria-label={t(isTabletNavigation ? "navigation.primaryAria" : "navigation.mobileAria")}>
+          <List component="nav" aria-label={t(isTabletNavigation ? PRIMARY_NAVIGATION_ARIA_KEY : "navigation.mobileAria")}>
             {drawerItems.map((item) => {
               const Icon = item.icon;
               return (

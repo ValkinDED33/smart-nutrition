@@ -8,8 +8,11 @@ import { normalizeProfileState } from "@features/profile/model/store";
 import { AppThemeProvider } from "@shared/theme/AppThemeProvider";
 import ProfilePage from "./ProfilePage";
 
+const PROFILE_OWNER_ID = vi.hoisted(() => "profile-qa");
+const TAB_SELECTOR = '[role="tab"]';
+
 const fixture = vi.hoisted(() => ({ language: "en", profile: {} as RootState["profile"],
-  user: { id: "profile-qa", name: "Profile QA", email: "qa@example.test", gender: "female", role: "USER", emailVerified: true, age: 30, height: 170 } }));
+  user: { id: PROFILE_OWNER_ID, name: "Profile QA", email: "qa@example.test", gender: "female", role: "USER", emailVerified: true, age: 30, height: 170 } }));
 vi.mock("react-redux", () => ({ useSelector: (selector: (state: RootState) => unknown) => selector({ auth: { user: fixture.user }, profile: fixture.profile } as unknown as RootState) }));
 vi.mock("../shared/language", () => ({ useLanguage: () => ({ appLanguage: fixture.language, t: (key: string) => key, languageLabels: {} }) }));
 vi.mock("../features/meal/selectors", () => ({ selectTodayMealTotalNutrients: () => ({ calories: 450 }) }));
@@ -42,7 +45,7 @@ const copy = {
 const Location = () => <output data-location>{useLocation().hash}</output>;
 let root: Root, container: HTMLDivElement;
 beforeEach(() => {
-  fixture.language = "en"; fixture.user.role = "USER"; fixture.user.gender = "female"; fixture.user.id = "profile-qa";
+  fixture.language = "en"; fixture.user.role = "USER"; fixture.user.gender = "female"; fixture.user.id = PROFILE_OWNER_ID;
   fixture.profile = normalizeProfileState(undefined); fixture.profile.dailyCalories = 2000;
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   container = document.createElement("div"); document.body.appendChild(container); root = createRoot(container);
@@ -72,21 +75,21 @@ describe("profile workspace composition", () => {
       expect(container.querySelector('a[href="/progress?section=body"]')).not.toBeNull();
       expect(container.querySelector('a[href="/progress?section=weight"]')).not.toBeNull();
       await click("button", labels.edit); expect(modules()).toEqual(["profile-form"]);
-      await click('[role="tab"]', labels.security); expect(modules()).toEqual(["name", "sync"]);
+      await click(TAB_SELECTOR, labels.security); expect(modules()).toEqual(["name", "sync"]);
       await expand(labels.schedule); expect(modules()).toEqual(["name", "reminders", "supplements", "sync"]);
       await expand(labels.notifications); expect(modules()).toContain("notifications"); expect(modules()).not.toContain("account");
       await expand(labels.account); expect(modules()).toContain("account");
-      await click('[role="tab"]', "Telegram"); expect(modules()).toEqual(["telegram"]);
+      await click(TAB_SELECTOR, "Telegram"); expect(modules()).toEqual(["telegram"]);
       expect(container.querySelector('output[data-location]')?.textContent).toBe("#telegram");
-      await click('[role="tab"]', labels.support); expect(modules()).toEqual(["support"]);
-      expect(container.querySelector('[data-module="support"]')?.getAttribute("data-owner")).toBe("profile-qa");
+      await click(TAB_SELECTOR, labels.support); expect(modules()).toEqual(["support"]);
+      expect(container.querySelector('[data-module="support"]')?.getAttribute("data-owner")).toBe(PROFILE_OWNER_ID);
       expect(container.querySelectorAll("h1")).toHaveLength(1);
     });
     it(`keeps personalization, motivation, premium and assistant settings reachable in ${language}`, async () => {
       fixture.language = language; const labels = copy[language]; await render("#motivation"); expect(modules()).toEqual([]);
       await expand(labels.personalization); expect(modules()).toEqual(["personalization"]);
       await expand(labels.tools); expect(modules()).toEqual(["personalization", "motivation", "premium"]);
-      await click('[role="tab"]', labels.assistant); expect(modules()).toEqual(["assistant", "studio"]);
+      await click(TAB_SELECTOR, labels.assistant); expect(modules()).toEqual(["assistant", "studio"]);
       expect(container.querySelector('a[href="/community"]')).not.toBeNull();
     });
   }

@@ -9,6 +9,13 @@ import { LanguageProvider } from "@shared/language";
 import { AppThemeProvider } from "@shared/theme/AppThemeProvider";
 import Layout from "./AppLayout";
 
+const DASHBOARD_PATH = "/dashboard";
+const DIALOG_SELECTOR = '[role="dialog"]';
+const MOBILE_NAVIGATION_SELECTOR = "[data-mobile-navigation]";
+const MOBILE_MENU_TRIGGER_SELECTOR = '[data-mobile-navigation-actions] button[aria-haspopup="dialog"]';
+const ARIA_EXPANDED_ATTRIBUTE = "aria-expanded";
+const CURRENT_ROUTE_SELECTOR = "[data-current-route]";
+
 const fixture = vi.hoisted(() => ({ tablet: false, desktop: false, mediaListeners: new Set<() => void>(), user: { id: "shell-user", name: "QA", role: "USER", gender: "male" } }));
 vi.mock("react-redux", () => ({
   useDispatch: () => vi.fn(),
@@ -48,7 +55,7 @@ const Screen = () => {
   const location = useLocation(), navigate = useNavigate();
   return <><output data-current-route>{location.pathname}{location.search}</output><button onClick={() => navigate(-1)}>Back</button></>;
 };
-const render = async (path = "/dashboard", screen: ReactNode = <Screen />) => {
+const render = async (path = DASHBOARD_PATH, screen: ReactNode = <Screen />) => {
   await act(async () => root.render(<AppThemeProvider><LanguageProvider><MemoryRouter initialEntries={[path]}>
     <Routes><Route element={<Layout />}><Route path="*" element={screen} /></Route></Routes>
   </MemoryRouter></LanguageProvider></AppThemeProvider>));
@@ -60,8 +67,8 @@ const element = <T extends HTMLElement = HTMLElement>(selector: string, parent: 
 };
 const click = async (target: HTMLElement) => act(async () => target.click());
 const closeWithEscape = async () => {
-  await act(async () => element('[role="dialog"]').dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
-  await vi.waitFor(() => expect(document.querySelector('[role="dialog"]')).toBeNull());
+  await act(async () => element(DIALOG_SELECTOR).dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
+  await vi.waitFor(() => expect(document.querySelector(DIALOG_SELECTOR)).toBeNull());
 };
 
 describe("application navigation interactions", () => {
@@ -70,7 +77,7 @@ describe("application navigation interactions", () => {
     const Questionnaire = () => {
       const navigate = useNavigate();
       useEffect(() => { mounted(); return released; }, []);
-      return <><button data-next-step onClick={() => navigate("/onboarding/age")}>Next step</button><button data-leave-flow onClick={() => navigate("/dashboard")}>Leave</button></>;
+      return <><button data-next-step onClick={() => navigate("/onboarding/age")}>Next step</button><button data-leave-flow onClick={() => navigate(DASHBOARD_PATH)}>Leave</button></>;
     };
     await render("/onboarding/name", <Questionnaire />);
     await click(element("[data-next-step]"));
@@ -82,37 +89,37 @@ describe("application navigation interactions", () => {
   it("keeps navigation mounted while a route module is loading", async () => {
     let finishLoading!: (value: { default: () => ReactNode }) => void;
     const DeferredScreen = lazy(() => new Promise<{ default: () => ReactNode }>((resolve) => { finishLoading = resolve; }));
-    await render("/dashboard", <DeferredScreen />);
-    const header = element("header"), navigation = element("[data-mobile-navigation]");
+    await render(DASHBOARD_PATH, <DeferredScreen />);
+    const header = element("header"), navigation = element(MOBILE_NAVIGATION_SELECTOR);
     expect(element("main [data-page-loading]").getAttribute("aria-busy")).toBe("true");
     expect(element("main [role=status]").getAttribute("aria-label")).toBe("Завантаження сторінки");
     expect(document.querySelector("[data-page-loading] .MuiPaper-root")).toBeNull();
     expect(document.querySelector("[role=progressbar]")).toBeNull();
     await act(async () => finishLoading({ default: () => <h1>Loaded screen</h1> }));
     expect(element("header")).toBe(header);
-    expect(element("[data-mobile-navigation]")).toBe(navigation);
+    expect(element(MOBILE_NAVIGATION_SELECTOR)).toBe(navigation);
     expect(document.querySelector("[data-page-loading]")).toBeNull();
     expect(element("main h1").textContent).toBe("Loaded screen");
   });
   it("opens More, follows reminders and preserves browser back", async () => {
     await render();
-    const trigger = element<HTMLButtonElement>('[data-mobile-navigation-actions] button[aria-haspopup="dialog"]');
+    const trigger = element<HTMLButtonElement>(MOBILE_MENU_TRIGGER_SELECTOR);
     trigger.focus(); await click(trigger);
-    expect(trigger.getAttribute("aria-expanded")).toBe("true");
+    expect(trigger.getAttribute(ARIA_EXPANDED_ATTRIBUTE)).toBe("true");
     expect(document.querySelectorAll('[role="dialog"] a')).toHaveLength(4);
     expect(document.querySelector('[role="dialog"] a[href="/admin"]')).toBeNull();
     await click(element('[role="dialog"] a[href="/reminders"]'));
-    expect(element("[data-current-route]").textContent).toBe("/reminders");
-    await vi.waitFor(() => expect(document.querySelector('[role="dialog"]')).toBeNull());
+    expect(element(CURRENT_ROUTE_SELECTOR).textContent).toBe("/reminders");
+    await vi.waitFor(() => expect(document.querySelector(DIALOG_SELECTOR)).toBeNull());
     await click(element("main button"));
-    expect(element("[data-current-route]").textContent).toBe("/dashboard");
+    expect(element(CURRENT_ROUTE_SELECTOR).textContent).toBe(DASHBOARD_PATH);
   });
   it("closes the mobile dialog with Escape and restores trigger focus", async () => {
     await render();
-    const trigger = element<HTMLButtonElement>('[data-mobile-navigation-actions] button[aria-haspopup="dialog"]');
+    const trigger = element<HTMLButtonElement>(MOBILE_MENU_TRIGGER_SELECTOR);
     trigger.focus(); await click(trigger); await closeWithEscape();
     expect(document.activeElement).toBe(trigger);
-    expect(trigger.getAttribute("aria-expanded")).toBe("false");
+    expect(trigger.getAttribute(ARIA_EXPANDED_ATTRIBUTE)).toBe("false");
   });
   it("opens full tablet navigation and uses the canonical chat destination", async () => {
     fixture.tablet = true;
@@ -121,23 +128,23 @@ describe("application navigation interactions", () => {
     trigger.focus(); await click(trigger);
     expect(document.querySelectorAll('[role="dialog"] a')).toHaveLength(8);
     await click(element('[role="dialog"] a[href="/coach?section=chat"]'));
-    expect(element("[data-current-route]").textContent).toBe("/coach?section=chat");
+    expect(element(CURRENT_ROUTE_SELECTOR).textContent).toBe("/coach?section=chat");
     expect(element('[data-desktop-navigation] a[href="/coach?section=chat"]').getAttribute("aria-current")).toBe("page");
   });
   it("keeps unfinished onboarding free of workspace links", async () => {
     await render("/onboarding/choice");
     expect(document.querySelector("[data-desktop-navigation]")).toBeNull();
-    expect(document.querySelector("[data-mobile-navigation]")).toBeNull();
+    expect(document.querySelector(MOBILE_NAVIGATION_SELECTOR)).toBeNull();
     expect(document.querySelector('a[href="/profile#security"]')).toBeNull();
     expect(document.querySelectorAll("header button").length).toBeGreaterThanOrEqual(3);
   });
   it("closes an open mobile menu on a direct desktop resize without reopening it on return", async () => {
     await render();
-    await click(element('[data-mobile-navigation-actions] button[aria-haspopup="dialog"]'));
-    expect(document.querySelector('[role="dialog"]')).not.toBeNull();
+    await click(element(MOBILE_MENU_TRIGGER_SELECTOR));
+    expect(document.querySelector(DIALOG_SELECTOR)).not.toBeNull();
     await act(async () => { fixture.desktop = true; fixture.mediaListeners.forEach((listener) => listener()); });
-    await vi.waitFor(() => expect(document.querySelector('[role="dialog"]')).toBeNull());
+    await vi.waitFor(() => expect(document.querySelector(DIALOG_SELECTOR)).toBeNull());
     await act(async () => { fixture.desktop = false; fixture.mediaListeners.forEach((listener) => listener()); });
-    expect(element('[data-mobile-navigation-actions] button[aria-haspopup="dialog"]').getAttribute("aria-expanded")).toBe("false");
+    expect(element(MOBILE_MENU_TRIGGER_SELECTOR).getAttribute(ARIA_EXPANDED_ATTRIBUTE)).toBe("false");
   });
 });

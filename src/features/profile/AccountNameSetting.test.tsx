@@ -10,6 +10,9 @@ import { AuthApiError, updateAccountName } from "@shared/api/auth";
 import type { User } from "@domain/user/types";
 import { AccountNameSetting } from "./AccountNameSetting";
 
+const EDIT_NAME_LABEL_UK = "Змінити ім'я";
+const ARIA_LABEL_ATTRIBUTE = "aria-label";
+
 const fixture = vi.hoisted(() => ({ language: "uk" }));
 vi.mock("@shared/language", () => ({ useLanguage: () => ({ appLanguage: fixture.language }) }));
 vi.mock("@shared/api/auth", async (original) => ({ ...await original<typeof import("@shared/api/auth")>(), updateAccountName: vi.fn() }));
@@ -45,9 +48,9 @@ describe("settings-only account name editor", () => {
     expect(source.indexOf("<AccountNameSetting")).toBeGreaterThan(source.indexOf('id: "security"'));
     expect(source).toContain('<AccountNameSetting key={user.id} />');
   });
-  it.each([["uk", "Змінити ім'я"], ["pl", "Zmień nazwę"], ["en", "Edit name"]])("shows a localized pencil without editing an avatar (%s)", async (language, label) => {
+  it.each([["uk", EDIT_NAME_LABEL_UK], ["pl", "Zmień nazwę"], ["en", "Edit name"]])("shows a localized pencil without editing an avatar (%s)", async (language, label) => {
     fixture.language = language; await render();
-    expect(container.querySelector("button")!.getAttribute("aria-label")).toBe(label);
+    expect(container.querySelector("button")!.getAttribute(ARIA_LABEL_ATTRIBUTE)).toBe(label);
     expect(container.querySelector("input")).toBeNull(); expect(container.querySelector("img")).toBeNull();
     expect(container.textContent).toContain(user.name);
   });
@@ -61,14 +64,14 @@ describe("settings-only account name editor", () => {
     await act(async () => finish({ ...user, name: "ADMIN" }));
     expect(store.getState().auth.user).toMatchObject({ id: user.id, role: user.role, email: user.email, name: "ADMIN" });
     expect(container.querySelector("input")).toBeNull(); expect(container.textContent).toContain("Ім'я збережено.");
-    expect(document.activeElement?.getAttribute("aria-label")).toBe("Змінити ім'я");
+    expect(document.activeElement?.getAttribute(ARIA_LABEL_ATTRIBUTE)).toBe(EDIT_NAME_LABEL_UK);
   });
   it("validates and cancels without saving an unchanged or invalid draft", async () => {
     await render(); await edit(); await input(" "); await submit();
     expect(updateAccountName).not.toHaveBeenCalled(); expect(container.textContent).toContain("від 2 до 80");
     await act(async () => container.querySelector("input")!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
     expect(container.querySelector("input")).toBeNull();
-    expect(document.activeElement?.getAttribute("aria-label")).toBe("Змінити ім'я");
+    expect(document.activeElement?.getAttribute(ARIA_LABEL_ATTRIBUTE)).toBe(EDIT_NAME_LABEL_UK);
     await edit(); await submit(); expect(updateAccountName).not.toHaveBeenCalled();
   });
   it("keeps the draft and existing name when the server rejects a duplicate", async () => {

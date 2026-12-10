@@ -13,6 +13,11 @@ import type { CompanionProgressReceipt } from "@shared/api/companion";
 import { setCachedRemoteStateOwner, clearCachedRemoteState } from "@shared/lib/remoteStateCache";
 import CompanionShopCard from "./CompanionShopCard";
 
+const NEON_PREVIEW_SELECTOR = '[data-companion-preview="robot-neon"]';
+const LIVE_PREVIEW_ART_SELECTOR = '[data-companion-live-preview] [data-art]';
+const CONFIRM_SELECTION_SELECTOR = "[data-companion-confirm]";
+const ALERT_SELECTOR = '[role="alert"]';
+
 const fixture = vi.hoisted(() => ({ language: "en", wide: false, queryError: false, fetching: false, refresh: vi.fn(), select: vi.fn(), media: new Set<() => void>() }));
 vi.mock("@shared/api/companion", async (original) => ({ ...await original<typeof import("@shared/api/companion")>(), companionApi: { progress: vi.fn(), select: fixture.select } }));
 vi.mock("@app/store", () => ({ resetAppState: () => ({ type: "app/reset" }) }));
@@ -79,18 +84,18 @@ describe("bounded assistant studio", () => {
   });
 
   it("resets filtered pagination and keeps an explicit preview independent of its page", async () => {
-    await click(element('[data-companion-preview="robot-neon"]'));
+    await click(element(NEON_PREVIEW_SELECTOR));
     await click(button("Next page"));
-    expect(element('[data-companion-live-preview] [data-art]').getAttribute("data-art")).toBe("robot_neon");
+    expect(element(LIVE_PREVIEW_ART_SELECTOR).getAttribute("data-art")).toBe("robot_neon");
     await filter("minimal");
     expect(button("Previous page").disabled).toBe(true);
     expect(previews().length).toBeLessThanOrEqual(6);
-    expect(element('[data-companion-live-preview] [data-art]').getAttribute("data-art")).toBe("robot_neon");
+    expect(element(LIVE_PREVIEW_ART_SELECTOR).getAttribute("data-art")).toBe("robot_neon");
     expect(fixture.select).not.toHaveBeenCalled();
   });
 
   it("uses native named buttons and changes appearance only on explicit server confirmation", async () => {
-    const tile = element<HTMLButtonElement>('[data-companion-preview="robot-neon"]');
+    const tile = element<HTMLButtonElement>(NEON_PREVIEW_SELECTOR);
     expect(tile.tagName).toBe("BUTTON");
     expect(tile.getAttribute("aria-label")).toContain("Neon");
     await click(tile);
@@ -100,7 +105,7 @@ describe("bounded assistant studio", () => {
     expect(fixture.select).not.toHaveBeenCalled();
     let resolve!: (value: CompanionProgressReceipt) => void;
     fixture.select.mockReturnValueOnce(new Promise<CompanionProgressReceipt>((done) => { resolve = done; }));
-    const confirm = element<HTMLButtonElement>("[data-companion-confirm]");
+    const confirm = element<HTMLButtonElement>(CONFIRM_SELECTION_SELECTOR);
     await act(async () => { confirm.click(); confirm.click(); });
     expect(fixture.select).toHaveBeenCalledTimes(1);
     expect(fixture.select).toHaveBeenCalledWith(OWNER, "robot-neon");
@@ -108,14 +113,14 @@ describe("bounded assistant studio", () => {
     expect(store.getState().profile.assistant.companionKind).toBe("robot");
     await act(async () => resolve(receipt("robot-neon")));
     expect(store.getState().profile.assistant.companionKind).toBe("robot_neon");
-    expect(element("[data-companion-confirm]").textContent).toBe("Active");
+    expect(element(CONFIRM_SELECTION_SELECTOR).textContent).toBe("Active");
   });
 
   it("shows the exact paid coin price and deducts it only from the confirmed receipt", async () => {
     await filter("animal"); await click(element(`[data-companion-preview="${paid.id}"]`));
-    expect(element("[data-companion-confirm]").textContent).toBe(`Buy and apply · ${paid.price} coins`);
+    expect(element(CONFIRM_SELECTION_SELECTOR).textContent).toBe(`Buy and apply · ${paid.price} coins`);
     expect(store.getState().companion.coins).toBe(1000);
-    await click(element("[data-companion-confirm]"));
+    await click(element(CONFIRM_SELECTION_SELECTOR));
     expect(store.getState().companion.coins).toBe(1000 - paid.price);
     expect(store.getState().companion.equippedItemIds).toEqual([paid.id]);
   });
@@ -123,21 +128,21 @@ describe("bounded assistant studio", () => {
   it("refuses locked selections and keeps prior appearance on error with a real retry", async () => {
     await act(async () => store.dispatch(hydrateCompanionState({ ...canonical(), coins: 0, serverRevision: 2 })));
     await filter("animal"); await click(element(`[data-companion-preview="${paid.id}"]`));
-    expect(element<HTMLButtonElement>("[data-companion-confirm]").disabled).toBe(true);
+    expect(element<HTMLButtonElement>(CONFIRM_SELECTION_SELECTOR).disabled).toBe(true);
     expect(fixture.select).not.toHaveBeenCalled();
-    await filter("robot"); await click(element('[data-companion-preview="robot-neon"]'));
+    await filter("robot"); await click(element(NEON_PREVIEW_SELECTOR));
     fixture.select.mockRejectedValueOnce(new Error("Technical storage detail"));
-    await click(element("[data-companion-confirm]"));
-    expect(element('[role="alert"]').textContent).toContain("Could not apply");
+    await click(element(CONFIRM_SELECTION_SELECTOR));
+    expect(element(ALERT_SELECTOR).textContent).toContain("Could not apply");
     expect(container.textContent).not.toContain("Technical storage detail");
     expect(store.getState().profile.assistant.companionKind).toBe("robot");
-    await click(element("[data-companion-confirm]"));
+    await click(element(CONFIRM_SELECTION_SELECTOR));
     expect(store.getState().profile.assistant.companionKind).toBe("robot_neon");
-    expect(container.querySelector('[role="alert"]')).toBeNull();
+    expect(container.querySelector(ALERT_SELECTOR)).toBeNull();
   });
 
   it("does not apply an unsaved preview when opening chat or following existing settings", async () => {
-    await click(element('[data-companion-preview="robot-neon"]'));
+    await click(element(NEON_PREVIEW_SELECTOR));
     const settings = element<HTMLAnchorElement>('a[href="/profile#assistant"]');
     expect(settings.textContent).toContain("Name and style");
     const chat = [...container.querySelectorAll("button")].find((node) => node.textContent === "Chat with current assistant")!;
@@ -148,24 +153,24 @@ describe("bounded assistant studio", () => {
   });
 
   it("clears preview intent when the account owner changes", async () => {
-    await click(element('[data-companion-preview="robot-neon"]'));
+    await click(element(NEON_PREVIEW_SELECTOR));
     await act(async () => { store.dispatch(credentials("studio-b")); store.dispatch(hydrateCompanionState(canonical("studio-b"))); });
-    expect(element('[data-companion-live-preview] [data-art]').getAttribute("data-art")).toBe("robot");
-    expect(element('[data-companion-preview="robot-neon"]').getAttribute("aria-pressed")).toBe("false");
+    expect(element(LIVE_PREVIEW_ART_SELECTOR).getAttribute("data-art")).toBe("robot");
+    expect(element(NEON_PREVIEW_SELECTOR).getAttribute("aria-pressed")).toBe("false");
     expect(fixture.select).not.toHaveBeenCalled();
   });
 
   it("does not present another owner's balance or allow an unconfirmed account selection", async () => {
     await act(async () => store.dispatch(credentials("studio-b")));
-    await click(element('[data-companion-preview="robot-neon"]'));
-    expect(element<HTMLButtonElement>("[data-companion-confirm]").disabled).toBe(true);
+    await click(element(NEON_PREVIEW_SELECTOR));
+    expect(element<HTMLButtonElement>(CONFIRM_SELECTION_SELECTOR).disabled).toBe(true);
     expect(container.textContent).not.toContain("Coins: 1000");
     expect(fixture.select).not.toHaveBeenCalled();
   });
 
   it("distinguishes failed collection loading from an unsuccessful apply", async () => {
     fixture.queryError = true; await render();
-    expect(element('[role="alert"]').textContent).toContain("Could not load the collection");
+    expect(element(ALERT_SELECTOR).textContent).toContain("Could not load the collection");
     await click(button("Refresh collection"));
     expect(fixture.refresh).toHaveBeenCalledOnce();
     expect(fixture.select).not.toHaveBeenCalled();

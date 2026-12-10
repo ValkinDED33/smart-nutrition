@@ -40,7 +40,7 @@ export default defineConfig([
       'promise/no-return-wrap': 'error',
       'security/detect-object-injection': 'error',
       'sonarjs/no-collapsible-if': 'error',
-      'sonarjs/no-duplicate-string': 'warn',
+      'sonarjs/no-duplicate-string': 'error',
       'sonarjs/no-identical-functions': 'error',
       'unused-imports/no-unused-imports': 'error',
     },

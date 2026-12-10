@@ -1,6 +1,9 @@
 import { readFile } from "node:fs/promises";
 import { describe, expect, it } from "vitest";
 
+const ASSISTANT_DISPLAY_NAME_CALL = "getAssistantDisplayName(assistant.name, appLanguage)";
+const BLUEPRINT_PANEL_TAG = "<AIMasterBlueprintPanel";
+
 const readSource = (path: string) =>
   readFile(new URL(path, import.meta.url), "utf8");
 const ASSISTANT_VARIANT_PROP = "assistantVariant={assistant.companionKind}";
@@ -108,7 +111,7 @@ describe("Smart Nutrition visual system contract", () => {
     expect(source).toContain("heroBackground");
     expect(source).toContain("heroOverlay");
     expect(source).toContain("heroRing");
-    expect(source).toContain("getAssistantDisplayName(assistant.name, appLanguage)");
+    expect(source).toContain(ASSISTANT_DISPLAY_NAME_CALL);
     expect(source).not.toContain('"Smart Nutrition AI"');
     expect(assistantDisplayNameSource).toContain("legacyAssistantNameKeys");
     expect(assistantDisplayNameSource).toContain("normalizeAssistantNameKey");
@@ -197,10 +200,10 @@ describe("Smart Nutrition visual system contract", () => {
     expect(mealsRoute).toContain('lazy(() => import("./MealBuilderPage"))');
     expect(meals).toContain("<FoodCommandCenter");
     expect(meals).toContain("onOpenTarget={openFoodCommandTarget}");
-    expect(meals).not.toContain("<AIMasterBlueprintPanel");
+    expect(meals).not.toContain(BLUEPRINT_PANEL_TAG);
     expect(profile).toContain("<ProfileSectionTabs");
     expect(profile).toContain('<EcosystemPulse focus="profile" />');
-    expect(profile).not.toContain("<AIMasterBlueprintPanel");
+    expect(profile).not.toContain(BLUEPRINT_PANEL_TAG);
     expect(community).toContain("PageShell");
     expect(community).toContain("<CommunityHubCard />");
     expect(community).not.toContain("AIMasterBlueprintPanel");
@@ -208,7 +211,7 @@ describe("Smart Nutrition visual system contract", () => {
     expect(adminCenter).toContain("EcosystemPulse");
     expect(adminCenter).toContain('focus="admin"');
     expect(adminCenter).toContain('data-admin-ai-worker-panel="true"');
-    expect(adminCenter).not.toContain("<AIMasterBlueprintPanel");
+    expect(adminCenter).not.toContain(BLUEPRINT_PANEL_TAG);
     expect(adminCenter).toContain("adminBlueprintPatterns");
     expect(womenHealth).toContain("AIMasterBlueprintPanel");
     expect(womenHealth).toContain("womenHealthBlueprintPatterns");
@@ -243,11 +246,11 @@ describe("Smart Nutrition visual system contract", () => {
     const foodWorker = await readSource("../../features/meal/FoodCommandCenter.tsx");
     expect(foodWorker).toContain("state.profile.assistant");
     expect(foodWorker).toContain("variant={assistant.companionKind}");
-    expect(foodWorker).toContain("getAssistantDisplayName(assistant.name, appLanguage)");
+    expect(foodWorker).toContain(ASSISTANT_DISPLAY_NAME_CALL);
     const profileAssistant = await readSource("../../features/profile/AssistantCustomizationCard.tsx");
     expect(profile).toContain("<AssistantCustomizationCard />");
     expect(profileAssistant).toContain("variant={assistant.companionKind}");
-    expect(profileAssistant).toContain("getAssistantDisplayName(assistant.name, appLanguage)");
+    expect(profileAssistant).toContain(ASSISTANT_DISPLAY_NAME_CALL);
     expect(community).toContain('section === "community" ? <CommunityHubCard />');
     expect(community).toContain('activeSection={section}');
     expect(adminCenter).toContain("EcosystemPulse");

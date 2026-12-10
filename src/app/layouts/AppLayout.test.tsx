@@ -11,6 +11,8 @@ import { removeClientStorageItem, setClientStorageItem } from "@shared/lib/clien
 import Layout from "./AppLayout";
 import { createDefaultWomenHealthState } from "@domain/profile/womenHealth";
 
+const APP_CONTENT_MARKER = "app-content";
+
 const fixture = vi.hoisted(() => ({
   state: { auth: { user: { id: "layout-qa", name: "Layout QA", role: "OWNER", gender: "female" } },
     profile: { womenHealth: null as unknown as RootState["profile"]["womenHealth"], partnerSharing: { links: [] as RootState["profile"]["partnerSharing"]["links"] } } },
@@ -60,7 +62,7 @@ afterEach(() => {
 describe("responsive application shell CSS", () => {
   it.each(PHONE_ROUTES)("switches bottom navigation to a side rail at 768px on %s", (path) => {
     const html = renderShell(path);
-    const main = elementCss(html, "app-content");
+    const main = elementCss(html, APP_CONTENT_MARKER);
     const mobile = elementCss(html, "mobile-navigation");
     const desktop = elementCss(html, "desktop-navigation");
     const shell = elementCss(html, "app-shell");
@@ -91,7 +93,7 @@ describe("responsive application shell CSS", () => {
     expect(html).not.toContain('data-desktop-navigation="true"');
     expect(html).not.toContain('data-mobile-navigation="true"');
     expect(html).not.toContain('href="/profile#security"');
-    expect(elementCss(html, "app-content")).not.toContain("calc(100px");
+    expect(elementCss(html, APP_CONTENT_MARKER)).not.toContain("calc(100px");
     expect(html).toContain(`aria-label="${navigation.uk.switchToDark}"`);
   });
 
@@ -126,7 +128,7 @@ describe("responsive application shell CSS", () => {
 
   it("reserves enough space for navigation plus its border and inset", () => {
     const html = renderShell();
-    const main = elementCss(html, "app-content");
+    const main = elementCss(html, APP_CONTENT_MARKER);
     const bar = elementCss(html, "mobile-navigation-actions");
     const contentBase = Number(main.match(/padding-bottom:calc\((\d+)px \+/)?.[1]);
     const barHeight = Number(Array.from(bar.matchAll(/(?:^|[;{])height:(\d+)px/g), (match) => match[1]).at(-1));

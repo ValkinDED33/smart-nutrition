@@ -50,6 +50,8 @@ import {
   type AssistantWorkerToolId,
 } from "@features/assistant/assistantManifest";
 
+const TEXT_PRIMARY = "text.primary";
+
 const UNCONFIRMED_COMPANION = createInitialCompanionState("1970-01-01T00:00:00.000Z");
 
 const shopCopy = {
@@ -418,7 +420,7 @@ const CompanionShopStudio = ({ userId }: { userId: string | undefined }) => {
                       onClick={() => previewItem(item.id)}
                       sx={{ display: "flex", flexDirection: "column", alignItems: "stretch", gap: 0.5, minWidth: 0, minHeight: 196, p: 1, borderRadius: 1,
                         border: "1px solid", borderColor: isFocused ? "var(--sn-accent)" : "var(--sn-border-soft)", background: isFocused ? "var(--sn-accent-soft)" : "var(--sn-surface-glass)",
-                        color: "text.primary", textAlign: "left", "&.Mui-focusVisible": { outline: "2px solid var(--sn-accent)", outlineOffset: 2 } }}>
+                        color: TEXT_PRIMARY, textAlign: "left", "&.Mui-focusVisible": { outline: "2px solid var(--sn-accent)", outlineOffset: 2 } }}>
                       <Box sx={{ height: 96, display: "grid", placeItems: "center", width: "100%" }}>
                         <AssistantAvatar name={getCatalogText(item.title, locale)} variant={item.companionKind ?? assistant.companionKind}
                           mood={isEquipped ? "celebrate" : "happy"} size={56} active={isEquipped || isFocused} />
@@ -429,7 +431,7 @@ const CompanionShopStudio = ({ userId }: { userId: string | undefined }) => {
                       <Typography component="span" variant="caption" color="text.secondary">
                         {isEquipped ? copy.equipped : isOwned ? copy.owned : getRarityLabel(copy.rarity, item.rarity)}
                       </Typography>
-                      <Typography component="span" variant="caption" sx={{ color: "text.primary", fontWeight: 700 }}>
+                      <Typography component="span" variant="caption" sx={{ color: TEXT_PRIMARY, fontWeight: 700 }}>
                         {item.price === 0 ? copy.freePrice : `${item.price} ${copy.coins}`}
                       </Typography>
                     </ButtonBase>
@@ -460,7 +462,7 @@ const CompanionShopStudio = ({ userId }: { userId: string | undefined }) => {
                 const ToolIcon = assistantToolIcons.find((item) => item.key === tool.id)?.icon ?? Sparkles;
                 const [title] = getToolText(locale, tool.id);
                 return <Button key={tool.id} component={RouterLink} to={tool.route} startIcon={<ToolIcon size={17} />}
-                  sx={{ minHeight: 44, justifyContent: "flex-start", whiteSpace: "normal", color: "text.primary" }}>{title}</Button>;
+                  sx={{ minHeight: 44, justifyContent: "flex-start", whiteSpace: "normal", color: TEXT_PRIMARY }}>{title}</Button>;
               })}
             </Box>}
           </Box>

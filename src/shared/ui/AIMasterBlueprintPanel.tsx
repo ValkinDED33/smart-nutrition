@@ -14,6 +14,8 @@ import { AssistantAvatar } from "../components/AssistantAvatar";
 import { useAppColorMode } from "../theme/colorMode";
 import { useLanguage } from "../language";
 
+const FOCUS_OUTLINE = "2px solid var(--sn-accent)";
+
 export type AIMasterBlueprintPattern = {
   key: string;
   label: string;
@@ -105,7 +107,7 @@ export const AIMasterBlueprintPanel = ({
             boxShadow: `0 14px 34px ${pattern.accent}20`,
           },
           "&:focus-visible": {
-            outline: "2px solid var(--sn-accent)",
+            outline: FOCUS_OUTLINE,
             outlineOffset: -3,
           },
         }}
@@ -266,7 +268,7 @@ export const AIMasterBlueprintPanel = ({
                 flexShrink: 0,
                 background: isDarkMode ? "rgba(34,211,238,0.12)" : "rgba(34,211,238,0.16)",
                 "&:focus-visible": {
-                  outline: "2px solid var(--sn-accent)",
+                  outline: FOCUS_OUTLINE,
                   outlineOffset: 2,
                 },
               }}
@@ -359,7 +361,7 @@ export const AIMasterBlueprintPanel = ({
               color: textColor,
               fontSize: 13,
               fontWeight: 900,
-              "&:focus-visible": { outline: "2px solid var(--sn-accent)", outlineOffset: 2 },
+              "&:focus-visible": { outline: FOCUS_OUTLINE, outlineOffset: 2 },
             }}
           >
             {isExpanded ? toggleCopy.collapse : toggleCopy.expand}
