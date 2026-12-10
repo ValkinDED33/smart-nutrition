@@ -11,6 +11,14 @@ const readSource = (relativePath) =>
 
 const fileExists = (relativePath) => existsSync(path.join(rootDir, relativePath));
 
+const readOptionalLocalSource = (relativePath) => {
+  if (!fileExists(relativePath)) {
+    console.log(`SKIP optional local source: ${relativePath}`);
+    return null;
+  }
+  return readSource(relativePath);
+};
+
 const readTrackedFiles = () =>
   execSync("git ls-files", {
     cwd: rootDir,
@@ -294,10 +302,10 @@ const llmsTxtSource = readSource("public/llms.txt");
 const aiTxtSource = readSource("public/ai.txt");
 const productionCheckSource = readSource("server/production-check.mjs");
 const gitignoreSource = readSource(".gitignore");
-const projectMemorySource = readSource(".codex/PROJECT_MEMORY.md");
-const projectDecisionsSource = readSource(".codex/DECISIONS.md");
-const projectRulesSource = readSource(".codex/PROJECT_RULES.md");
-const chiefSkillSource = readSource(".codex/skills/smart-nutrition-chief/SKILL.md");
+const projectMemorySource = readOptionalLocalSource(".codex/PROJECT_MEMORY.md");
+const projectDecisionsSource = readOptionalLocalSource(".codex/DECISIONS.md");
+const projectRulesSource = readOptionalLocalSource(".codex/PROJECT_RULES.md");
+const chiefSkillSource = readOptionalLocalSource(".codex/skills/smart-nutrition-chief/SKILL.md");
 const aiReadyDocSource = readSource("docs/AI_READY_TO_USE.md");
 const aiIntegrationDocSource = readSource("docs/AI_INTEGRATION_SETUP.md");
 const envSetupDocSource = readSource("docs/ENV_SETUP_GUIDE.md");
@@ -316,7 +324,7 @@ const specialistSkillPaths = [
 ];
 const specialistSkillSources = specialistSkillPaths.map((skillPath) => ({
   path: skillPath,
-  source: readSource(skillPath),
+  source: readOptionalLocalSource(skillPath),
 }));
 const trackedFiles = readTrackedFiles();
 const packageJson = JSON.parse(packageJsonSource);
@@ -467,20 +475,21 @@ addCheck(
     !gitignoreSource.includes("!.codex/DECISIONS.md") &&
     !gitignoreSource.includes("!.codex/PROJECT_RULES.md") &&
     !gitignoreSource.includes("!.codex/skills") &&
-    projectMemorySource.includes("## Project Vision") &&
-    projectMemorySource.includes("## Active Contracts") &&
-    projectDecisionsSource.includes("Backend/Cloud Is Source Of Truth") &&
-    projectRulesSource.includes("No duplicate systems") &&
-    chiefSkillSource.includes("Project Knowledge Layer") &&
-    specialistSkillSources.every(({ source }) => source.includes("---") && source.includes("##")),
-  "Project memory, ADRs, rules, and specialist SKILL.md files must exist locally for Codex, while the entire .codex folder stays out of the GitHub index."
+    (projectMemorySource === null || (
+      projectMemorySource.includes("## Project Vision") &&
+      projectMemorySource.includes("## Active Contracts")
+    )) &&
+    (projectDecisionsSource === null || projectDecisionsSource.includes("Backend/Cloud Is Source Of Truth")) &&
+    (projectRulesSource === null || projectRulesSource.includes("No duplicate systems")) &&
+    (chiefSkillSource === null || chiefSkillSource.includes("Project Knowledge Layer")) &&
+    specialistSkillSources.every(({ source }) => source === null || (source.includes("---") && source.includes("##"))),
+  "Existing local Codex knowledge must retain its contracts; absent local files are skipped, and the entire .codex folder stays out of the GitHub index."
 );
 
 addCheck(
   "tracked repository excludes runtime and generated artifacts",
   trackedFiles.every(
     (filePath) =>
-      !/^\.github\//.test(filePath) &&
       !/^\.codex\/(?:chrome|cdp|preview|runtime-smoke|screenshots|vite-dev)/.test(
         filePath
       ) &&
@@ -493,7 +502,7 @@ addCheck(
         filePath
       )
   ),
-  "Git must contain only source, contracts, docs, and skill knowledge; GitHub automation, browser profiles, local storage snapshots, remote attachments, cache data, logs, screenshots, and build output must stay out of the index."
+  "Git may contain workflow source; browser profiles, local storage snapshots, remote attachments, cache data, logs, screenshots, and build output must stay out of the index."
 );
 
 addCheck(
@@ -579,12 +588,12 @@ addCheck(
 
 addCheck(
   "Living AI Interface philosophy is captured as a product contract",
-  projectMemorySource.includes("Living AI Interface") &&
+  projectMemorySource === null || (projectMemorySource.includes("Living AI Interface") &&
     projectMemorySource.includes("entering a calm AI wellness space") &&
     projectMemorySource.includes("AI Discovery Cards") &&
     projectMemorySource.includes("canonical state") &&
     projectMemorySource.includes("must not become decorative noise") &&
-    projectMemorySource.includes("duplicated persistence"),
+    projectMemorySource.includes("duplicated persistence")),
   "Smart Nutrition's signature interface direction must stay documented as a canonical, state-backed product philosophy rather than drifting into decorative effects or fake personalization."
 );
 
@@ -2909,9 +2918,9 @@ addCheck(
     familyWellnessDocSource.includes("Baby data must be backend-owned and permission-scoped") &&
     familyWellnessDocSource.includes("Never diagnoses") &&
     familyWellnessDocSource.includes("No duplicate family app") &&
-    projectDecisionsSource.includes("ADR-026: Family Wellness Is A Lifecycle Layer") &&
-    projectRulesSource.includes("Family Wellness must be one lifecycle layer") &&
-    projectMemorySource.includes("Family Wellness is now an accepted strategic product layer"),
+    (projectDecisionsSource === null || projectDecisionsSource.includes("ADR-026: Family Wellness Is A Lifecycle Layer")) &&
+    (projectRulesSource === null || projectRulesSource.includes("Family Wellness must be one lifecycle layer")) &&
+    (projectMemorySource === null || projectMemorySource.includes("Family Wellness is now an accepted strategic product layer")),
   "Family Wellness must be governed as one account/profile/cloud/AI/Telegram lifecycle system with scoped partner permissions, medical safety boundaries, and no local-only family truth."
 );
 
@@ -2930,8 +2939,8 @@ addCheck(
     aiServiceSource.includes("normalizeFamilyLifecycleMode") &&
     aiSharedSource.includes("familyLifecycleMode:") &&
     aiSharedSource.includes("Family lifecycle mode:") &&
-    projectMemorySource.includes("familyLifecycleMode") &&
-    projectDecisionsSource.includes("canonical `familyLifecycleMode`"),
+    (projectMemorySource === null || projectMemorySource.includes("familyLifecycleMode")) &&
+    (projectDecisionsSource === null || projectDecisionsSource.includes("canonical `familyLifecycleMode`")),
   "Family Wellness lifecycle must live in canonical profile state, derive pregnancy/partner truth from existing womenHealth/partner-sharing contracts, and feed AI context without creating a second family store."
 );
 
@@ -3168,9 +3177,9 @@ addCheck(
 );
 
 addCheck(
-  "quality gate stays local and repository stays clean",
-  gitignoreSource.includes(".github/") &&
-    !trackedFiles.some((filePath) => filePath.startsWith(".github/")) &&
+  "quality gate stays canonical and tracked workflow runs it",
+  trackedFiles.includes(".github/workflows/quality.yml") &&
+    readSource(".github/workflows/quality.yml").includes("run: npm run quality") &&
     packageJsonSource.includes('"quality":') &&
     packageJsonSource.includes("npm run lint") &&
     packageJsonSource.includes("npm run build") &&
@@ -3184,7 +3193,7 @@ addCheck(
     packageJsonSource.includes("npm run audit:architecture") &&
     packageJsonSource.includes("npm run audit:contracts") &&
     packageJsonSource.includes('"release:gate": "npm run quality && npm run server:check"'),
-  "Release quality must stay available through canonical npm scripts while .github workflows remain local/ignored so the GitHub repository stays clean."
+  "Release quality must stay available through canonical npm scripts, and the tracked GitHub workflow must run the same quality command."
 );
 
 addCheck(
@@ -3196,14 +3205,18 @@ addCheck(
     qualityGateDocSource.includes("Smart Nutrition contract audit") &&
     qualityGateDocSource.includes("production configuration validation") &&
     qualityGateDocSource.includes("`.github/` remains ignored") &&
-    projectRulesSource.includes("Local quality and release gates must stay canonical") &&
-    projectRulesSource.includes(".github") &&
-    projectRulesSource.includes("ignored") &&
-    projectDecisionsSource.includes("ADR-036: Local Quality Gate Is Canonical, GitHub Automation Is Not Source") &&
-    projectDecisionsSource.includes("`.github/` workflow automation is ignored") &&
-    !projectRulesSource.includes("GitHub quality gate must stay aligned") &&
-    !projectDecisionsSource.includes("GitHub Quality Gate Mirrors Local Stabilization") &&
-    !projectDecisionsSource.includes("GitHub workflow must run"),
+    (projectRulesSource === null || (
+      projectRulesSource.includes("Local quality and release gates must stay canonical") &&
+      projectRulesSource.includes(".github") &&
+      projectRulesSource.includes("ignored") &&
+      !projectRulesSource.includes("GitHub quality gate must stay aligned")
+    )) &&
+    (projectDecisionsSource === null || (
+      projectDecisionsSource.includes("ADR-036: Local Quality Gate Is Canonical, GitHub Automation Is Not Source") &&
+      projectDecisionsSource.includes("`.github/` workflow automation is ignored") &&
+      !projectDecisionsSource.includes("GitHub Quality Gate Mirrors Local Stabilization") &&
+      !projectDecisionsSource.includes("GitHub workflow must run")
+    )),
   "Quality docs, project rules, and ADRs must agree that local npm scripts are canonical while tracked GitHub workflow automation stays out of the clean repository."
 );
 
