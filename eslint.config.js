@@ -38,11 +38,27 @@ export default defineConfig([
       'promise/no-nesting': 'error',
       'promise/no-promise-in-callback': 'error',
       'promise/no-return-wrap': 'error',
-      'security/detect-object-injection': 'warn',
+      'security/detect-object-injection': 'error',
       'sonarjs/no-collapsible-if': 'error',
       'sonarjs/no-duplicate-string': 'warn',
       'sonarjs/no-identical-functions': 'error',
       'unused-imports/no-unused-imports': 'error',
+    },
+  },
+  {
+    files: [
+      'src/domain/meal/nutrients.test.ts',
+      'src/domain/meal/recipeDisplay.test.ts',
+      'src/features/meal/ProductCard.libraryFeedback.test.tsx',
+      'src/features/meal/RecipeLocalization.test.tsx',
+      'src/features/meal/recipeNutrition.test.ts',
+      'src/features/profile/SupplementRecommendationCard.test.tsx',
+      'src/pages/LandingPage.accessibility.test.tsx',
+      'src/pages/ProfilePage.navigation.test.tsx',
+      'src/shared/ui/SharedControls.accessibility.test.tsx',
+    ],
+    rules: {
+      'security/detect-object-injection': 'off',
     },
   },
 ])

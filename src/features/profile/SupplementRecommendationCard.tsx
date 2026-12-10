@@ -21,6 +21,7 @@ const supplementSafetyCopy = {
 
 const SupplementRecommendationCard = () => {
   const { appLanguage } = useLanguage();
+  // eslint-disable-next-line security/detect-object-injection -- LanguageProvider validates appLanguage to uk/pl/en.
   const copy = supplementSafetyCopy[appLanguage];
 
   return (

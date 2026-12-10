@@ -32,6 +32,7 @@ const operationsCopy = {
 
 const AssistantOperationsContent = () => {
   const { appLanguage } = useLanguage();
+  // eslint-disable-next-line security/detect-object-injection -- LanguageProvider validates appLanguage to uk/pl/en.
   const copy = operationsCopy[appLanguage];
   const [status, setStatus] = useState<AssistantRuntimeStatus | null>();
   const [revision, setRevision] = useState(0);

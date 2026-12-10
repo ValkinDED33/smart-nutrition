@@ -69,6 +69,7 @@ const OnboardingContent = ({ userId }: { userId: string }) => {
   const edited = useRef(false);
   const [state, setState] = useState(initialState);
   const draft = useOnboardingDraft(userId, profile, step, appLanguage);
+  // eslint-disable-next-line security/detect-object-injection -- LanguageProvider validates appLanguage to uk/pl/en.
   const copy = draftCopy[appLanguage];
   const updateState = (patch: Partial<OnboardingState>) => {
     edited.current = true;

@@ -676,6 +676,7 @@ const Layout = () => {
           className="sn-page-transition"
           sx={{ minWidth: 0 }}
         >
+          {/* eslint-disable-next-line security/detect-object-injection -- LanguageProvider validates appLanguage to uk/pl/en. */}
           <Suspense fallback={<LoadingSkeleton page ariaLabel={PAGE_LOADING_LABEL[appLanguage]} />}>
             <Outlet />
           </Suspense>
