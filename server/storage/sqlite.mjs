@@ -3333,7 +3333,11 @@ export const createSqliteStorage = async ({
     },
 
     listUserBackups: (userId) =>
-      getUserBackupEntries(userId).map(({ fullPath, ...backup }) => backup),
+      getUserBackupEntries(userId).map((entry) => {
+        const backup = { ...entry };
+        delete backup.fullPath;
+        return backup;
+      }),
 
     readUserBackup: (userId, backupId = undefined) => {
       const backup = readUserBackupPayload(userId, backupId);

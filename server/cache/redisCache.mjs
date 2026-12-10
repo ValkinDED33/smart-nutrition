@@ -2,7 +2,7 @@ import Redis from "ioredis";
 
 const createMemoryCache = (fallbackReason = null) => {
   const entries = new Map();
-  const buildKey = (key) => String(key ?? "").replace(/^\:+/, "");
+  const buildKey = (key) => String(key ?? "").replace(/^:+/, "");
   const readEntry = (key) => {
     const normalizedKey = buildKey(key);
     const entry = entries.get(normalizedKey);
@@ -75,7 +75,7 @@ export const createRedisCache = async ({
     );
   }
 
-  const buildKey = (key) => String(key ?? "").replace(/^\:+/, "");
+  const buildKey = (key) => String(key ?? "").replace(/^:+/, "");
 
   return {
     enabled: true,

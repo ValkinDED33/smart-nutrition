@@ -52,7 +52,7 @@ const communityServiceSource = readSource("server/services/communityService.mjs"
 const platformServiceSource = readSource("server/services/platformService.mjs");
 const adminReportsPanelSource = readSource("src/features/platform/AdminReportsPanel.tsx");
 const communityConversationSource = readSource("src/features/community/CommunityConversation.tsx");
-const stateControllerSource = readSource("server/controllers/state.controller.mjs");
+readSource("server/controllers/state.controller.mjs");
 const stateServiceSource = readSource("server/services/stateService.mjs");
 const authServiceSource = readSource("server/services/authService.mjs");
 const authServiceTestSource = readSource("server/services/authService.test.mjs");

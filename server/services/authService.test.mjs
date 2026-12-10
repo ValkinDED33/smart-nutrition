@@ -1309,7 +1309,7 @@ describe("authService", () => {
   });
 
   it("does not fail a confirmed profile-state save when cloud meta read is unavailable", async () => {
-    const { authRepository, logger, service } = createAuthServiceFixture();
+    const { logger, service } = createAuthServiceFixture();
     const currentUser = {
       id: "user-profile-state-meta-down",
       email: "profile-state-meta-down@example.com",
@@ -1421,7 +1421,7 @@ describe("authService", () => {
   });
 
   it("resets the password, revokes sessions, and bumps token version", async () => {
-    const { authRepository, config, service } = createAuthServiceFixture();
+    const { authRepository, service } = createAuthServiceFixture();
     const user = {
       id: "user-18",
       email: "renew@example.com",

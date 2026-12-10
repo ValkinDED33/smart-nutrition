@@ -892,29 +892,6 @@ export const createMongoStorage = async (config) => {
     return normalizedSyncContext;
   };
 
-  const updateSnapshotMeta = async (
-    userId,
-    {
-      updatedAt,
-      profileUpdatedAt = undefined,
-      mealUpdatedAt = undefined,
-      waterUpdatedAt = undefined,
-      deviceId = undefined,
-    }
-  ) => {
-    const set = stripUndefined({
-      userId,
-      updatedAt,
-      profileUpdatedAt,
-      mealUpdatedAt,
-      waterUpdatedAt,
-      backupEnabled: true,
-      lastWriterDeviceId: deviceId,
-    });
-
-    await collections.states.updateOne({ userId }, { $set: set }, { upsert: true });
-  };
-
   const buildSnapshot = async (userId, user = null) => {
     const resolvedUser = user ?? (await getResolvedUser(userId));
 
@@ -1616,7 +1593,11 @@ export const createMongoStorage = async (config) => {
     },
 
     listUserBackups: async (userId) =>
-      getUserBackupEntries(userId).map(({ fullPath, ...backup }) => backup),
+      getUserBackupEntries(userId).map((entry) => {
+        const backup = { ...entry };
+        delete backup.fullPath;
+        return backup;
+      }),
 
     readUserBackup: async (userId, backupId = undefined) => {
       const backup = readUserBackupPayload(userId, backupId);

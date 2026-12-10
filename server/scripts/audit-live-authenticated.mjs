@@ -650,7 +650,7 @@ const verifyProfileStateMutationAndRestore = async () => {
   const profile = before.data.profile;
   const nextProfile = {
     ...profile,
-    notificationsEnabled: !Boolean(profile.notificationsEnabled),
+    notificationsEnabled: !profile.notificationsEnabled,
   };
   const baseVersion =
     typeof before.data.updatedAt === "string" && before.data.updatedAt

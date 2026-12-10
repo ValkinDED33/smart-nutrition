@@ -46,6 +46,15 @@ export default defineConfig([
     },
   },
   {
+    files: ['server/**/*.mjs'],
+    extends: [js.configs.recommended],
+    languageOptions: {
+      ecmaVersion: 2025,
+      sourceType: 'module',
+      globals: globals.node,
+    },
+  },
+  {
     files: [
       'src/domain/meal/nutrients.test.ts',
       'src/domain/meal/recipeDisplay.test.ts',

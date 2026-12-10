@@ -79,7 +79,7 @@ export const createCommunityService = ({ communityRepository: repository, archiv
       const actorId = await actor(user);
       const displayName = typeof input?.displayName === "string" ? input.displayName.trim() : "";
       const handle = typeof input?.handle === "string" ? input.handle.trim().toLowerCase() : "";
-      if (displayName.length < 2 || displayName.length > 60 || /[\u0000-\u001f\u007f]/.test(displayName) || !/^[a-z0-9_]{3,30}$/.test(handle) || typeof input?.discoverable !== "boolean") fail(INVALID);
+      if (displayName.length < 2 || displayName.length > 60 || [...displayName].some((character) => character.charCodeAt(0) <= 0x1f || character.charCodeAt(0) === 0x7f) || !/^[a-z0-9_]{3,30}$/.test(handle) || typeof input?.discoverable !== "boolean") fail(INVALID);
       try {
         const profile = await repository.changeProfile(actorId, (currentUser) => {
           requireActive(currentUser);

@@ -170,23 +170,6 @@ const isLoopbackUrl = (value) => {
   }
 };
 
-const normalizeHttpUrl = (value, fallback, name, errors) => {
-  const rawValue = toTrimmedString(value, fallback) || fallback;
-
-  try {
-    const parsedUrl = new URL(rawValue);
-
-    if (parsedUrl.protocol === "http:" || parsedUrl.protocol === "https:") {
-      return parsedUrl.toString().replace(/\/+$/, "");
-    }
-  } catch {
-    // Fall through to the shared validation error below.
-  }
-
-  errors.push(`${name} must be a valid http/https URL.`);
-  return fallback;
-};
-
 const normalizeOptionalHttpUrl = (value, name, errors) => {
   const rawValue = toTrimmedString(value);
 

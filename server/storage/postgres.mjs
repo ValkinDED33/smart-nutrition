@@ -1807,7 +1807,11 @@ export const createPostgresStorage = async ({
     },
 
     listUserBackups: async (userId) =>
-      getUserBackupEntries(userId).map(({ fullPath, ...backup }) => backup),
+      getUserBackupEntries(userId).map((entry) => {
+        const backup = { ...entry };
+        delete backup.fullPath;
+        return backup;
+      }),
 
     readUserBackup: async (userId, backupId = undefined) => {
       const backup = readUserBackupPayload(userId, backupId);
