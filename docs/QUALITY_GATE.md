@@ -16,6 +16,7 @@ This project uses local automated quality checks to keep async, architecture, se
 - `npm run audit:contracts` verifies Smart Nutrition product, architecture, source-of-truth, repository cleanliness, and UX contracts.
 
 GitHub workflow automation is intentionally not part of the tracked repository. Release readiness must stay available through the local npm scripts above; `.github/` remains ignored unless the owner explicitly re-accepts it as project source.
+GitHub Actions quality workflow added on 2026-12-10. First clean CI execution pending verification.
 
 ## ESLint Layer
 
