@@ -67,7 +67,7 @@ export const useProfileCloudAction = (copy: ProfileCloudActionCopy, scope?: Remo
         setSaving(false);
       }
     },
-    [copy, dispatch, profile, saving]
+    [copy, dispatch, profile]
   );
 
   const runProfileStateSave = useCallback(
@@ -100,7 +100,7 @@ export const useProfileCloudAction = (copy: ProfileCloudActionCopy, scope?: Remo
         setSaving(false);
       }
     },
-    [copy, dispatch, profile, saving, scope]
+    [copy, dispatch, profile, scope]
   );
 
   const runProfileAndUserSave = useCallback(
@@ -152,7 +152,7 @@ export const useProfileCloudAction = (copy: ProfileCloudActionCopy, scope?: Remo
         setSaving(false);
       }
     },
-    [copy, dispatch, profile, saving, scope]
+    [copy, dispatch, profile, scope]
   );
 
   const clearError = useCallback(() => {

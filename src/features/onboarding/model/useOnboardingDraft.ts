@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { OnboardingDraftAnswers } from "@domain/profile/types";
 import { createRemoteProfileSaveScope, type RemoteProfileSaveScope } from "@shared/api/auth";
 import { useProfileCloudAction } from "@features/profile/useProfileCloudAction";
@@ -34,12 +34,14 @@ export const useOnboardingDraft = (userId: string, profile: ProfileState, step: 
   const dirty = useRef(false);
 
   useEffect(() => {
-    lifecycle.current.active = true;
-    lifecycle.current.controller = new AbortController();
-    return () => { lifecycle.current.active = false; lifecycle.current.controller.abort(); };
+    const currentLifecycle = lifecycle.current;
+    const controller = new AbortController();
+    currentLifecycle.active = true;
+    currentLifecycle.controller = controller;
+    return () => { currentLifecycle.active = false; controller.abort(); };
   }, []);
 
-  const drain = (): Promise<boolean> => {
+  const drain = useCallback((): Promise<boolean> => {
     if (running.current) return running.current;
     if (!pending.current) return Promise.resolve(true);
     const task = (async () => {
@@ -78,14 +80,14 @@ export const useOnboardingDraft = (userId: string, profile: ProfileState, step: 
     running.current = task;
     void task.finally(() => { if (running.current === task) running.current = null; });
     return task;
-  };
-  const enqueue = (answers: Partial<OnboardingDraftAnswers>, nextStep = stepRef.current) => {
+  }, [scope, userId]);
+  const enqueue = useCallback((answers: Partial<OnboardingDraftAnswers>, nextStep = stepRef.current) => {
     if (paused.current || profileRef.current.assistant.onboarding.completedAt || !onboardingDraftSteps.includes(nextStep)) return;
     revision.current += 1;
     dirty.current = true;
     pending.current = { answers: { ...pending.current?.answers, ...normalizeOnboardingDraftAnswers(answers) }, step: nextStep, revision: revision.current };
     void drain();
-  };
+  }, [drain]);
   const enqueueRef = useRef(enqueue);
   const previousStep = useRef(step);
   useLayoutEffect(() => { enqueueRef.current = enqueue; }, [enqueue]);
