@@ -8,19 +8,22 @@ import { createDefaultWomenHealthState } from "@domain/profile/womenHealth";
 import { LanguageProvider } from "@shared/language";
 import { AppThemeProvider } from "@shared/theme/AppThemeProvider";
 import Layout from "./AppLayout";
+import { appEntryDestinations, createAppEntryHref, getPendingAppDestinationPath, rememberAppDestination } from "@features/auth/authDestination";
+import { PENDING_APP_DESTINATION_KEY, removeClientStorageItem } from "@shared/lib/clientPersistence";
 
 const DASHBOARD_PATH = "/dashboard";
+const ONBOARDING_CHOICE_PATH = "/onboarding/choice";
 const DIALOG_SELECTOR = '[role="dialog"]';
 const MOBILE_NAVIGATION_SELECTOR = "[data-mobile-navigation]";
 const MOBILE_MENU_TRIGGER_SELECTOR = '[data-mobile-navigation-actions] button[aria-haspopup="dialog"]';
 const ARIA_EXPANDED_ATTRIBUTE = "aria-expanded";
 const CURRENT_ROUTE_SELECTOR = "[data-current-route]";
 
-const fixture = vi.hoisted(() => ({ tablet: false, desktop: false, mediaListeners: new Set<() => void>(), user: { id: "shell-user", name: "QA", role: "USER", gender: "male" } }));
+const fixture = vi.hoisted(() => ({ completedAt: "", tablet: false, desktop: false, mediaListeners: new Set<() => void>(), user: { id: "shell-user", name: "QA", role: "USER", gender: "male" } }));
 vi.mock("react-redux", () => ({
   useDispatch: () => vi.fn(),
   useSelector: (selector: (state: RootState) => unknown) => selector({
-    auth: { user: fixture.user }, profile: { womenHealth: createDefaultWomenHealthState(), partnerSharing: { links: [] } },
+    auth: { user: fixture.user }, profile: { assistant: { onboarding: { completedAt: fixture.completedAt } }, womenHealth: createDefaultWomenHealthState(), partnerSharing: { links: [] } },
   } as unknown as RootState),
 }));
 vi.mock("@app/store", () => ({ resetAppState: () => ({ type: "app/reset" }) }));
@@ -49,6 +52,8 @@ beforeEach(() => {
 });
 afterEach(async () => {
   await act(async () => root.unmount()); container.remove();
+  fixture.completedAt = "";
+  removeClientStorageItem(PENDING_APP_DESTINATION_KEY);
   fixture.tablet = false; fixture.desktop = false; fixture.mediaListeners.clear(); vi.restoreAllMocks(); vi.unstubAllGlobals();
 });
 const Screen = () => {
@@ -72,6 +77,40 @@ const closeWithEscape = async () => {
 };
 
 describe("application navigation interactions", () => {
+  it("opens and scrolls a section after the lazy landing has mounted", async () => {
+    const scroll = vi.fn();
+    const previous = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "scrollIntoView");
+    Object.defineProperty(HTMLElement.prototype, "scrollIntoView", { configurable: true, value: scroll });
+    try {
+      let finishLoading!: (value: { default: () => ReactNode }) => void;
+      const DeferredLanding = lazy(() => new Promise<{ default: () => ReactNode }>(resolve => { finishLoading = resolve; }));
+      await render("/#nutrition", <DeferredLanding />);
+      expect(document.querySelector("#nutrition")).toBeNull();
+      await act(async () => finishLoading({ default: () => <section id="nutrition"><details><summary>Food</summary><p>Food entry</p></details></section> }));
+      expect(element<HTMLDetailsElement>("#nutrition details").open).toBe(true);
+      expect(scroll).toHaveBeenCalledWith({ block: "start" });
+    } finally {
+      if (previous) Object.defineProperty(HTMLElement.prototype, "scrollIntoView", previous);
+      else Reflect.deleteProperty(HTMLElement.prototype, "scrollIntoView");
+    }
+  });
+  it("captures a copied entry link without requiring its original click handler", async () => {
+    await render(createAppEntryHref(appEntryDestinations.barcode));
+    expect(getPendingAppDestinationPath()).toBe(appEntryDestinations.barcode);
+  });
+  it("resumes the selected capture mode after confirmed onboarding", async () => {
+    fixture.completedAt = "2026-12-10T12:00:00Z";
+    rememberAppDestination(appEntryDestinations.photo);
+    await render();
+    expect(element(CURRENT_ROUTE_SELECTOR).textContent).toBe(appEntryDestinations.photo);
+    expect(getPendingAppDestinationPath()).toBeNull();
+  });
+  it("does not consume an entry selection during unfinished onboarding", async () => {
+    rememberAppDestination(appEntryDestinations.learning);
+    await render(ONBOARDING_CHOICE_PATH);
+    expect(element(CURRENT_ROUTE_SELECTOR).textContent).toBe(ONBOARDING_CHOICE_PATH);
+    expect(getPendingAppDestinationPath()).toBe(appEntryDestinations.learning);
+  });
   it("keeps the questionnaire owner mounted between steps but releases it on exit", async () => {
     const mounted = vi.fn(), released = vi.fn();
     const Questionnaire = () => {
@@ -132,7 +171,7 @@ describe("application navigation interactions", () => {
     expect(element('[data-desktop-navigation] a[href="/coach?section=chat"]').getAttribute("aria-current")).toBe("page");
   });
   it("keeps unfinished onboarding free of workspace links", async () => {
-    await render("/onboarding/choice");
+    await render(ONBOARDING_CHOICE_PATH);
     expect(document.querySelector("[data-desktop-navigation]")).toBeNull();
     expect(document.querySelector(MOBILE_NAVIGATION_SELECTOR)).toBeNull();
     expect(document.querySelector('a[href="/profile#security"]')).toBeNull();

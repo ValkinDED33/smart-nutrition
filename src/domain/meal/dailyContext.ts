@@ -44,6 +44,12 @@ interface DailyContextDay {
   fiber: number;
 }
 
+interface DailyContextWaterRecord {
+  date: string;
+  consumedMl: number;
+  targetMl: number;
+}
+
 export interface DailyContext {
   today: DailyContextDay;
   yesterday: DailyContextDay;
@@ -161,6 +167,7 @@ const buildPatterns = ({
   yesterday,
   targets,
   waterProgress,
+  waterHistory,
 }: {
   items: MealEntry[];
   weekDays: DailyContextDay[];
@@ -168,6 +175,7 @@ const buildPatterns = ({
   yesterday: DailyContextDay;
   targets: DailyContext["targets"];
   waterProgress: number;
+  waterHistory: readonly DailyContextWaterRecord[];
 }): DailyContextPatternCode[] => {
   const patterns = new Set<DailyContextPatternCode>();
   const loggedDays = weekDays.filter((day) => day.entries > 0);
@@ -199,6 +207,7 @@ const buildPatterns = ({
 
   if (
     targets.protein > 0 &&
+    today.entries > 0 &&
     today.protein < targets.protein * 0.65 &&
     yesterday.entries > 0 &&
     yesterday.protein < targets.protein * 0.75
@@ -206,7 +215,13 @@ const buildPatterns = ({
     patterns.add("low_protein_repeat");
   }
 
-  if (targets.waterMl > 0 && waterProgress < 55) {
+  const recordedLowWaterDays = new Set(waterHistory.filter((record) =>
+    record.date !== today.dateKey && weekKeys.has(record.date) &&
+    Number.isFinite(record.consumedMl) && record.consumedMl > 0 &&
+    Number.isFinite(record.targetMl) && record.targetMl > 0 &&
+    record.consumedMl < record.targetMl * 0.55
+  ).map((record) => record.date));
+  if (targets.waterMl > 0 && waterProgress < 55 && recordedLowWaterDays.size >= 2) {
     patterns.add("water_low_repeat");
   }
 
@@ -296,6 +311,7 @@ export const buildDailyContext = ({
   waterConsumedMl,
   waterLastLoggedOn,
   waterTargetMl,
+  waterHistory = [],
   now = new Date(),
   fiberTarget = DEFAULT_FIBER_TARGET,
 }: {
@@ -305,6 +321,7 @@ export const buildDailyContext = ({
   waterConsumedMl: number;
   waterLastLoggedOn?: string | null;
   waterTargetMl: number;
+  waterHistory?: readonly DailyContextWaterRecord[];
   now?: Date;
   fiberTarget?: number;
 }): DailyContext => {
@@ -361,6 +378,7 @@ export const buildDailyContext = ({
     yesterday,
     targets,
     waterProgress: progress.water,
+    waterHistory,
   });
   const primaryFocus = derivePrimaryFocus({ today, targets, gaps, progress });
 

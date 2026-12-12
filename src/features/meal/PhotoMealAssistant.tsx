@@ -1,4 +1,4 @@
-import { useMemo, useState, type MouseEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type MouseEvent } from "react";
 import { useDispatch, useSelector } from "react-redux";
 import imageCompression from "browser-image-compression";
 import {
@@ -45,6 +45,7 @@ import { searchProducts } from "../../shared/api/products";
 
 const FLEX_START_ALIGNMENT = "flex-start";
 const PHOTO_BORDER_SOFT_COLOR = "var(--sn-border-soft)";
+const PHOTO_DRAFT_ACTION_ID = "photo-draft-add";
 
 const readFileAsDataUrl = (file: File) =>
   new Promise<string>((resolve, reject) => {
@@ -641,6 +642,9 @@ export const PhotoMealAssistant = ({ mealType }: Props) => {
     text: string;
   } | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const photoRequestRef = useRef(0);
+  const draftSaveRef = useRef<number | null>(null);
+  useEffect(() => () => { photoRequestRef.current += 1; }, []);
   const {
     notice: mealActionNotice,
     runMealAction,
@@ -717,10 +721,14 @@ export const PhotoMealAssistant = ({ mealType }: Props) => {
   const betterPhotoGuidanceVisible = analysis ? shouldShowBetterPhotoGuidance(analysis) : false;
 
   const handleFileChange = async (file: File | null) => {
-    if (!file) {
+    if (!file || isSavingAction(PHOTO_DRAFT_ACTION_ID)) {
       return;
     }
 
+    const requestId = ++photoRequestRef.current;
+    setIsRecognizing(true);
+    setIsResolvingProducts(false);
+    setPreviewUrl(null);
     setError(null);
     clearFeedback();
     setAnalysis(null);
@@ -731,12 +739,13 @@ export const PhotoMealAssistant = ({ mealType }: Props) => {
     try {
       const dataUrl = await readPhotoFileAsDataUrl(file);
 
+      if (requestId !== photoRequestRef.current) return;
       setPreviewUrl(dataUrl);
-      setIsRecognizing(true);
 
       try {
         const remoteAnalysis = await analyzeMealPhoto(dataUrl, mealType, appLanguage);
 
+        if (requestId !== photoRequestRef.current) return;
         if (!remoteAnalysis) {
           throw new Error("PHOTO_ANALYSIS_UNAVAILABLE");
         }
@@ -756,12 +765,14 @@ export const PhotoMealAssistant = ({ mealType }: Props) => {
         setQuantityDrafts({});
         setAnalysisMode("cloud");
       } catch {
+        if (requestId !== photoRequestRef.current) return;
         setAnalysis(createUnavailablePhotoAnalysis(copy));
         setSelectedItemIndexes([]);
         setQuantityDrafts({});
         setAnalysisMode("cloud");
       }
     } catch (readError) {
+      if (requestId !== photoRequestRef.current) return;
       const message =
         readError instanceof Error && readError.message === "UNSUPPORTED_PHOTO_TYPE"
           ? copy.invalidType
@@ -771,11 +782,15 @@ export const PhotoMealAssistant = ({ mealType }: Props) => {
 
       setError(message);
     } finally {
-      setIsRecognizing(false);
+      if (requestId === photoRequestRef.current) setIsRecognizing(false);
     }
   };
 
   const handleRemovePhoto = () => {
+    if (isSavingAction(PHOTO_DRAFT_ACTION_ID)) return;
+    photoRequestRef.current += 1;
+    setIsRecognizing(false);
+    setIsResolvingProducts(false);
     setPreviewUrl(null);
     setAnalysis(null);
     setAnalysisMode(null);
@@ -942,7 +957,8 @@ export const PhotoMealAssistant = ({ mealType }: Props) => {
   };
 
   const handleAddDraft = async () => {
-    if (!analysis) {
+    const requestId = photoRequestRef.current;
+    if (!analysis || draftSaveRef.current === requestId || isSavingAction(PHOTO_DRAFT_ACTION_ID)) {
       return;
     }
 
@@ -960,32 +976,41 @@ export const PhotoMealAssistant = ({ mealType }: Props) => {
       return;
     }
 
-    setError(null);
-    setProductResolutionNotice(null);
-    setIsResolvingProducts(true);
-    const matchedProducts = await resolveConfirmedPhotoProducts(selectedItems);
-    const matchedCount = matchedProducts.filter(Boolean).length;
-    setIsResolvingProducts(false);
-    setProductResolutionNotice(
-      matchedCount === selectedItems.length
-        ? { severity: "success", text: copy.productLookupMatched }
-        : { severity: matchedCount > 0 ? "warning" : "info", text: copy.productLookupPartial }
-    );
-    const resolvedEntries = createConfirmedPhotoEntries(
-      {
-        ...analysis,
-        items: selectedItems,
-      },
-      mealType,
-      previewUrl,
-      matchedProducts
-    );
+    draftSaveRef.current = requestId;
+    try {
+      setError(null);
+      setProductResolutionNotice(null);
+      setIsResolvingProducts(true);
+      const matchedProducts = await resolveConfirmedPhotoProducts(selectedItems);
+      if (requestId !== photoRequestRef.current) return;
+      const matchedCount = matchedProducts.filter(Boolean).length;
+      setIsResolvingProducts(false);
+      const resolvedEntries = createConfirmedPhotoEntries(
+        {
+          ...analysis,
+          items: selectedItems,
+        },
+        mealType,
+        previewUrl,
+        matchedProducts
+      );
 
-    await runMealAction({
-      actionId: "photo-draft-add",
-      kind: "add",
-      action: () => addMealEntriesToCloud(dispatch, meal, resolvedEntries),
-    });
+      const saved = await runMealAction({
+        actionId: PHOTO_DRAFT_ACTION_ID,
+        kind: "add",
+        action: () => addMealEntriesToCloud(dispatch, meal, resolvedEntries),
+      });
+      if (saved && requestId === photoRequestRef.current) {
+        setProductResolutionNotice(
+          matchedCount === selectedItems.length
+            ? { severity: "success", text: copy.productLookupMatched }
+            : { severity: matchedCount > 0 ? "warning" : "info", text: copy.productLookupPartial }
+        );
+      }
+    } finally {
+      if (draftSaveRef.current === requestId) draftSaveRef.current = null;
+      if (requestId === photoRequestRef.current) setIsResolvingProducts(false);
+    }
   };
 
   return (
@@ -1037,6 +1062,7 @@ export const PhotoMealAssistant = ({ mealType }: Props) => {
         <Stack direction={{ xs: "column", md: "row" }} spacing={1.2} alignItems={FLEX_START_ALIGNMENT}>
           <Button
             component="label"
+            disabled={isSavingAction(PHOTO_DRAFT_ACTION_ID)}
             variant={betterPhotoGuidanceVisible ? "contained" : "outlined"}
             sx={{ textTransform: "none", fontWeight: 700, borderRadius: 999 }}
           >
@@ -1046,6 +1072,7 @@ export const PhotoMealAssistant = ({ mealType }: Props) => {
               accept="image/jpeg,image/png,image/webp"
               capture="environment"
               type="file"
+              disabled={isSavingAction(PHOTO_DRAFT_ACTION_ID)}
               onChange={(event) => {
                 void handleFileChange(event.target.files?.[0] ?? null);
                 event.target.value = "";
@@ -1056,6 +1083,7 @@ export const PhotoMealAssistant = ({ mealType }: Props) => {
             <Button
               variant="text"
               onClick={handleRemovePhoto}
+              disabled={isSavingAction(PHOTO_DRAFT_ACTION_ID)}
               sx={{ textTransform: "none", fontWeight: 700 }}
             >
               {copy.removePhoto}
@@ -1446,7 +1474,7 @@ export const PhotoMealAssistant = ({ mealType }: Props) => {
                 disabled={
                   analysis.items.length === 0 ||
                   isResolvingProducts ||
-                  isSavingAction("photo-draft-add")
+                  isSavingAction(PHOTO_DRAFT_ACTION_ID)
                 }
                 sx={photoMealSaveButtonSx}
               >

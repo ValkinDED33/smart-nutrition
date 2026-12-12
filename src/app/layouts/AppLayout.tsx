@@ -47,6 +47,7 @@ import ProfileLanguageAgent from "@widgets/ProfileLanguageAgent";
 import { shouldHideAssistantLayer } from "@widgets/globalAssistantLayerModel";
 import { setProfileLanguage } from "@features/profile/model/store";
 import { getProfileCloudActionCopy } from "@features/profile/profileCloudActionCopy";
+import { rememberAppDestination, takeAppDestinationAfterOnboarding } from "@features/auth/authDestination";
 import { useProfileCloudAction } from "@features/profile/useProfileCloudAction";
 import { useAppColorMode } from "@shared/theme/colorMode";
 import type { AppLanguage } from "@shared/types/i18n";
@@ -137,6 +138,7 @@ const Layout = () => {
   const user = useSelector((state: RootState) => state.auth.user);
   const womenHealth = useSelector((state: RootState) => state.profile.womenHealth);
   const partnerSharing = useSelector((state: RootState) => state.profile.partnerSharing);
+  const onboardingCompleted = useSelector((state: RootState) => Boolean(state.profile.assistant.onboarding.completedAt));
   const { appLanguage, languageLabels, setLanguage, t } = useLanguage();
   const { isDarkMode, mode, toggleMode } = useAppColorMode();
   const logoutLabel = t("nav.logout");
@@ -156,8 +158,37 @@ const Layout = () => {
   const setMoreOpen = (open: boolean) => setNavigationMenu({ open, routeKey: location.key, mode: navigationMode });
 
   useEffect(() => {
+    if (location.pathname !== "/login" && location.pathname !== "/register") return;
+    const destination = new URLSearchParams(location.search).get("continue");
+    if (destination) rememberAppDestination(destination);
+  }, [location.pathname, location.search]);
+
+  useEffect(() => {
+    if (!user || location.pathname !== "/dashboard") return;
+    const destination = takeAppDestinationAfterOnboarding(onboardingCompleted);
+    if (destination && destination !== location.pathname) navigate(destination, { replace: true });
+  }, [location.pathname, navigate, onboardingCompleted, user]);
+
+  useEffect(() => {
     if (!location.hash) {
       window.scrollTo({ top: 0, left: 0, behavior: "instant" });
+    } else if (location.pathname === "/") {
+      const id = location.hash.slice(1);
+      if (!["ai-overview", "features", "nutrition", "reminders", "community", "progress", "about", "ai-discovery"].includes(id)) return;
+      const scrollToSection = () => {
+        const target = document.getElementById(id);
+        if (!target) return false;
+        const details = target.querySelector("details");
+        if (details) details.open = true;
+        target.scrollIntoView({ block: "start" });
+        return true;
+      };
+      if (scrollToSection()) return;
+      const observer = new MutationObserver(() => {
+        if (scrollToSection()) observer.disconnect();
+      });
+      observer.observe(document.body, { childList: true, subtree: true });
+      return () => observer.disconnect();
     }
   }, [location.pathname, location.hash]);
 

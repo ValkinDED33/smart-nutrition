@@ -1,10 +1,11 @@
 import { createAsyncThunk, createSlice, type PayloadAction } from "@reduxjs/toolkit";
 import type { CompanionState } from "../../companion";
-import type { AppSnapshotMeta } from "../../shared/types/appSnapshot";
+import type { AppSnapshot, AppSnapshotMeta } from "../../shared/types/appSnapshot";
 import type { User } from "@domain/user/types";
 import {
   AuthApiError,
   getAuthRuntimeInfo,
+  createRemoteProfileSaveScope,
   pullRemoteAppSnapshot,
   restoreSession,
   syncRemoteFridgeState,
@@ -320,14 +321,46 @@ export const retryCloudSync = createAsyncThunk<
   };
 });
 
+type SnapshotPullOptions = {
+  discardQueuedChanges?: boolean;
+  preserveLocalChanges?: boolean;
+  expectedUserId?: string;
+  requiredSlices?: Array<"profile" | "meal" | "water">;
+};
+
+const hasRequiredSnapshotSlice = (snapshot: AppSnapshot, slice: NonNullable<SnapshotPullOptions["requiredSlices"]>[number]) => {
+  const value = slice === "profile" ? snapshot.profile : slice === "meal" ? snapshot.meal : snapshot.water;
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+};
+
 export const pullLatestCloudSnapshot = createAsyncThunk<
   { syncedAt: string; syncOutbox: SyncOutboxMeta; cloudMeta: AppSnapshotMeta | null },
-  { discardQueuedChanges?: boolean } | void,
+  SnapshotPullOptions | void,
   { state: AuthRootState; rejectValue: string }
 >(
   "auth/pullLatestCloudSnapshot",
-  async (payload, { dispatch, rejectWithValue }) => {
-    const snapshot = await pullRemoteAppSnapshot({ force: true });
+  async (payload, { dispatch, getState, rejectWithValue, signal }) => {
+    const baseline = getState();
+    const protectedRead = payload?.preserveLocalChanges === true;
+    const ownerId = payload?.expectedUserId ?? baseline.auth.user?.id;
+    const scope = protectedRead && ownerId
+      ? createRemoteProfileSaveScope(ownerId, signal, () => getState().auth.user?.id === ownerId && getState().auth.isAuthenticated)
+      : undefined;
+    const snapshot = await pullRemoteAppSnapshot({ force: true, ...(scope ? { scope, cacheResult: false } : {}) });
+
+    if (protectedRead) {
+      try { scope?.assertCurrent(); } catch { return rejectWithValue(SYNC_PULL_FAILED_MESSAGE); }
+      const current = getState();
+      // Reconcile only an unchanged store; a late read must never overwrite a newer write.
+      if (!scope || !snapshot || current.auth.syncStatus === "syncing" ||
+        current.auth.syncOutbox.pendingChanges > 0 || getSyncOutboxMeta().pendingChanges > 0 ||
+        current.profile !== baseline.profile || current.meal !== baseline.meal || current.water !== baseline.water ||
+        current.fridge !== baseline.fridge || current.community !== baseline.community || current.companion !== baseline.companion ||
+        current.auth.cloudMeta !== baseline.auth.cloudMeta ||
+        payload?.requiredSlices?.some((slice) => !hasRequiredSnapshotSlice(snapshot, slice))) {
+        return rejectWithValue(SYNC_PULL_FAILED_MESSAGE);
+      }
+    }
 
     if (!snapshot) {
       return rejectWithValue("Could not pull the latest cloud snapshot.");
@@ -347,13 +380,17 @@ export const pullLatestCloudSnapshot = createAsyncThunk<
     };
   },
   {
-    condition: (_, { getState }) => {
+    condition: (payload, { getState }) => {
       const state = getState() as AuthRootState;
 
       return (
         state.auth.isAuthenticated &&
         state.auth.syncMode === REMOTE_CLOUD_SYNC_MODE &&
-        state.auth.syncStatus !== "syncing"
+        state.auth.syncStatus !== "syncing" &&
+        (!payload?.preserveLocalChanges || (
+          !payload.discardQueuedChanges && state.auth.user?.id === payload.expectedUserId &&
+          state.auth.syncOutbox.pendingChanges === 0 && getSyncOutboxMeta().pendingChanges === 0
+        ))
       );
     },
   }
@@ -537,7 +574,8 @@ const authSlice = createSlice({
         state.syncError =
           sanitizeSyncErrorMessage(action.payload) ?? SYNC_SAVE_FAILED_MESSAGE;
       })
-      .addCase(pullLatestCloudSnapshot.pending, (state) => {
+      .addCase(pullLatestCloudSnapshot.pending, (state, action) => {
+        if (action.meta.arg?.preserveLocalChanges) return;
         if (!state.isAuthenticated || state.syncMode !== REMOTE_CLOUD_SYNC_MODE) {
           return;
         }
@@ -546,6 +584,7 @@ const authSlice = createSlice({
         state.syncError = null;
       })
       .addCase(pullLatestCloudSnapshot.fulfilled, (state, action) => {
+        if (action.meta.arg?.preserveLocalChanges && state.user?.id !== action.meta.arg.expectedUserId) return;
         if (!state.isAuthenticated || state.syncMode !== REMOTE_CLOUD_SYNC_MODE) {
           return;
         }
@@ -557,6 +596,7 @@ const authSlice = createSlice({
         state.cloudMeta = action.payload.cloudMeta;
       })
       .addCase(pullLatestCloudSnapshot.rejected, (state, action) => {
+        if (action.meta.arg?.preserveLocalChanges) return;
         if (!state.isAuthenticated || state.syncMode !== REMOTE_CLOUD_SYNC_MODE) {
           return;
         }

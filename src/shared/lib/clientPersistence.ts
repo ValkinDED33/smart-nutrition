@@ -4,6 +4,7 @@ const LEGACY_KEY_PREFIXES = [
 ];
 const LEGACY_DB_NAME = "smart-nutrition-client";
 export const PENDING_PARTNER_INVITE_KEY = "smart-nutrition.pending-partner-invite";
+export const PENDING_APP_DESTINATION_KEY = "smart-nutrition.pending-app-destination";
 const DURABLE_PREFERENCE_KEYS = new Set([
   "smart-nutrition.language",
   "smart-nutrition.color-mode",
@@ -11,6 +12,7 @@ const DURABLE_PREFERENCE_KEYS = new Set([
   "smart-nutrition.remote-device-id",
   "smart-nutrition.notification-delivery",
   PENDING_PARTNER_INVITE_KEY,
+  PENDING_APP_DESTINATION_KEY,
 ]);
 
 const memoryStore = new Map<string, string>();

@@ -83,6 +83,7 @@ export const OnboardingMotivationPage = ({
           <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
             <Button
               variant={allMotivationStylesSelected ? "contained" : "outlined"}
+              aria-pressed={allMotivationStylesSelected}
               onClick={() => updateSelectedMotivationStyles(motivationOptions)}
               sx={{ borderRadius: 999, textTransform: "none", fontWeight: 800 }}
             >
@@ -101,6 +102,7 @@ export const OnboardingMotivationPage = ({
             {motivationOptions.map((motivationStyle) => (
               <Button
                 key={motivationStyle}
+                aria-pressed={selectedMotivationStyles.includes(motivationStyle)}
                 variant={
                   selectedMotivationStyles.includes(motivationStyle)
                     ? "contained"

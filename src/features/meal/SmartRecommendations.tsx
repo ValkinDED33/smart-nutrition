@@ -1,4 +1,5 @@
 import { useEffect, useMemo } from "react";
+import { useCurrentDate } from "@shared/lib/useCurrentDate";
 import { Link } from "react-router-dom";
 import { ArrowUpRight, BookOpen } from "lucide-react";
 import { useDispatch, useSelector } from "react-redux";
@@ -360,6 +361,7 @@ const groupRecommendationProducts = (
 };
 
 export const SmartRecommendations = () => {
+  const now = useCurrentDate();
   const dispatch = useDispatch<AppDispatch>();
   const user = useSelector((state: RootState) => state.auth.user);
   const meal = useSelector((state: RootState) => state.meal);
@@ -424,6 +426,8 @@ export const SmartRecommendations = () => {
         waterConsumedMl: water.consumedMl,
         waterLastLoggedOn: water.lastLoggedOn,
         waterTargetMl: water.dailyWaterGoal,
+        waterHistory: water.history,
+        now,
       }),
     [
       items,
@@ -432,11 +436,13 @@ export const SmartRecommendations = () => {
       water.consumedMl,
       water.lastLoggedOn,
       water.dailyWaterGoal,
+      water.history,
+      now,
     ],
   );
-  const todayKey = getLocalDateKey(new Date());
+  const todayKey = getLocalDateKey(now);
   const todayTotals = dailyContext.today;
-  const personalization = buildAssistantPersonalizationPlan(profile.assistant.onboarding, appLanguage, { context: dailyContext });
+  const personalization = buildAssistantPersonalizationPlan(profile.assistant.onboarding, appLanguage, { context: dailyContext, now });
   const nextStep = personalization.nextStep;
   useEffect(() => { trackRuntimeEvent("feature_opened", { feature: "recommendations" }); }, []);
   const saveRecommendation = async (kind: "recipe" | "product", action: () => Promise<unknown>) => {
@@ -501,7 +507,7 @@ export const SmartRecommendations = () => {
     const fiberTarget = 25;
     const dailyCalories = profile.dailyCalories;
     const weekKeys = Array.from({ length: 7 }, (_, index) =>
-      getLocalDateKey(addDays(new Date(), -index)),
+      getLocalDateKey(addDays(now, -index)),
     );
     const weekCalories = dailyContext.week.averageCalories;
     const preferredProteinProducts = proteinProducts;
@@ -715,6 +721,7 @@ export const SmartRecommendations = () => {
     profile.goal,
     proteinProducts,
     todayKey,
+    now,
     todayTotals.calories,
     todayTotals.fiber,
     todayTotals.protein,

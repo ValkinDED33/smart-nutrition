@@ -314,6 +314,7 @@ export const OnboardingFinishPage = ({ state, draftControl }: OnboardingStepProp
       );
       clearPreAuthOnboardingDraft();
       completeOnboarding();
+      navigate(nextPath, { replace: true });
       let companionRewardPayload = {};
 
       try {
@@ -344,7 +345,6 @@ export const OnboardingFinishPage = ({ state, draftControl }: OnboardingStepProp
         hasSupportNote: Boolean(state.supportNote.trim()),
         ...companionRewardPayload,
       });
-      navigate(nextPath, { replace: true });
     } catch (caughtError) {
       draftControl?.completionFailed();
       preserveDraft();

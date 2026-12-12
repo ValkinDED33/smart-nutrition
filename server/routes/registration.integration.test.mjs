@@ -128,6 +128,31 @@ describe("registration through canonical HTTP routes and isolated SQLite", () =>
     expect((await request("register", registration)).response.status).toBe(201);
   });
 
+  it("rotates a verified refresh session and revokes it on logout before a fresh login", async () => {
+    await request("register", registration);
+    const verified = await request("verify-registration", { token: capturedToken() });
+    const refreshCookie = verified.response.headers.getSetCookie()
+      .find((cookie) => cookie.startsWith("smart-nutrition-refresh="))?.split(";")[0];
+    expect(refreshCookie).toBeTruthy();
+    const renewed = await request("refresh", {}, refreshCookie);
+    expect(renewed.response.status).toBe(200);
+    expect(renewed.data.user.id).toBe(verified.data.user.id);
+    expect(renewed.data.snapshot.profile.assistant.onboarding.completedAt).toBeNull();
+    const renewedRefreshCookie = renewed.response.headers.getSetCookie()
+      .find((cookie) => cookie.startsWith("smart-nutrition-refresh="))?.split(";")[0];
+    expect(renewedRefreshCookie).toBeTruthy();
+    expect(renewedRefreshCookie).not.toBe(refreshCookie);
+    expect((await request("refresh", {}, refreshCookie)).response.status).toBe(401);
+    const loggedOut = await request("logout", {}, renewedRefreshCookie);
+    expect(loggedOut.response.status).toBe(204);
+    expect(loggedOut.response.headers.getSetCookie()).toHaveLength(2);
+    expect((await request("refresh", {}, renewedRefreshCookie)).response.status).toBe(401);
+    const signedIn = await request("login", registration);
+    expect(signedIn.response.status).toBe(200);
+    expect(signedIn.data.user.id).toBe(verified.data.user.id);
+    expect(signedIn.data.snapshot.profile.assistant.onboarding.completedAt).toBeNull();
+  });
+
   it("rejects invalid inputs without sending mail or creating sessions", async () => {
     expect((await request("register", { ...registration, email: "invalid" })).response.status).toBe(400);
     expect((await request("register", { ...registration, password: "weak" })).data.code).toBe("WEAK_PASSWORD");

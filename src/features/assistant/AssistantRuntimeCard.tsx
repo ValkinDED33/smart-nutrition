@@ -1,6 +1,6 @@
-import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import { ArrowUp, Info, Trash2 } from "lucide-react";
-import { useSelector } from "react-redux";
+import { useDispatch, useSelector, useStore } from "react-redux";
 import { useNavigate } from "react-router-dom";
 import { AnimatePresence, motion } from "framer-motion";
 import ReactMarkdown from "react-markdown";
@@ -24,7 +24,8 @@ import {
   Typography,
   Tooltip,
 } from "@mui/material";
-import type { RootState } from "../../app/store";
+import type { AppDispatch, RootState } from "../../app/store";
+import { pullLatestCloudSnapshot } from "../auth/authSlice";
 import {
   askAssistantRuntimeQuestion,
   buildGuidedAssistantReply,
@@ -33,15 +34,11 @@ import {
   createAssistantRuntimeContext,
   getAssistantHonestyNote,
   loadAssistantConversationHistory,
-  saveAssistantConversationHistory,
   getAssistantModeLabel,
 } from "@assistant/engine/assistantRuntime";
 import { useLanguage } from "../../shared/language";
-import {
-  selectMealItems,
-  selectTodayMealItems,
-  selectTodayMealTotalNutrients,
-} from "../meal/selectors";
+import { selectMealItems } from "../meal/selectors";
+import { useCurrentDate } from "@shared/lib/useCurrentDate";
 import { generateNutritionCoachAnalysis } from "@domain/meal/nutritionCoach";
 import { buildDailyContext } from "@domain/meal/dailyContext";
 import { selectDailyMacroTargets } from "../profile/selectors";
@@ -65,6 +62,7 @@ import { AssistantAvatar } from "../../shared/components/AssistantAvatar";
 const REMOTE_CLOUD_MODE = "remote-cloud";
 const ASSISTANT_START_ALIGN = "flex-start";
 const ASSISTANT_STRETCH_ALIGN = "stretch";
+const EMPTY_MESSAGES: AssistantConversationMessage[] = [];
 
 const createId = (prefix: string) =>
   globalThis.crypto?.randomUUID?.() ??
@@ -148,6 +146,11 @@ const cardCopy = {
     ask: "Запитати",
     thinking: "Думаю...",
     loadingHistory: "Підтягуємо попередній діалог...",
+    historyError: "Не вдалося завантажити розмову. Повторіть завантаження перед новим повідомленням.",
+    retryHistory: "Повторити",
+    refreshingData: "Оновлюємо дані...",
+    refreshError: "Дію підтверджено, але дані на екрані не оновилися. Оновіть дані, не повторюйте команду.",
+    retryData: "Оновити дані",
     resetConversation: "Очистити розмову",
     quickTitle: "Швидкі питання",
     followUpTitle: "Що ще можна уточнити",
@@ -161,7 +164,7 @@ const cardCopy = {
       motivation_focus: "Що з мотивацією?",
     } satisfies Record<AssistantQuickQuestionId, string>,
     empty: "Напишіть помічнику або оберіть швидку дію. Він працює з вашим денним контекстом, а не з випадковими шаблонами.",
-    error: "Не вдалося отримати відповідь. Спробуйте ще раз за секунду.",
+    resetError: "Не вдалося підтвердити очищення розмови. Спробуйте ще раз.",
     localFallback:
       "Живий діалог тимчасово обмежений, тому я відповів за поточними даними дня.",
   },
@@ -178,6 +181,11 @@ const cardCopy = {
     ask: "Zapytaj",
     thinking: "Myślę...",
     loadingHistory: "Wczytuję wcześniejszą rozmowę...",
+    historyError: "Nie udało się wczytać rozmowy. Spróbuj ponownie przed wysłaniem nowej wiadomości.",
+    retryHistory: "Ponów",
+    refreshingData: "Odświeżam dane...",
+    refreshError: "Działanie zostało potwierdzone, ale dane na ekranie nie zostały odświeżone. Odśwież dane, nie powtarzaj polecenia.",
+    retryData: "Odśwież dane",
     resetConversation: "Wyczyść rozmowę",
     quickTitle: "Szybkie pytania",
     followUpTitle: "Co warto dopytać dalej",
@@ -191,7 +199,7 @@ const cardCopy = {
       motivation_focus: "Co z motywacją?",
     } satisfies Record<AssistantQuickQuestionId, string>,
     empty: "Napisz do asystenta albo wybierz szybką akcję. On pracuje z kontekstem dnia, nie z losowymi szablonami.",
-    error: "Nie udało się pobrać odpowiedzi. Spróbuj jeszcze raz za chwilę.",
+    resetError: "Nie udało się potwierdzić wyczyszczenia rozmowy. Spróbuj ponownie.",
     localFallback:
       "Żywy dialog jest chwilowo ograniczony, więc odpowiedziałem na podstawie dzisiejszych danych.",
   },
@@ -208,6 +216,11 @@ const cardCopy = {
     ask: "Ask",
     thinking: "Thinking...",
     loadingHistory: "Loading previous conversation...",
+    historyError: "Could not load the conversation. Retry loading it before sending a new message.",
+    retryHistory: "Retry",
+    refreshingData: "Refreshing data...",
+    refreshError: "The action is confirmed, but the screen data could not refresh. Refresh data, do not repeat the command.",
+    retryData: "Refresh data",
     resetConversation: "Clear conversation",
     quickTitle: "Quick questions",
     followUpTitle: "What else to ask",
@@ -221,7 +234,7 @@ const cardCopy = {
       motivation_focus: "What about motivation?",
     } satisfies Record<AssistantQuickQuestionId, string>,
     empty: "Message the assistant or choose a quick action. It works from your day context, not random templates.",
-    error: "Could not get an answer. Try again in a moment.",
+    resetError: "Could not confirm clearing the conversation. Try again.",
     localFallback:
       "Live conversation is temporarily limited, so I answered from today's available data.",
   },
@@ -276,6 +289,7 @@ const getNavigationTarget = (
     )?.receipt?.targetRoute ??
     actions?.find(
       (action) =>
+        !action.receipt &&
         action.ok &&
         action.resultType === "navigation_handoff" &&
         typeof action.targetRoute === "string"
@@ -287,21 +301,46 @@ const getNavigationTarget = (
     : null;
 };
 
+type SnapshotSlice = "water" | "meal" | "profile";
+
+const getConfirmedSnapshotSlices = (actions: AssistantRuntimeAction[] = []): SnapshotSlice[] => {
+  const slices = new Set<SnapshotSlice>();
+  for (const action of actions) {
+    if (!(action.receipt?.confirmed ?? action.ok)) continue;
+    switch (action.receipt?.resultType ?? action.resultType) {
+      case "water_added": slices.add("water"); break;
+      case "meal_added":
+      case "favorite_saved":
+      case "recipe_created": slices.add("meal"); break;
+      case "weight_logged":
+      case "symptom_logged": slices.add("profile"); break;
+    }
+  }
+  return [...slices];
+};
+
 export const AssistantRuntimeCard = () => {
+  const ownerId = useSelector((state: RootState) => state.auth.user?.id);
+  return ownerId ? <AssistantRuntimeSession key={ownerId} /> : null;
+};
+
+const AssistantRuntimeSession = () => {
+  const dispatch = useDispatch<AppDispatch>();
   const navigate = useNavigate();
+  const reduxStore = useStore<RootState>();
   const user = useSelector((state: RootState) => state.auth.user);
+  const userId = user?.id ?? null;
   const profile = useSelector((state: RootState) => state.profile);
   const water = useSelector((state: RootState) => state.water);
   const items = useSelector(selectMealItems);
-  const todayItems = useSelector(selectTodayMealItems);
-  const todayTotals = useSelector(selectTodayMealTotalNutrients);
+  const now = useCurrentDate();
   const macroTargets = useSelector(selectDailyMacroTargets);
   const { appLanguage } = useLanguage();
   const copy = getCardCopy(appLanguage);
   const activeUserId = useAssistantChatStore((state) => state.activeUserId);
   const currentScreen = useAssistantChatStore((state) => state.currentScreen);
-  const messages = useAssistantChatStore((state) => state.messages);
-  const historyReady = useAssistantChatStore((state) => state.historyReady);
+  const storedMessages = useAssistantChatStore((state) => state.messages);
+  const storedHistoryReady = useAssistantChatStore((state) => state.historyReady);
   const setActiveUserId = useAssistantChatStore((state) => state.setActiveUserId);
   const setMessages = useAssistantChatStore((state) => state.setMessages);
   const setHistoryReady = useAssistantChatStore((state) => state.setHistoryReady);
@@ -314,8 +353,26 @@ export const AssistantRuntimeCard = () => {
   const [error, setError] = useState<string | null>(null);
   const [detailsOpen, setDetailsOpen] = useState(false);
   const [resetOpen, setResetOpen] = useState(false);
+  const [historyLoadState, setHistoryLoadState] = useState<"loading" | "ready" | "failed">("loading");
+  const [historyAttempt, setHistoryAttempt] = useState(0);
+  const [dataRefreshState, setDataRefreshState] = useState<"idle" | "pending" | "failed">("idle");
+  const requiredSlicesRef = useRef<SnapshotSlice[]>([]);
+  const inFlightRef = useRef(false);
+  const mountedRef = useRef(false);
+  const historyReady = activeUserId === userId && storedHistoryReady && historyLoadState === "ready";
+  const actionsReady = historyReady && dataRefreshState === "idle";
+  const messages = historyReady ? storedMessages : EMPTY_MESSAGES;
   const transcriptRef = useRef<HTMLDivElement>(null);
   const followLatestRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
+  }, []);
+  const isCurrentSession = useCallback(() =>
+    mountedRef.current && reduxStore.getState().auth.user?.id === userId &&
+    useAssistantChatStore.getState().activeUserId === userId,
+  [reduxStore, userId]);
 
   useEffect(() => {
     const transcript = transcriptRef.current;
@@ -332,6 +389,7 @@ export const AssistantRuntimeCard = () => {
         weight: user?.weight ?? 0,
         weightHistory: profile.weightHistory,
         waterHistory: water.history,
+        now,
       }),
     [
       items,
@@ -341,6 +399,7 @@ export const AssistantRuntimeCard = () => {
       profile.weightHistory,
       user?.weight,
       water.history,
+      now,
     ]
   );
 
@@ -354,6 +413,8 @@ export const AssistantRuntimeCard = () => {
         waterConsumedMl: water.consumedMl,
         waterLastLoggedOn: water.lastLoggedOn,
         waterTargetMl: water.dailyWaterGoal,
+        waterHistory: water.history,
+        now,
       }),
     [
       items,
@@ -362,6 +423,8 @@ export const AssistantRuntimeCard = () => {
       water.consumedMl,
       water.dailyWaterGoal,
       water.lastLoggedOn,
+      water.history,
+      now,
     ]
   );
 
@@ -378,12 +441,12 @@ export const AssistantRuntimeCard = () => {
         profile,
         water,
         todayTotals: {
-          caloriesConsumed: todayTotals.calories,
-          proteinConsumed: todayTotals.protein,
-          fatConsumed: todayTotals.fat,
-          carbsConsumed: todayTotals.carbs,
+          caloriesConsumed: dailyContext.today.calories,
+          proteinConsumed: dailyContext.today.protein,
+          fatConsumed: dailyContext.today.fat,
+          carbsConsumed: dailyContext.today.carbs,
         },
-        todayMealEntriesCount: todayItems.length,
+        todayMealEntriesCount: dailyContext.today.entries,
         macroTargets,
         coach,
         coachPrimaryInsight,
@@ -399,14 +462,11 @@ export const AssistantRuntimeCard = () => {
       currentScreen.screen,
       macroTargets,
       profile,
-      todayItems.length,
-      todayTotals,
       user,
       water,
     ]
   );
   const getWelcomeMessage = useEffectEvent(() => createWelcomeMessage(context));
-  const userId = user?.id ?? null;
 
   useEffect(() => {
     let active = true;
@@ -418,44 +478,36 @@ export const AssistantRuntimeCard = () => {
       };
     }
 
-    if (activeUserId === userId && historyReady) {
-      return () => {
-        active = false;
-      };
-    }
-
     const welcomeMessage = getWelcomeMessage();
 
     setActiveUserId(userId);
     setHistoryReady(false);
+    setMessages([]);
 
     void loadAssistantConversationHistory(userId)
       .then((history) => {
-        if (!active) {
+        if (!active || !isCurrentSession()) {
           return;
         }
 
         setMessages(history.length > 0 ? history : [welcomeMessage]);
+        setHistoryReady(true);
+        setHistoryLoadState("ready");
       })
       .catch(() => {
-        if (!active) {
+        if (!active || !isCurrentSession()) {
           return;
         }
 
-        setMessages([welcomeMessage]);
-      })
-      .finally(() => {
-        if (active) {
-          setHistoryReady(true);
-        }
+        setHistoryLoadState("failed");
       });
 
     return () => {
       active = false;
     };
   }, [
-    activeUserId,
-    historyReady,
+    historyAttempt,
+    isCurrentSession,
     resetConversationState,
     setActiveUserId,
     setHistoryReady,
@@ -467,16 +519,39 @@ export const AssistantRuntimeCard = () => {
     return null;
   }
 
+  const refreshConfirmedData = async () => {
+    setDataRefreshState("pending");
+    try {
+      await dispatch(pullLatestCloudSnapshot({ expectedUserId: user.id, preserveLocalChanges: true,
+        requiredSlices: requiredSlicesRef.current })).unwrap();
+      if (!isCurrentSession()) return false;
+      requiredSlicesRef.current = [];
+      setDataRefreshState("idle");
+      return true;
+    } catch {
+      if (isCurrentSession()) setDataRefreshState("failed");
+      return false;
+    }
+  };
+
+  const handleRetryData = async () => {
+    if (inFlightRef.current || !isCurrentSession() || requiredSlicesRef.current.length === 0) return;
+    inFlightRef.current = true;
+    try { await refreshConfirmedData(); }
+    finally { inFlightRef.current = false; }
+  };
+
   const handleAsk = async (
     nextQuestion: string,
     quickQuestionId?: AssistantQuickQuestionId
   ) => {
     const trimmedQuestion = nextQuestion.trim();
 
-    if (!trimmedQuestion || loading || !historyReady) {
+    if (!trimmedQuestion || inFlightRef.current || requiredSlicesRef.current.length > 0 || !historyReady || !isCurrentSession()) {
       return;
     }
 
+    inFlightRef.current = true;
     setLoading(true);
     setError(null);
     followLatestRef.current = true;
@@ -488,7 +563,6 @@ export const AssistantRuntimeCard = () => {
     const nextMessages = [...messages, userMessage];
 
     setMessages(nextMessages);
-    void saveAssistantConversationHistory(nextMessages, userId);
     setQuestion("");
 
     try {
@@ -497,6 +571,7 @@ export const AssistantRuntimeCard = () => {
         quickQuestionId: quickQuestionId ?? null,
         context,
       });
+      if (!isCurrentSession()) return;
 
       const assistantMessage: AssistantConversationMessage = {
         id: createId("assistant"),
@@ -510,7 +585,10 @@ export const AssistantRuntimeCard = () => {
       const targetRoute = getNavigationTarget(response.actions);
 
       setMessages(savedMessages);
-      void saveAssistantConversationHistory(savedMessages, userId);
+
+      requiredSlicesRef.current = getConfirmedSnapshotSlices(response.actions);
+      if (requiredSlicesRef.current.length > 0 && !await refreshConfirmedData()) return;
+      if (!isCurrentSession()) return;
 
       if (targetRoute) {
         trackRuntimeEvent("assistant_navigation_handoff", {
@@ -520,6 +598,7 @@ export const AssistantRuntimeCard = () => {
         navigate(targetRoute);
       }
     } catch {
+      if (!isCurrentSession()) return;
       const fallback = buildGuidedAssistantReply({
         question: trimmedQuestion,
         quickQuestionId: quickQuestionId ?? null,
@@ -535,29 +614,33 @@ export const AssistantRuntimeCard = () => {
       const savedMessages = [...nextMessages, assistantMessage];
 
       setMessages(savedMessages);
-      void saveAssistantConversationHistory(savedMessages, userId);
       setError(copy.localFallback);
     } finally {
-      setLoading(false);
+      inFlightRef.current = false;
+      if (isCurrentSession()) setLoading(false);
     }
   };
 
   const handleResetConversation = async () => {
-    if (loading || !historyReady) {
+    if (inFlightRef.current || requiredSlicesRef.current.length > 0 || !historyReady || !isCurrentSession()) {
       return;
     }
 
+    inFlightRef.current = true;
     setLoading(true);
     setError(null);
     setQuestion("");
 
     try {
-      await clearAssistantRuntimeMemory(userId);
+      const cleared = await clearAssistantRuntimeMemory(userId);
+      if (!isCurrentSession()) return;
+      if (cleared !== true) throw new Error("Conversation clear was not confirmed.");
       setMessages([createWelcomeMessage(context)]);
     } catch {
-      setError(copy.error);
+      if (isCurrentSession()) setError(copy.resetError);
     } finally {
-      setLoading(false);
+      inFlightRef.current = false;
+      if (isCurrentSession()) setLoading(false);
     }
   };
 
@@ -601,7 +684,7 @@ export const AssistantRuntimeCard = () => {
                 onClick={() => setDetailsOpen((open) => !open)} sx={{ width: 44, height: 44 }}><Info size={19} /></IconButton>
             </Tooltip>
             <Tooltip title={copy.resetConversation}>
-              <span><IconButton aria-label={copy.resetConversation} disabled={loading || !historyReady}
+              <span><IconButton aria-label={copy.resetConversation} disabled={loading || !actionsReady}
                 onClick={() => setResetOpen(true)} sx={{ width: 44, height: 44 }}><Trash2 size={19} /></IconButton></span>
             </Tooltip>
           </Stack>
@@ -610,7 +693,7 @@ export const AssistantRuntimeCard = () => {
         <Collapse in={detailsOpen}><Alert id="assistant-answer-details" severity="info">{honestyNote}</Alert></Collapse>
 
         <Box ref={transcriptRef} role="log" aria-label={copy.conversation} aria-live="polite" aria-relevant="additions"
-          aria-busy={loading || !historyReady} data-assistant-transcript="true" tabIndex={0}
+          aria-busy={loading || dataRefreshState === "pending" || historyLoadState === "loading"} data-assistant-transcript="true" tabIndex={0}
           onScroll={(event) => {
             const element = event.currentTarget;
             followLatestRef.current = element.scrollHeight - element.scrollTop - element.clientHeight < 48;
@@ -619,7 +702,7 @@ export const AssistantRuntimeCard = () => {
             overflowY: "auto", overscrollBehavior: "contain", scrollbarGutter: "stable", pr: 0.5,
             overflowWrap: "anywhere", "&:focus-visible": { outline: "2px solid var(--sn-accent)", outlineOffset: 2 } }}>
           <Stack spacing={1.2}>
-            {!historyReady ? <Typography color="text.secondary" role="status">{copy.loadingHistory}</Typography> : null}
+            {historyLoadState === "loading" ? <Typography color="text.secondary" role="status">{copy.loadingHistory}</Typography> : null}
             {messages.length === 0 && historyReady ? <Typography color="text.secondary">{copy.empty}</Typography> : null}
             <AnimatePresence initial={false}>
               {messages.map((message) => (
@@ -650,12 +733,22 @@ export const AssistantRuntimeCard = () => {
                 </Paper>
               ))}
             </AnimatePresence>
-            {loading ? <Stack role="status" direction="row" spacing={1} alignItems="center" sx={{ py: 1 }}>
-              <CircularProgress size={16} /><Typography variant="body2" color="text.secondary">{copy.thinking}</Typography>
+            {loading || dataRefreshState === "pending" ? <Stack role="status" direction="row" spacing={1} alignItems="center" sx={{ py: 1 }}>
+              <CircularProgress size={16} /><Typography variant="body2" color="text.secondary">{dataRefreshState === "pending" ? copy.refreshingData : copy.thinking}</Typography>
             </Stack> : null}
           </Stack>
         </Box>
 
+        {historyLoadState === "failed" ? <Alert severity="warning" action={
+          <Button color="inherit" size="small" onClick={() => {
+            setHistoryLoadState("loading");
+            setHistoryAttempt((attempt) => attempt + 1);
+          }} sx={{ minHeight: 44 }}>{copy.retryHistory}</Button>
+        }>{copy.historyError}</Alert> : null}
+        {dataRefreshState === "failed" ? <Alert severity="warning" action={
+          <Button color="inherit" size="small" onClick={() => { void handleRetryData(); }}
+            sx={{ minHeight: 44 }}>{copy.retryData}</Button>
+        }>{copy.refreshError}</Alert> : null}
         {error ? <Alert severity="warning">{error}</Alert> : null}
 
         <Stack component="form" data-assistant-composer="true" direction="row" spacing={1} alignItems="flex-end"
@@ -671,7 +764,7 @@ export const AssistantRuntimeCard = () => {
             multiline minRows={1} maxRows={4} sx={{ minWidth: 0 }}
             />
           <Tooltip title={copy.ask}>
-            <span><IconButton type="submit" aria-label={copy.ask} disabled={!question.trim() || loading || !historyReady}
+            <span><IconButton type="submit" aria-label={copy.ask} disabled={!question.trim() || loading || !actionsReady}
               sx={{ width: 48, height: 48, borderRadius: 1, bgcolor: "var(--sn-primary)", color: "var(--sn-on-primary)",
                 "&:hover": { bgcolor: "var(--sn-primary-strong)" } }}><ArrowUp size={22} /></IconButton></span>
           </Tooltip>
@@ -679,7 +772,7 @@ export const AssistantRuntimeCard = () => {
 
         <Stack direction="row" spacing={0.75} useFlexGap flexWrap="wrap" aria-label={copy.followUpTitle}>
           {followUpQuestionIds.slice(0, 3).map((id) => (
-            <Chip key={id} clickable disabled={loading || !historyReady} variant="outlined"
+            <Chip key={id} clickable disabled={loading || !actionsReady} variant="outlined"
               label={getQuickQuestionLabel(copy, id)} onClick={() => handleFollowUpClick(id)}
               sx={{ minHeight: 44, maxWidth: "100%", "& .MuiChip-label": { whiteSpace: "normal", py: 0.5 } }} />
           ))}
@@ -688,7 +781,7 @@ export const AssistantRuntimeCard = () => {
           "& summary": { cursor: "pointer", minHeight: 44, display: "flex", alignItems: "center", fontWeight: 600 } }}>
           <summary>{copy.quickTitle}</summary>
           <Stack direction="row" spacing={0.75} useFlexGap flexWrap="wrap" sx={{ pt: 0.5 }}>
-            {assistantQuickQuestionIds.map((id) => <Chip key={id} clickable disabled={loading || !historyReady}
+            {assistantQuickQuestionIds.map((id) => <Chip key={id} clickable disabled={loading || !actionsReady}
               label={getQuickQuestionLabel(copy, id)} onClick={() => handleFollowUpClick(id)}
               sx={{ minHeight: 44, maxWidth: "100%", "& .MuiChip-label": { whiteSpace: "normal" } }} />)}
           </Stack>

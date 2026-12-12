@@ -63,11 +63,11 @@ const buildNextStep = (context: DailyContext, friction: AssistantDietFriction, l
   const mealQuery = new URLSearchParams({ section: "add", mode: "search", mealType: context.suggestedMealType });
   let id: AssistantNextStep["id"] = "log_meal", href = `/meals?${mealQuery}`;
   const supported = friction === "emotional_eating" || friction === "social_pressure";
-  if (context.today.entries <= 1) {
+  if (context.primaryFocus === "calories_high") {
+    id = supported ? "support" : "review"; href = supported ? "/coach?section=chat" : "/meals?section=day";
+  } else if (context.today.entries <= 1) {
     if (friction === "chaotic_schedule") { id = "photo_meal"; mealQuery.set("mode", "photo"); href = `/meals?${mealQuery}`; }
     else if (friction === "low_energy" && context.today.entries > 0) { id = "recipe"; href = RECIPE_IDEAS_ROUTE; }
-  } else if (context.primaryFocus === "calories_high") {
-    id = supported ? "support" : "review"; href = supported ? "/coach?section=chat" : "/meals?section=day";
   } else if (context.primaryFocus === "water") {
     id = "water"; href = "/progress?section=water";
   } else if (context.primaryFocus === "protein") {

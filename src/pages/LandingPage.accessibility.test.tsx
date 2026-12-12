@@ -7,8 +7,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AppThemeProvider } from "@shared/theme/AppThemeProvider";
 import { removeClientStorageItem, setClientStorageItem } from "@shared/lib/clientPersistence";
 import LandingPage from "./LandingPage";
+import { getLandingCopy } from "./landing/landingCopy";
+import { appEntryDestinations } from "@features/auth/authDestination";
 
 const ARIA_CURRENT_ATTRIBUTE = "aria-current";
+const ARIA_LABEL_ATTRIBUTE = "aria-label";
+const TOUCH_TARGET_SIZE = "44px";
 
 const language = vi.hoisted(() => ({ appLanguage: "uk" as "uk" | "pl" | "en" }));
 vi.mock("../shared/components/AssistantAvatar", () => ({ AssistantAvatar: () => null }));
@@ -66,12 +70,12 @@ describe("Landing accessibility regression", () => {
     const buttons = indicators();
     for (const button of buttons) {
       expect(button.type).toBe("button"); expect(button.tabIndex).toBe(0);
-      expect(button.getAttribute("aria-label")).toMatch(/^Показати .+/);
-      expect(getComputedStyle(button).width).toBe("44px");
-      expect(getComputedStyle(button).height).toBe("44px");
+      expect(button.getAttribute(ARIA_LABEL_ATTRIBUTE)).toMatch(/^Показати .+/);
+      expect(getComputedStyle(button).width).toBe(TOUCH_TARGET_SIZE);
+      expect(getComputedStyle(button).height).toBe(TOUCH_TARGET_SIZE);
       button.focus(); await act(async () => button.click());
       expect(document.activeElement).toBe(button);
-      expect(getComputedStyle(button).width).toBe("44px");
+      expect(getComputedStyle(button).width).toBe(TOUCH_TARGET_SIZE);
     }
     const css = styles();
     expect(css).toContain("grid-template-columns: repeat(6, 44px)");
@@ -119,14 +123,14 @@ describe("Landing user-facing language", () => {
       expect(container.querySelector(".lucide-star")).toBeNull();
       const observed = new Set<string>();
       for (const button of indicators()) {
-        expect(button.getAttribute("aria-label")?.startsWith(expected.show)).toBe(true);
+        expect(button.getAttribute(ARIA_LABEL_ATTRIBUTE)?.startsWith(expected.show)).toBe(true);
         button.focus();
         await act(async () => button.click());
         expect(document.activeElement).toBe(button);
         expect(button.getAttribute(ARIA_CURRENT_ATTRIBUTE)).toBe("true");
         expect(indicators().filter((item) => item.getAttribute(ARIA_CURRENT_ATTRIBUTE) === "true")).toHaveLength(1);
-        expect(getComputedStyle(button).width).toBe("44px");
-        expect(getComputedStyle(button).height).toBe("44px");
+        expect(getComputedStyle(button).width).toBe(TOUCH_TARGET_SIZE);
+        expect(getComputedStyle(button).height).toBe(TOUCH_TARGET_SIZE);
         expect(container.textContent).not.toMatch(/backend|fallback|cloud-sync/i);
         observed.add(slider().textContent ?? "");
       }
@@ -137,4 +141,51 @@ describe("Landing user-facing language", () => {
       expect(content).toContain(expected.missingData);
     });
   }
+});
+
+describe("connected landing sections", () => {
+  for (const appLanguage of ["uk", "pl", "en"] as const) {
+    it.each(["light", "dark"] as const)(`exposes real destinations and honest examples in ${appLanguage} %s`, async mode => {
+      await render(mode, appLanguage);
+      const copy = getLandingCopy(appLanguage);
+      const navigation = container.querySelector("[data-landing-section-navigation]");
+      expect(navigation?.getAttribute(ARIA_LABEL_ATTRIBUTE)).toBe(copy.journey.navigationAria);
+      const anchors = Array.from(navigation!.querySelectorAll<HTMLAnchorElement>("a"));
+      expect(anchors).toHaveLength(6);
+      for (const anchor of anchors) {
+        const id = anchor.hash.slice(1);
+        expect(container.querySelectorAll(`[id="${id}"]`)).toHaveLength(1);
+        expect(getComputedStyle(anchor).minHeight).toBe(TOUCH_TARGET_SIZE);
+      }
+      const destinations = Array.from(container.querySelectorAll<HTMLAnchorElement>("a[data-landing-destination]"));
+      const paths = destinations.map(link => new URL(link.href).searchParams.get("continue"));
+      for (const target of Object.values(appEntryDestinations)) expect(paths).toContain(target);
+      for (const link of destinations) expect(new URL(link.href).pathname).toBe("/login");
+      expect(container.querySelector("#nutrition")?.textContent).toContain(copy.journey.exampleLabel);
+      expect(container.querySelector("#progress")?.textContent).toContain(copy.journey.exampleLabel);
+      expect(container.querySelector("#progress")?.textContent).toContain(copy.heroStats[0].value);
+      expect(container.querySelector("#progress")?.textContent).toContain(copy.journey.exampleNote);
+      expect(container.querySelector("#community")?.textContent).toContain(copy.journey.learningBody);
+      expect(container.querySelectorAll("#reminders")).toHaveLength(1);
+      expect(container.querySelectorAll(".MuiLinearProgress-root")).toHaveLength(4);
+      expect(styles()).toContain("min-height: 44px");
+      expect(container.textContent).not.toMatch(/плато за вагою|plateau in your weight|plateau wagi/i);
+    });
+  }
+  it("keeps compact details operable and opens their target from section navigation", async () => {
+    await render("light");
+    const details = container.querySelector<HTMLDetailsElement>("#nutrition details")!;
+    const summary = details.querySelector<HTMLElement>("summary")!;
+    expect(details.open).toBe(false);
+    summary.focus();
+    await act(async () => summary.click());
+    expect(details.open).toBe(true);
+    expect(document.activeElement).toBe(summary);
+    await act(async () => indicators()[1]!.click());
+    expect(details.open).toBe(true);
+    await act(async () => summary.click());
+    expect(details.open).toBe(false);
+    await act(async () => container.querySelector<HTMLAnchorElement>('nav a[href="#nutrition"]')!.click());
+    expect(details.open).toBe(true);
+  });
 });

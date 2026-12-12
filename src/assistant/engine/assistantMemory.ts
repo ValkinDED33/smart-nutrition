@@ -35,13 +35,7 @@ export const createAssistantRuntimeMemory = ({
   clearHistory = clearAssistantConversationHistory,
   saveHistory,
 }: Partial<AssistantRuntimeMemoryStore> = {}): AssistantRuntimeMemoryStore => ({
-  loadHistory: async (userId) => {
-    try {
-      return await loadHistory(userId);
-    } catch {
-      return [];
-    }
-  },
+  loadHistory: (userId) => loadHistory(userId),
   saveHistory: async (messages, userId) => {
     if (saveHistory) {
       return saveHistory(messages, userId);

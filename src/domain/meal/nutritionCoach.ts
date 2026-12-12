@@ -57,6 +57,7 @@ type NutritionCoachInput = {
   dietStyle: DietStyle;
   weight: number;
   weightHistory: WeightHistoryPoint[];
+  now?: Date;
   waterHistory?: Array<{
     date: string;
     consumedMl: number;
@@ -72,8 +73,7 @@ type DayStats = {
   entries: number;
 };
 
-const buildCoachWindowKeys = () => {
-  const today = new Date();
+const buildCoachWindowKeys = (today: Date) => {
   return Array.from({ length: COACH_WINDOW_DAYS }, (_, index) =>
     getLocalDateKey(addDays(today, -index))
   );
@@ -243,8 +243,9 @@ export const generateNutritionCoachAnalysis = ({
   weight,
   weightHistory,
   waterHistory = [],
+  now = new Date(),
 }: NutritionCoachInput): NutritionCoachAnalysis => {
-  const dayKeys = buildCoachWindowKeys();
+  const dayKeys = buildCoachWindowKeys(now);
   const dayStats = new Map<string, DayStats>(
     dayKeys.map((dayKey) => [dayKey, createEmptyDayStats()])
   );
@@ -274,7 +275,11 @@ export const generateNutritionCoachAnalysis = ({
   const breakfastSkippedDays = filledDays.filter(
     (stats) => !stats.mealTypes.has("breakfast")
   ).length;
-  const waterWindow = waterHistory.filter((entry) => dayStats.has(entry.date));
+  const waterWindow = waterHistory.filter((entry) =>
+    dayStats.has(entry.date) &&
+    Number.isFinite(entry.consumedMl) && entry.consumedMl > 0 &&
+    Number.isFinite(entry.targetMl) && entry.targetMl > 0
+  );
   const averageWater = calculateAverage(waterWindow.map((entry) => entry.consumedMl));
   const waterTarget = calculateAverage(
     waterWindow.filter((entry) => entry.targetMl > 0).map((entry) => entry.targetMl)

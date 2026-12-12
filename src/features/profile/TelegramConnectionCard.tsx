@@ -54,6 +54,8 @@ export const TelegramConnectionCard = () => {
   const [statusError, setStatusError] = useState(false);
   const [statusRefreshId, setStatusRefreshId] = useState(0);
   const statusGenerationRef = useRef(0);
+  const telegramBusyRef = useRef(false);
+  const pendingWindowRef = useRef<Window | null>(null);
   const [telegramConnectStartedAtMs, setTelegramConnectStartedAtMs] = useState<
     number | null
   >(null);
@@ -75,13 +77,21 @@ export const TelegramConnectionCard = () => {
   }, [hash]);
 
   const refreshTelegramStatus = useCallback(() => {
+    if (telegramBusyRef.current) return;
     statusGenerationRef.current += 1;
     setTelegramLoading(true);
     setStatusError(false);
     setStatusRefreshId((value) => value + 1);
   }, []);
 
+  useEffect(() => () => {
+    statusGenerationRef.current += 1;
+    pendingWindowRef.current?.close();
+    pendingWindowRef.current = null;
+  }, []);
+
   useEffect(() => {
+    if (telegramBusyRef.current) return;
     let cancelled = false;
     const generation = ++statusGenerationRef.current;
 
@@ -189,16 +199,23 @@ export const TelegramConnectionCard = () => {
   ]);
 
   const handleTelegramConnect = async () => {
-    statusGenerationRef.current += 1;
+    if (telegramBusyRef.current) return;
+    telegramBusyRef.current = true;
+    const generation = ++statusGenerationRef.current;
     setTelegramBusy(true);
+    setTelegramLoading(false);
     setNotice(null);
-    const pendingWindow = window.open("about:blank", "_blank");
-    if (pendingWindow) {
-      pendingWindow.opener = null;
-    }
+    let pendingWindow: Window | null = null;
 
     try {
+      pendingWindow = window.open("about:blank", "_blank");
+      pendingWindowRef.current = pendingWindow;
+      if (pendingWindow) pendingWindow.opener = null;
       const status = await createTelegramConnectLink();
+      if (generation !== statusGenerationRef.current) {
+        pendingWindow?.close();
+        return;
+      }
       setTelegramStatus(status);
       setTelegramConnectLink(status);
       setTelegramConnectStartedAtMs(Date.now());
@@ -212,9 +229,15 @@ export const TelegramConnectionCard = () => {
       setNotice({ type: "info", message: copy.telegramConnectPending });
     } catch {
       pendingWindow?.close();
-      setNotice({ type: "error", message: copy.telegramConnectError });
+      if (generation === statusGenerationRef.current) {
+        setNotice({ type: "error", message: copy.telegramConnectError });
+      }
     } finally {
-      setTelegramBusy(false);
+      if (pendingWindowRef.current === pendingWindow) pendingWindowRef.current = null;
+      if (generation === statusGenerationRef.current) {
+        telegramBusyRef.current = false;
+        setTelegramBusy(false);
+      }
     }
   };
 
@@ -223,21 +246,30 @@ export const TelegramConnectionCard = () => {
       return;
     }
 
+    const generation = statusGenerationRef.current;
     try {
       await navigator.clipboard.writeText(telegramConnectLink.url);
-      setNotice({ type: "success", message: copy.telegramCopySuccess });
+      if (generation === statusGenerationRef.current) {
+        setNotice({ type: "success", message: copy.telegramCopySuccess });
+      }
     } catch {
-      setNotice({ type: "error", message: copy.telegramConnectError });
+      if (generation === statusGenerationRef.current) {
+        setNotice({ type: "error", message: copy.telegramConnectError });
+      }
     }
   };
 
   const handleTelegramDisconnect = async () => {
-    statusGenerationRef.current += 1;
+    if (telegramBusyRef.current) return;
+    telegramBusyRef.current = true;
+    const generation = ++statusGenerationRef.current;
     setTelegramBusy(true);
+    setTelegramLoading(false);
     setNotice(null);
 
     try {
       const status = await disconnectTelegram();
+      if (generation !== statusGenerationRef.current) return;
       if (status.connected) {
         throw new Error("Telegram is still connected");
       }
@@ -246,9 +278,14 @@ export const TelegramConnectionCard = () => {
       setTelegramConnectStartedAtMs(null);
       setNotice({ type: "success", message: copy.telegramDisconnectSuccess });
     } catch {
-      setNotice({ type: "error", message: copy.telegramDisconnectError });
+      if (generation === statusGenerationRef.current) {
+        setNotice({ type: "error", message: copy.telegramDisconnectError });
+      }
     } finally {
-      setTelegramBusy(false);
+      if (generation === statusGenerationRef.current) {
+        telegramBusyRef.current = false;
+        setTelegramBusy(false);
+      }
     }
   };
 

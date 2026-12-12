@@ -25,6 +25,18 @@ type WaterSyncAction =
 
 type WaterSyncDispatch = (action: WaterSyncAction) => unknown;
 
+export class WaterStateConflictError extends Error {
+  readonly recovered: boolean;
+
+  constructor(recovered: boolean) {
+    super(recovered
+      ? "Cloud data changed on another device. The latest cloud version has been loaded; please log water again."
+      : "Cloud data changed on another device, but the latest water state could not be loaded.");
+    this.name = "WaterStateConflictError";
+    this.recovered = recovered;
+  }
+}
+
 const getWaterSyncErrorMessage = (result: {
   message?: string;
   code?: string;
@@ -47,10 +59,16 @@ export const saveWaterStateToCloud = async (
 
   if (!result.ok) {
     if (isCloudStateConflict(result)) {
-      await recoverLatestCloudSnapshotAfterConflict(dispatch);
-      throw new Error(
-        "Cloud data changed on another device. The latest cloud version has been loaded; please log water again."
-      );
+      let recovered = false;
+      try {
+        const snapshot = await recoverLatestCloudSnapshotAfterConflict(dispatch);
+        recovered = snapshot.water !== null && snapshot.water !== undefined;
+      } catch {
+        recovered = false;
+      }
+      const conflictError = new WaterStateConflictError(recovered);
+      if (!recovered) dispatch(markSyncError(conflictError.message));
+      throw conflictError;
     }
 
     const message = getWaterSyncErrorMessage(result);

@@ -4,7 +4,19 @@ import { describe, expect, it } from "vitest";
 const readSource = (path: string) => readFile(path, "utf8");
 const AI_COMPANION_PAGE_SOURCE = "src/pages/AiCompanionPage.tsx";
 const HOME_PAGE_SOURCE = "src/pages/HomePage.tsx";
-const LANDING_PAGE_SOURCE = "src/pages/LandingPage.tsx";
+const LANDING_PAGE_SOURCES = [
+  "src/pages/LandingPage.tsx",
+  "src/pages/landing/landingCopy.ts",
+  "src/pages/landing/landingScene.ts",
+  "src/pages/landing/landingRotation.ts",
+  "src/pages/landing/LandingAssistantWorkerAvatar.tsx",
+  "src/pages/landing/LandingHero.tsx",
+  "src/pages/landing/CompanionExperienceScene.tsx",
+  "src/pages/landing/CompanionCapabilitySlider.tsx",
+  "src/pages/landing/AIDiscoveryAccordion.tsx",
+  "src/pages/landing/LandingExtendedSections.tsx",
+  "src/pages/landing/FinalCta.tsx",
+];
 const ECOSYSTEM_PULSE_SOURCE = "src/features/assistant/EcosystemPulse.tsx";
 const COMPANION_SHOP_SOURCE = "src/features/profile/CompanionShopCard.tsx";
 const ASSISTANT_CUSTOMIZATION_SOURCE =
@@ -136,7 +148,7 @@ describe("AiCompanionPage contract", () => {
   });
 
   it("keeps the public landing assistant toolbelt on the canonical worker manifest", async () => {
-    const landingSource = await readSource(LANDING_PAGE_SOURCE);
+    const landingSource = (await Promise.all(LANDING_PAGE_SOURCES.map(readSource))).join("\n");
 
     expect(landingSource).toContain('data-landing-companion-toolbelt="true"');
     expect(landingSource).toContain("LANDING_WORKER_TOOL_IDS");

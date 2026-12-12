@@ -36,6 +36,7 @@ const REMOTE_SNAPSHOT_KEY = "smart-nutrition.remote-snapshot";
 const ASSISTANT_HISTORY_KEY = "smart-nutrition-assistant-history:user-1";
 const PRIVATE_PAYLOAD = "{ private: true }";
 const SAVED_AUTH_HINT = JSON.stringify({ savedAt: 1_772_000_000_000 });
+const SAVED_APP_DESTINATION = JSON.stringify({ path: "/meals?mode=photo", createdAt: 10_000_000 });
 
 const installStorage = () => {
   const localStorage = new FakeStorage();
@@ -91,6 +92,7 @@ describe("clientPersistence", () => {
     localStorage.setItem(COLOR_MODE_KEY, "dark");
     localStorage.setItem(AUTH_SESSION_HINT_KEY, SAVED_AUTH_HINT);
     localStorage.setItem(REMOTE_DEVICE_ID_KEY, "device-1");
+    localStorage.setItem("smart-nutrition.pending-app-destination", SAVED_APP_DESTINATION);
     localStorage.setItem(REMOTE_SNAPSHOT_KEY, PRIVATE_PAYLOAD);
     localStorage.setItem(ASSISTANT_HISTORY_KEY, PRIVATE_PAYLOAD);
     sessionStorage.setItem(REMOTE_SNAPSHOT_KEY, PRIVATE_PAYLOAD);
@@ -106,6 +108,7 @@ describe("clientPersistence", () => {
       SAVED_AUTH_HINT
     );
     expect(persistence.getClientStorageItem(REMOTE_DEVICE_ID_KEY)).toBe("device-1");
+    expect(persistence.getClientStorageItem(persistence.PENDING_APP_DESTINATION_KEY)).toBe(SAVED_APP_DESTINATION);
     expect(persistence.getClientStorageItem(REMOTE_SNAPSHOT_KEY)).toBeNull();
     expect(localStorage.getItem(LANGUAGE_KEY)).toBe("en");
     expect(localStorage.getItem(COLOR_MODE_KEY)).toBe("dark");
@@ -140,6 +143,31 @@ describe("clientPersistence", () => {
 
     expect(persistence.getClientStorageItem(LANGUAGE_KEY)).toBeNull();
     expect(localStorage.getItem(LANGUAGE_KEY)).toBeNull();
+  });
+
+  it("restores an entry selection after reload and removes it durably after confirmed onboarding", async () => {
+    const { localStorage } = installStorage();
+    const persistence = await import("./clientPersistence");
+    await persistence.initializeClientPersistence();
+    const entry = await import("@features/auth/authDestination");
+    entry.rememberAppDestination(entry.appEntryDestinations.photo);
+    persistence.setClientStorageItem(REMOTE_SNAPSHOT_KEY, PRIVATE_PAYLOAD);
+
+    vi.resetModules();
+    const reloadedPersistence = await import("./clientPersistence");
+    await reloadedPersistence.initializeClientPersistence();
+    const reloadedEntry = await import("@features/auth/authDestination");
+    expect(reloadedEntry.getPendingAppDestinationPath()).toBe(entry.appEntryDestinations.photo);
+    expect(reloadedEntry.takeAppDestinationAfterOnboarding(false)).toBeNull();
+    expect(reloadedPersistence.getClientStorageItem(REMOTE_SNAPSHOT_KEY)).toBeNull();
+    expect(reloadedEntry.takeAppDestinationAfterOnboarding(true)).toBe(entry.appEntryDestinations.photo);
+    expect(localStorage.getItem(reloadedPersistence.PENDING_APP_DESTINATION_KEY)).toBeNull();
+
+    vi.resetModules();
+    const consumedPersistence = await import("./clientPersistence");
+    await consumedPersistence.initializeClientPersistence();
+    const consumedEntry = await import("@features/auth/authDestination");
+    expect(consumedEntry.getPendingAppDestinationPath()).toBeNull();
   });
 
   it("does not allow legacy assistant history to become durable browser storage", async () => {

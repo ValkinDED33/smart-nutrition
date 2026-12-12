@@ -37,6 +37,11 @@ describe("connected personalized daily journey", () => {
     expect(plan("emotional_eating", entries(2, 130)).nextStep).toMatchObject({ id: "support", href: "/coach?section=chat" });
     expect(plan("chaotic_schedule", entries(2, 130)).nextStep).toMatchObject({ id: "review", href: "/meals?section=day" });
   });
+  it("reviews even a single above-target entry instead of asking for more food", () => {
+    expect(plan("emotional_eating", entries(1, 250)).nextStep?.id).toBe("support");
+    expect(plan("chaotic_schedule", entries(1, 250)).nextStep?.id).toBe("review");
+    expect(plan("low_energy", entries(1, 250)).nextStep?.id).toBe("review");
+  });
   it("prepares tomorrow only after the day has actual sufficient records", () => {
     expect(plan("evening_snacking", entries(2)).nextStep).toMatchObject({ id: "tomorrow", href: "/recipes?section=recipes" });
     expect(plan("evening_snacking", []).nextStep?.id).toBe("log_meal");

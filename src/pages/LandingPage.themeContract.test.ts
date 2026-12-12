@@ -1,8 +1,23 @@
 import { readFile } from "node:fs/promises";
 import { describe, expect, it } from "vitest";
 
-const readLandingPageSource = () =>
-  readFile(new URL("./LandingPage.tsx", import.meta.url), "utf8");
+const readLandingPageSource = async () => {
+  const sources = await Promise.all([
+    "./LandingPage.tsx",
+    "./landing/landingCopy.ts",
+    "./landing/landingScene.ts",
+    "./landing/landingRotation.ts",
+    "./landing/LandingAssistantWorkerAvatar.tsx",
+    "./landing/LandingHero.tsx",
+    "./landing/CompanionExperienceScene.tsx",
+    "./landing/CompanionCapabilitySlider.tsx",
+    "./landing/AIDiscoveryAccordion.tsx",
+    "./landing/LandingExtendedSections.tsx",
+    "./landing/FinalCta.tsx",
+  ].map((path) => readFile(new URL(path, import.meta.url), "utf8")));
+
+  return sources.join("\n");
+};
 
 const readAppLayoutSource = () =>
   readFile(new URL("../app/layouts/AppLayout.tsx", import.meta.url), "utf8");
@@ -17,11 +32,14 @@ describe("LandingPage theme contract", () => {
     expect(source).toContain("<MobileCommunityPanel copy={copy} isDarkMode={isDarkMode} />");
   });
 
-  it("does not hardcode light analytics or phone panels outside the landing scene", async () => {
+  it("keeps example surfaces driven by the active theme", async () => {
     const source = await readLandingPageSource();
 
-    expect(source).toContain("analyticsBg: isDarkMode");
-    expect(source).toContain("phoneScreenBg: isDarkMode");
+    expect(source).toContain("phoneCardBg: isDarkMode");
+    expect(source).toContain("bgcolor: scene.phoneCardBg");
+    expect(source).toContain("color: scene.heroText");
+    expect(source).toContain("copy.journey.exampleLabel");
+    expect(source).not.toContain("analyticsAdviceBg");
     expect(source).not.toContain('bgcolor: "#f8fafc"');
     expect(source).not.toContain('bgcolor: "white"');
   });
@@ -66,20 +84,20 @@ describe("LandingPage theme contract", () => {
 
     expect(source).toContain("Побачити помічника");
     expect(source).toContain("простір з помічником");
-    expect(source).toContain("запитати помічника");
-    expect(source).toContain("AI-сканер їжі");
+    expect(source).toContain("Поставте запитання, розберіть день");
+    expect(source).toContain("Сканер їжі без загадок");
     expect(source).toContain("Живий помічник");
     expect(source).toContain("Один AI-працівник, багато реальних інструментів");
     expect(source).toContain("Попередня можливість помічника");
-    expect(source).toContain("розумні підказки");
+    expect(source).toContain("Нагадування у вашому ритмі");
     expect(source).toContain("Zobacz asystenta");
     expect(source).toContain("przestrzeń z asystentem");
-    expect(source).toContain("zapytaj asystenta");
-    expect(source).toContain("AI skaner jedzenia");
+    expect(source).toContain("Zadaj pytanie, omów dzień");
+    expect(source).toContain("Skaner jedzenia bez zgadywania");
     expect(source).toContain("Żywy asystent");
     expect(source).toContain("Jeden pracownik AI, wiele prawdziwych narzędzi");
     expect(source).toContain("Poprzednia możliwość asystenta");
-    expect(source).toContain("mądre podpowiedzi");
+    expect(source).toContain("Przypomnienia w Twoim rytmie");
     expect(source).not.toContain("Побачити companion");
     expect(source).not.toContain("companion-платформа");
     expect(source).not.toContain("запитати companion");
@@ -93,7 +111,7 @@ describe("LandingPage theme contract", () => {
     expect(source).toContain("AI assistant");
     expect(source).not.toMatch(/socialProof|10[ ,]000\+/);
     expect(source).toContain("assistant platform");
-    expect(source).toContain("ask the assistant");
+    expect(source).toContain("Ask a question, reflect on your day");
   });
 
   it("keeps the first-viewport companion as a living branded scene", async () => {
@@ -128,12 +146,12 @@ describe("LandingPage theme contract", () => {
     expect(source).toContain('data-landing-assistant-worker-avatar');
     expect(source).not.toContain('variant="robot"');
     expect(source).toContain("Тут працює твій");
-    expect(source).toContain("AI-працівник харчування і здоров'я");
+    expect(source).toContain("AI-працівник уже поруч");
     expect(source).toContain("Ваш AI-помічник допомагає з їжею, водою, нагадуваннями й прогресом.");
     expect(source).toContain("Помічник на зміні");
     expect(source).toContain("Той самий працівник приймає фото, задачі, воду, ліки і тиск.");
     expect(source).toContain("Tu pracuje Twój");
-    expect(source).toContain("AI pracownik żywienia i zdrowia");
+    expect(source).toContain("AI pracownik jest już obok");
     expect(source).toContain("Twój asystent AI pomaga z jedzeniem, wodą, przypomnieniami i postępami.");
     expect(source).toContain("Asystent na zmianie");
     expect(source).toContain("Your");
@@ -174,11 +192,13 @@ describe("LandingPage theme contract", () => {
     expect(source).toContain('display: { xs: "flex", md: "grid", lg: "grid" }');
     expect(source).toContain('position: "relative"');
     expect(source).toContain('gridColumn: { md: "2", lg: "2" }');
-    expect(source).toContain("SHOW_EXTENDED_LANDING_SECTIONS = false");
-    expect(source).toContain('display: "none"');
+    expect(source).not.toContain("SHOW_EXTENDED_LANDING_SECTIONS");
+    expect(source).toContain('data-landing-section-navigation="true"');
+    expect(source).toContain('minHeight: 44');
+    expect(source).toContain('gridRow: { md: 2 }');
     expect(source).toContain('md: "minmax(0, 0.86fr) minmax(340px, 0.74fr)"');
     expect(source).toContain('lg: "minmax(0, 0.78fr) minmax(520px, 1fr)"');
-    expect(source).toContain("fontSize: { xs: 34, sm: 48, md: 44, lg: 56, xl: 64 }");
+    expect(source).toContain("fontSize: { xs: 28, sm: 48, md: 44, lg: 56, xl: 64 }");
     expect(source).toContain('textWrap: "balance"');
     expect(source).toContain('width: "100%"');
   });

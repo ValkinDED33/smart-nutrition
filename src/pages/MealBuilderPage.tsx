@@ -1,7 +1,7 @@
 import { lazy, Suspense, useMemo, type ReactNode } from "react";
 import { Link as RouterLink, useSearchParams } from "react-router-dom";
 import { useSelector } from "react-redux";
-import { ArrowUpRight, ChefHat, Refrigerator, ScanBarcode } from "lucide-react";
+import { ArrowLeft, ArrowUpRight, ChefHat, Refrigerator, ScanBarcode } from "lucide-react";
 import {
   Box,
   Button,
@@ -586,17 +586,18 @@ const MealBuilderPage = () => {
       workspace
       action={
         <Button
-          variant="contained"
-          startIcon={<ScanBarcode size={18} />}
-          onClick={openScanner}
+          variant={isDirectCaptureMode ? "outlined" : "contained"}
+          startIcon={isDirectCaptureMode ? <ArrowLeft size={18} /> : <ScanBarcode size={18} />}
+          onClick={isDirectCaptureMode ? () => setActiveSection("day") : openScanner}
           sx={{
+            minHeight: 44,
             width: { xs: "100%", md: "auto" },
             textTransform: "none",
             fontWeight: 900,
             borderRadius: COMPACT_RADIUS,
           }}
         >
-          {copy.scanAction}
+          {isDirectCaptureMode ? t("mealBuilder.diary") : copy.scanAction}
         </Button>
       }
       maxWidth={1480}

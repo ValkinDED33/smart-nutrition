@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { useCurrentDate } from "@shared/lib/useCurrentDate";
 import { Link } from "react-router-dom";
 import { ArrowUpRight, BookOpen } from "lucide-react";
 import { useSelector } from "react-redux";
@@ -291,6 +292,7 @@ const getMeasurementColor = (index: number) => {
 };
 
 export const BodyWeeklyReportCard = () => {
+  const now = useCurrentDate();
   const user = useSelector((state: RootState) => state.auth.user);
   const profile = useSelector((state: RootState) => state.profile);
   const items = useSelector(selectMealItems);
@@ -310,8 +312,9 @@ export const BodyWeeklyReportCard = () => {
   const dailyContext = useMemo(() => buildDailyContext({ items, dailyCalories: profile.dailyCalories,
     macroTargets: calculateMacroTargets({ calories: profile.dailyCalories, weight: user?.weight ?? 0, goal: profile.goal, dietStyle: profile.dietStyle }),
     waterConsumedMl: water.consumedMl, waterLastLoggedOn: water.lastLoggedOn, waterTargetMl: water.dailyWaterGoal,
-  }), [items, profile.dailyCalories, profile.goal, profile.dietStyle, user?.weight, water.consumedMl, water.lastLoggedOn, water.dailyWaterGoal]);
-  const personalization = buildAssistantPersonalizationPlan(assistant.onboarding, appLanguage, { context: dailyContext });
+    waterHistory: water.history, now,
+  }), [items, profile.dailyCalories, profile.goal, profile.dietStyle, user?.weight, water.consumedMl, water.lastLoggedOn, water.dailyWaterGoal, water.history, now]);
+  const personalization = buildAssistantPersonalizationPlan(assistant.onboarding, appLanguage, { context: dailyContext, now });
   const nextStep = personalization.nextStep;
   useEffect(() => { trackRuntimeEvent("feature_opened", { feature: "weekly_report" }); }, []);
 

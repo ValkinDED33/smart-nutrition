@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Alert,
   Box,
@@ -466,7 +466,18 @@ const ReminderManagementCard = () => {
   const [text, setText] = useState("");
   const [loading, setLoading] = useState(true);
   const [creating, setCreating] = useState(false);
-  const [busyReminderId, setBusyReminderId] = useState<string | null>(null);
+  const [busyReminderIds, setBusyReminderIds] = useState<string[]>([]);
+  const pendingReminderIdsRef = useRef(new Set<string>());
+  const creatingRef = useRef(false);
+  const lifetimeRef = useRef(0);
+  const listRequestRef = useRef(0);
+  const dataRevisionRef = useRef(0);
+  const noticeRevisionRef = useRef(0);
+  const draftRevisionRef = useRef(0);
+  const confirmedChangesRef = useRef(new Map<string, {
+    revision: number;
+    item: ReminderItem | null;
+  }>());
   const [editingReminderId, setEditingReminderId] = useState<string | null>(
     null,
   );
@@ -496,70 +507,95 @@ const ReminderManagementCard = () => {
   const trimmedText = text.trim();
   const canCreate = trimmedText.length >= 6 && !creating;
 
-  const loadReminders = async () => {
-    setLoading(true);
-    setNotice(null);
+  const loadReminders = useCallback(() => {
+    const request = ++listRequestRef.current;
+    const dataRevision = dataRevisionRef.current;
+    const noticeRevision = noticeRevisionRef.current;
 
-    try {
-      setItems(await listRemoteReminders({ activeOnly: false }));
-    } catch {
-      setNotice({ type: "error", text: copy.loadError });
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  useEffect(() => {
-    let active = true;
-
-    void listRemoteReminders({ activeOnly: false })
-      .then((reminders) => {
-        if (active) {
-          setItems(reminders);
-        }
-      })
-      .catch(() => {
-        if (active) {
-          setNotice({ type: "error", text: copy.loadError });
-        }
-      })
-      .finally(() => {
-        if (active) {
-          setLoading(false);
-        }
-      });
-
-    return () => {
-      active = false;
-    };
+    return listRemoteReminders({ activeOnly: false }).then((snapshot) => {
+      if (request !== listRequestRef.current) return;
+      let reminders = snapshot;
+      // Reconcile receipts that arrived after this snapshot was requested.
+      for (const [id, change] of confirmedChangesRef.current) {
+        if (change.revision <= dataRevision) continue;
+        reminders = change.item
+          ? upsertReminderItem(reminders, change.item)
+          : reminders.filter((item) => item.id !== id);
+      }
+      confirmedChangesRef.current.clear();
+      setItems(reminders);
+    }).catch(() => {
+      if (request === listRequestRef.current && noticeRevision === noticeRevisionRef.current) {
+        setNotice({ type: "error", text: copy.loadError });
+      }
+    }).finally(() => {
+      if (request === listRequestRef.current) setLoading(false);
+    });
   }, [copy.loadError]);
 
+  useEffect(() => {
+    void loadReminders();
+    return () => {
+      listRequestRef.current += 1;
+    };
+  }, [loadReminders]);
+
+  useEffect(() => () => { lifetimeRef.current += 1; }, []);
+
+  const applyConfirmedItem = useCallback((item: ReminderItem) => {
+    confirmedChangesRef.current.set(item.id, { revision: ++dataRevisionRef.current, item });
+    setItems((current) => upsertReminderItem(current, item));
+  }, []);
+
   useEffect(
-    () =>
-      subscribeToReminderUpserts((item) => {
-        setItems((current) => upsertReminderItem(current, item));
-      }),
-    [],
+    () => subscribeToReminderUpserts(applyConfirmedItem),
+    [applyConfirmedItem],
   );
 
+  const beginMutation = (id: string) => {
+    if (pendingReminderIdsRef.current.has(id)) return null;
+    pendingReminderIdsRef.current.add(id);
+    setBusyReminderIds([...pendingReminderIdsRef.current]);
+    setNotice(null);
+    return { lifetime: lifetimeRef.current, noticeRevision: ++noticeRevisionRef.current };
+  };
+
+  const finishMutation = (id: string, lifetime: number) => {
+    if (lifetime !== lifetimeRef.current) return;
+    pendingReminderIdsRef.current.delete(id);
+    setBusyReminderIds([...pendingReminderIdsRef.current]);
+  };
+
   const handleCreate = async () => {
-    if (!canCreate) {
+    if (!canCreate || creatingRef.current) {
       return;
     }
 
+    creatingRef.current = true;
+    const lifetime = lifetimeRef.current;
+    const noticeRevision = ++noticeRevisionRef.current;
+    const draftRevision = draftRevisionRef.current;
     setCreating(true);
     setNotice(null);
 
     try {
       const item = await createRemoteReminder({ type, text: trimmedText });
-      setItems((current) => upsertReminderItem(current, item));
+      if (lifetime !== lifetimeRef.current) return;
+      applyConfirmedItem(item);
       dispatchReminderUpserted(item);
-      setText("");
-      setNotice({ type: "success", text: copy.created });
+      if (draftRevision === draftRevisionRef.current) setText("");
+      if (noticeRevision === noticeRevisionRef.current) {
+        setNotice({ type: "success", text: copy.created });
+      }
     } catch {
-      setNotice({ type: "error", text: copy.createError });
+      if (lifetime === lifetimeRef.current && noticeRevision === noticeRevisionRef.current) {
+        setNotice({ type: "error", text: copy.createError });
+      }
     } finally {
-      setCreating(false);
+      if (lifetime === lifetimeRef.current) {
+        creatingRef.current = false;
+        setCreating(false);
+      }
     }
   };
 
@@ -568,8 +604,8 @@ const ReminderManagementCard = () => {
     action: ReminderAction,
     options: { minutes?: number } = {},
   ) => {
-    setBusyReminderId(reminder.id);
-    setNotice(null);
+    const operation = beginMutation(reminder.id);
+    if (!operation) return;
 
     try {
       const item = await updateRemoteReminderAction(
@@ -577,17 +613,23 @@ const ReminderManagementCard = () => {
         action,
         options,
       );
-      setItems((current) => upsertReminderItem(current, item));
+      if (operation.lifetime !== lifetimeRef.current) return;
+      applyConfirmedItem(item);
       dispatchReminderUpserted(item);
-      setNotice({ type: "success", text: copy.updated });
+      if (operation.noticeRevision === noticeRevisionRef.current) {
+        setNotice({ type: "success", text: copy.updated });
+      }
     } catch {
-      setNotice({ type: "error", text: copy.actionError });
+      if (operation.lifetime === lifetimeRef.current && operation.noticeRevision === noticeRevisionRef.current) {
+        setNotice({ type: "error", text: copy.actionError });
+      }
     } finally {
-      setBusyReminderId(null);
+      finishMutation(reminder.id, operation.lifetime);
     }
   };
 
   const startEditing = (reminder: ReminderItem) => {
+    noticeRevisionRef.current += 1;
     setEditingReminderId(reminder.id);
     setEditingText(
       reminder.trigger?.kind === "after_meal"
@@ -611,40 +653,53 @@ const ReminderManagementCard = () => {
       return;
     }
 
-    setBusyReminderId(reminder.id);
-    setNotice(null);
+    const operation = beginMutation(reminder.id);
+    if (!operation) return;
 
     try {
       const item = await updateRemoteReminderSchedule(
         reminder.id,
         scheduleText,
       );
-      setItems((current) => upsertReminderItem(current, item));
+      if (operation.lifetime !== lifetimeRef.current) return;
+      applyConfirmedItem(item);
       dispatchReminderUpserted(item);
-      cancelEditing();
-      setNotice({ type: "success", text: copy.updated });
+      setEditingReminderId((current) => current === reminder.id ? null : current);
+      if (operation.noticeRevision === noticeRevisionRef.current) {
+        setNotice({ type: "success", text: copy.updated });
+      }
     } catch {
-      setNotice({ type: "error", text: copy.actionError });
+      if (operation.lifetime === lifetimeRef.current && operation.noticeRevision === noticeRevisionRef.current) {
+        setNotice({ type: "error", text: copy.actionError });
+      }
     } finally {
-      setBusyReminderId(null);
+      finishMutation(reminder.id, operation.lifetime);
     }
   };
 
   const handleDelete = async (reminder: ReminderItem) => {
-    setBusyReminderId(reminder.id);
-    setNotice(null);
+    const operation = beginMutation(reminder.id);
+    if (!operation) return;
 
     try {
       await deleteRemoteReminder(reminder.id);
+      if (operation.lifetime !== lifetimeRef.current) return;
+      confirmedChangesRef.current.set(reminder.id, { revision: ++dataRevisionRef.current, item: null });
       setItems((current) =>
         current.filter((entry) => entry.id !== reminder.id),
       );
-      setNotice({ type: "success", text: copy.deleted });
+      if (operation.noticeRevision === noticeRevisionRef.current) {
+        setNotice({ type: "success", text: copy.deleted });
+      }
     } catch {
-      setNotice({ type: "error", text: copy.actionError });
+      if (operation.lifetime === lifetimeRef.current && operation.noticeRevision === noticeRevisionRef.current) {
+        setNotice({ type: "error", text: copy.actionError });
+      }
     } finally {
-      setBusyReminderId(null);
-      setConfirmingDeleteId(null);
+      finishMutation(reminder.id, operation.lifetime);
+      if (operation.lifetime === lifetimeRef.current) {
+        setConfirmingDeleteId((current) => current === reminder.id ? null : current);
+      }
     }
   };
 
@@ -667,6 +722,8 @@ const ReminderManagementCard = () => {
           size="small"
           startIcon={<Clock size={16} />}
           onClick={() => {
+            setLoading(true);
+            setNotice(null);
             void loadReminders();
           }}
           disabled={loading}
@@ -702,6 +759,7 @@ const ReminderManagementCard = () => {
             label={copy.typeLabel}
             value={type}
             onChange={(event) => {
+              draftRevisionRef.current += 1;
               setType(toReminderType(event.target.value));
             }}
           >
@@ -715,7 +773,10 @@ const ReminderManagementCard = () => {
             size="small"
             label={copy.textLabel}
             value={text}
-            onChange={(event) => setText(event.target.value)}
+            onChange={(event) => {
+              draftRevisionRef.current += 1;
+              setText(event.target.value);
+            }}
             placeholder={getReminderPlaceholder(copy, type)}
             inputProps={{
               autoComplete: "off",
@@ -868,7 +929,7 @@ const ReminderManagementCard = () => {
               })}
             </Box>
             {sortedItems.map((reminder) => {
-              const isBusy = busyReminderId === reminder.id;
+              const isBusy = busyReminderIds.includes(reminder.id);
               const isEditing = editingReminderId === reminder.id;
               const isConfirmingDelete = confirmingDeleteId === reminder.id;
               const primaryAction: ReminderAction = getReminderPrimaryAction(
@@ -1198,6 +1259,7 @@ const ReminderManagementCard = () => {
                           }
 
                           setConfirmingDeleteId(reminder.id);
+                          noticeRevisionRef.current += 1;
                           setEditingReminderId(null);
                           setNotice({
                             type: "error",
@@ -1219,6 +1281,7 @@ const ReminderManagementCard = () => {
                           startIcon={<X size={16} />}
                           disabled={isBusy}
                           onClick={() => {
+                            noticeRevisionRef.current += 1;
                             setConfirmingDeleteId(null);
                             setNotice(null);
                           }}

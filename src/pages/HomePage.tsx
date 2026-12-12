@@ -38,14 +38,12 @@ import {
   Typography,
 } from "@mui/material";
 import type { RootState } from "../app/store";
-import {
-  selectMealItems,
-  selectTodayMealTotalNutrients,
-} from "../features/meal/selectors";
+import { selectMealItems } from "../features/meal/selectors";
 import { buildWaterStateAfterIncrement } from "../features/water/waterSaveModel";
 import { useWaterCloudAction } from "../features/water/useWaterCloudAction";
 import { selectDailyMacroTargets, selectLatestBloodPressure } from "../features/profile/selectors";
-import { formatDateTime } from "../shared/lib/date";
+import { formatDateTime, getLocalDateKey } from "../shared/lib/date";
+import { useCurrentDate } from "@shared/lib/useCurrentDate";
 import {
   hasWomenHealthContext,
   isWomenHealthVisibleForGender,
@@ -153,7 +151,10 @@ const homeCopy = {
     water: "Додати воду",
     waterSaveFailed: "Не вдалося зберегти воду. Спробуйте ще раз.",
     waterSaveInProgress: "Вода вже зберігається. Зачекайте кілька секунд.",
+    waterSaveConflict: "Воду змінено на іншому пристрої. Завантажено актуальні дані. Перевірте об'єм перед новим додаванням.",
+    waterSaveConflictRecoveryFailed: "Воду змінено на іншому пристрої. Не вдалося завантажити актуальні дані. Оновіть сторінку перед наступною спробою.",
     waterRetry: "Повторити",
+    waterReload: "Оновити сторінку",
     close: "Закрити",
     blueprintTitle: "Патерни взаємодії",
     blueprintSubtitle:
@@ -236,7 +237,10 @@ const homeCopy = {
     water: "Dodaj wodę",
     waterSaveFailed: "Nie udało się zapisać wody. Spróbuj ponownie.",
     waterSaveInProgress: "Woda już się zapisuje. Poczekaj kilka sekund.",
+    waterSaveConflict: "Zapis wody zmienił się na innym urządzeniu. Wczytano aktualne dane. Sprawdź ilość przed kolejnym dodaniem.",
+    waterSaveConflictRecoveryFailed: "Zapis wody zmienił się na innym urządzeniu. Nie udało się wczytać aktualnych danych. Odśwież stronę przed kolejną próbą.",
     waterRetry: "Ponów",
+    waterReload: "Odśwież stronę",
     close: "Zamknij",
     blueprintTitle: "Wzorce interakcji",
     blueprintSubtitle:
@@ -319,7 +323,10 @@ const homeCopy = {
     water: "Add water",
     waterSaveFailed: "Could not save water. Please try again.",
     waterSaveInProgress: "Water is already being saved. Please wait a moment.",
+    waterSaveConflict: "Water changed on another device. The latest data is loaded. Check the amount before adding water again.",
+    waterSaveConflictRecoveryFailed: "Water changed on another device. The latest data could not be loaded. Reload the page before trying again.",
     waterRetry: "Retry",
+    waterReload: "Reload page",
     close: "Close",
     blueprintTitle: "Interaction patterns",
     blueprintSubtitle:
@@ -414,7 +421,7 @@ const HomePage = () => {
   const dailyCalories = useSelector((state: RootState) => state.profile.dailyCalories);
   const water = useSelector((state: RootState) => state.water);
   const items = useSelector(selectMealItems);
-  const totals = useSelector(selectTodayMealTotalNutrients);
+  const now = useCurrentDate();
   const macroTargets = useSelector(selectDailyMacroTargets);
   const latestBloodPressure = useSelector(selectLatestBloodPressure);
   const { appLanguage, t } = useLanguage();
@@ -426,8 +433,10 @@ const HomePage = () => {
     () => ({
       saveFailed: copy.waterSaveFailed,
       saveInProgress: copy.waterSaveInProgress,
+      saveConflict: copy.waterSaveConflict,
+      saveConflictRecoveryFailed: copy.waterSaveConflictRecoveryFailed,
     }),
-    [copy.waterSaveFailed, copy.waterSaveInProgress]
+    [copy.waterSaveFailed, copy.waterSaveInProgress, copy.waterSaveConflict, copy.waterSaveConflictRecoveryFailed]
   );
   const {
     clearError: clearWaterActionError,
@@ -436,6 +445,7 @@ const HomePage = () => {
     retryLastWaterSave,
     runWaterStateSave,
     saving: savingWater,
+    requiresReload: waterRequiresReload,
   } = useWaterCloudAction(waterActionCopy);
 
   const dailyContext = useMemo(
@@ -447,17 +457,22 @@ const HomePage = () => {
         waterConsumedMl: water.consumedMl,
         waterLastLoggedOn: water.lastLoggedOn,
         waterTargetMl: water.dailyWaterGoal,
+        waterHistory: water.history,
+        now,
       }),
-    [dailyCalories, items, macroTargets, water.consumedMl, water.dailyWaterGoal, water.lastLoggedOn]
+    [dailyCalories, items, macroTargets, water.consumedMl, water.dailyWaterGoal, water.lastLoggedOn, water.history, now]
   );
+  const totals = dailyContext.today;
+  const waterTodayMl = water.lastLoggedOn === getLocalDateKey(now) ? water.consumedMl : 0;
   const intelligence = useMemo(
     () =>
       buildAssistantHomeIntelligence({
         context: dailyContext,
         language: appLanguage,
         onboarding: assistant.onboarding,
+        now,
       }),
-    [appLanguage, assistant.onboarding, dailyContext]
+    [appLanguage, assistant.onboarding, dailyContext, now]
   );
   const heroStory = useMemo(
     () =>
@@ -596,7 +611,7 @@ const HomePage = () => {
     [PROGRESS_ROUTE, PROFILE_ROUTE, COMMUNITY_ROUTE].includes(card.path)
   );
   const waterProgress = water.dailyWaterGoal
-    ? Math.min((water.consumedMl / water.dailyWaterGoal) * 100, 100)
+    ? Math.min((waterTodayMl / water.dailyWaterGoal) * 100, 100)
     : 0;
   const proteinProgress = macroTargets.protein
     ? Math.min((totals.protein / macroTargets.protein) * 100, 100)
@@ -710,7 +725,7 @@ const HomePage = () => {
     },
     {
       label: t("profile.water"),
-      value: `${water.consumedMl} / ${water.dailyWaterGoal} ml`,
+      value: `${waterTodayMl} / ${water.dailyWaterGoal} ml`,
       progress: waterProgress,
       icon: Droplets,
       color: "#38bdf8",
@@ -735,15 +750,19 @@ const HomePage = () => {
       {waterActionError ? (
         <Alert
           severity="warning"
-          onClose={clearWaterActionError}
+          onClose={waterRequiresReload ? undefined : clearWaterActionError}
           action={
-            waterActionHasRetry ? (
+            waterRequiresReload ? (
+              <Button color="inherit" size="small" onClick={() => window.location.reload()} sx={{ minHeight: 44 }}>
+                {copy.waterReload}
+              </Button>
+            ) : waterActionHasRetry ? (
               <Button
                 color="inherit"
                 size="small"
-                disabled={savingWater}
+                disabled={savingWater || waterRequiresReload}
                 onClick={() => {
-                  void retryLastWaterSave();
+                  void retryLastWaterSave().catch(() => undefined);
                 }}
                 sx={{ fontWeight: 900, textTransform: "none" }}
               >
@@ -761,7 +780,7 @@ const HomePage = () => {
             <Stack direction="row" spacing={1.5} justifyContent="space-between" alignItems="center">
               <Box sx={{ minWidth: 0 }}>
                 <Typography variant="body2" color="text.secondary" sx={{ mb: 0.5 }}>
-                  {new Intl.DateTimeFormat(appLanguage, { weekday: "long", day: "numeric", month: "short" }).format(new Date())}
+                  {new Intl.DateTimeFormat(appLanguage, { weekday: "long", day: "numeric", month: "short" }).format(now)}
                 </Typography>
                 <Typography component="h1" sx={{ fontSize: 24, fontWeight: 800, lineHeight: 1.25, overflowWrap: "anywhere" }}>
                   {copy.greeting.replace("{name}", assistant.onboarding.preferredName || user.name)}
@@ -793,7 +812,7 @@ const HomePage = () => {
             </Box>
             <Stack direction="row" spacing={1} useFlexGap flexWrap="wrap">
               <Button startIcon={<Plus size={18} />} onClick={() => setQuickAddOpen(true)} sx={{ minHeight: 44, textTransform: "none" }}>{copy.quickAddTitle}</Button>
-              <Button startIcon={<Droplets size={18} />} disabled={savingWater} onClick={addWaterFromHome} sx={{ minHeight: 44, textTransform: "none" }}>{copy.water}</Button>
+              <Button startIcon={<Droplets size={18} />} disabled={savingWater || waterRequiresReload} onClick={addWaterFromHome} sx={{ minHeight: 44, textTransform: "none" }}>{copy.water}</Button>
               <Button startIcon={<MessageSquare size={18} />} onClick={() => navigate("/coach?section=chat")} sx={{ minHeight: 44, textTransform: "none" }}>{copy.assistant}</Button>
               {canSeeWomenHealthCenter ? <Button startIcon={<Baby size={18} />} onClick={() => navigate(WOMEN_HEALTH_ROUTE)}
                 data-home-women-health-entrypoint="home-women-health-entrypoint" sx={{ minHeight: 44, textTransform: "none" }}>{copy.womenHealth}</Button> : null}
@@ -1643,7 +1662,7 @@ const HomePage = () => {
           <Button
             variant="contained"
             onClick={addWaterFromHome}
-            disabled={savingWater}
+            disabled={savingWater || waterRequiresReload}
             startIcon={<Plus size={18} />}
             sx={{ minHeight: 54, borderRadius: 1, textTransform: "none", fontWeight: 900 }}
           >

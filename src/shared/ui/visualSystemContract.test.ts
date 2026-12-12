@@ -6,6 +6,23 @@ const BLUEPRINT_PANEL_TAG = "<AIMasterBlueprintPanel";
 
 const readSource = (path: string) =>
   readFile(new URL(path, import.meta.url), "utf8");
+const readLandingSource = async () => {
+  const sources = await Promise.all([
+    "../../pages/LandingPage.tsx",
+    "../../pages/landing/landingCopy.ts",
+    "../../pages/landing/landingScene.ts",
+    "../../pages/landing/landingRotation.ts",
+    "../../pages/landing/LandingAssistantWorkerAvatar.tsx",
+    "../../pages/landing/LandingHero.tsx",
+    "../../pages/landing/CompanionExperienceScene.tsx",
+    "../../pages/landing/CompanionCapabilitySlider.tsx",
+    "../../pages/landing/AIDiscoveryAccordion.tsx",
+    "../../pages/landing/LandingExtendedSections.tsx",
+    "../../pages/landing/FinalCta.tsx",
+  ].map(readSource));
+
+  return sources.join("\n");
+};
 const ASSISTANT_VARIANT_PROP = "assistantVariant={assistant.companionKind}";
 const PROFILE_ASSISTANT_VARIANT_PROP =
   "assistantVariant={profile.assistant.companionKind}";
@@ -84,7 +101,7 @@ describe("Smart Nutrition visual system contract", () => {
 
   it("keeps public auth and first-run assistant surfaces on the free robot default", async () => {
     const sources = await Promise.all([
-      readSource("../../pages/LandingPage.tsx"),
+      readLandingSource(),
       readSource("../../pages/RegisterPage.tsx"),
       readSource("../../pages/ForgotPasswordPage.tsx"),
       readSource("../../pages/ResetPasswordPage.tsx"),
@@ -157,7 +174,7 @@ describe("Smart Nutrition visual system contract", () => {
       globalAssistant,
       companionCatalog,
     ] = await Promise.all([
-      readSource("../../pages/LandingPage.tsx"),
+      readLandingSource(),
       readSource(HOME_PAGE_SOURCE),
       readSource("../../pages/DashboardPage.tsx"),
       readSource("../../pages/AiCompanionPage.tsx"),

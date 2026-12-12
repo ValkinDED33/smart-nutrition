@@ -2,7 +2,7 @@ import { useCallback, useRef, useState } from "react";
 import { useDispatch } from "react-redux";
 import type { AppDispatch } from "../../app/store";
 import { replaceWaterState, type WaterState } from "./waterSlice";
-import { saveWaterStateToCloud } from "./waterCloudSync";
+import { saveWaterStateToCloud, WaterStateConflictError } from "./waterCloudSync";
 import { hydrateCanonicalCompanion } from "../companion/companionCloudSync";
 
 const WATER_SAVE_IN_PROGRESS_ERROR = "Cloud water save is already in progress.";
@@ -14,21 +14,29 @@ type WaterSaveOptions = {
 type WaterCloudActionCopy = {
   saveFailed: string;
   saveInProgress: string;
+  saveConflict?: string;
+  saveConflictRecoveryFailed?: string;
 };
 
 export const resolveWaterCloudActionErrorMessage = (
   error: unknown,
   copy: WaterCloudActionCopy
-) =>
-  error instanceof Error && error.message === WATER_SAVE_IN_PROGRESS_ERROR
+) => {
+  if (error instanceof WaterStateConflictError) {
+    return (error.recovered ? copy.saveConflict : copy.saveConflictRecoveryFailed) ?? copy.saveFailed;
+  }
+  return error instanceof Error && error.message === WATER_SAVE_IN_PROGRESS_ERROR
     ? copy.saveInProgress
     : copy.saveFailed;
+};
 
 export const useWaterCloudAction = (copy: WaterCloudActionCopy) => {
   const dispatch = useDispatch<AppDispatch>();
   const failedWaterRef = useRef<WaterState | null>(null);
   const savingRef = useRef(false);
+  const requiresReloadRef = useRef(false);
   const [saving, setSaving] = useState(false);
+  const [requiresReload, setRequiresReload] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [hasRetry, setHasRetry] = useState(false);
 
@@ -37,6 +45,11 @@ export const useWaterCloudAction = (copy: WaterCloudActionCopy) => {
       nextWater: WaterState,
       { surfaceFailure = true }: WaterSaveOptions = {}
     ) => {
+      if (requiresReloadRef.current) {
+        const reloadError = new WaterStateConflictError(false);
+        if (surfaceFailure) setError(resolveWaterCloudActionErrorMessage(reloadError, copy));
+        throw reloadError;
+      }
       if (savingRef.current) {
         const inProgressError = new Error(WATER_SAVE_IN_PROGRESS_ERROR);
         if (surfaceFailure) {
@@ -49,19 +62,25 @@ export const useWaterCloudAction = (copy: WaterCloudActionCopy) => {
       setSaving(true);
       setError(null);
       setHasRetry(false);
+      failedWaterRef.current = null;
 
       try {
         const result = await saveWaterStateToCloud(dispatch, nextWater);
         hydrateCanonicalCompanion(dispatch, result.companion);
         dispatch(replaceWaterState(nextWater));
         failedWaterRef.current = null;
+        setError(null);
         return nextWater;
       } catch (caughtError) {
-        if (surfaceFailure) {
+        if (caughtError instanceof WaterStateConflictError && !caughtError.recovered) {
+          requiresReloadRef.current = true;
+          setRequiresReload(true);
+        }
+        if (surfaceFailure && !(caughtError instanceof WaterStateConflictError)) {
           failedWaterRef.current = nextWater;
           setHasRetry(true);
         }
-        if (surfaceFailure) {
+        if (surfaceFailure || requiresReloadRef.current) {
           setError(resolveWaterCloudActionErrorMessage(caughtError, copy));
         }
         throw caughtError;
@@ -84,11 +103,12 @@ export const useWaterCloudAction = (copy: WaterCloudActionCopy) => {
   }, [runWaterStateSave]);
 
   const clearError = useCallback(() => {
-    setError(null);
+    if (!requiresReloadRef.current) setError(null);
   }, []);
 
   return {
     saving,
+    requiresReload,
     error,
     hasError: error !== null,
     hasRetry,

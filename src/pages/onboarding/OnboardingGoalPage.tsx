@@ -42,6 +42,7 @@ export const OnboardingGoalPage = ({ state, updateState }: OnboardingStepProps) 
           <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
             <Button
               variant={allGoalsSelected ? "contained" : "outlined"}
+              aria-pressed={allGoalsSelected}
               onClick={() => updateSelectedGoals(goalOptions)}
               sx={{ borderRadius: 999, textTransform: "none", fontWeight: 800 }}
             >
@@ -59,6 +60,7 @@ export const OnboardingGoalPage = ({ state, updateState }: OnboardingStepProps) 
             {goalOptions.map((goal) => (
               <Button
                 key={goal}
+                aria-pressed={selectedGoals.includes(goal)}
                 variant={selectedGoals.includes(goal) ? "contained" : "outlined"}
                 size="large"
                 onClick={() => toggleGoal(goal)}

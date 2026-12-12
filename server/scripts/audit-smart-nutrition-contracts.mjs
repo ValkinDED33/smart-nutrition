@@ -105,7 +105,19 @@ const partnerRoutesSource = readSource("server/routes/partner.routes.mjs");
 const partnerServiceSource = readSource("server/services/partnerService.mjs");
 const emailServiceSource = readSource("server/services/emailService.mjs");
 const homePageSource = readSource("src/pages/HomePage.tsx");
-const landingPageSource = readSource("src/pages/LandingPage.tsx");
+const landingPageSource = [
+  "src/pages/LandingPage.tsx",
+  "src/pages/landing/landingCopy.ts",
+  "src/pages/landing/landingScene.ts",
+  "src/pages/landing/landingRotation.ts",
+  "src/pages/landing/LandingAssistantWorkerAvatar.tsx",
+  "src/pages/landing/LandingHero.tsx",
+  "src/pages/landing/CompanionExperienceScene.tsx",
+  "src/pages/landing/CompanionCapabilitySlider.tsx",
+  "src/pages/landing/AIDiscoveryAccordion.tsx",
+  "src/pages/landing/LandingExtendedSections.tsx",
+  "src/pages/landing/FinalCta.tsx",
+].map(readSource).join("\n");
 const telegramPublicPageSource = readSource("public/telegram-nutrition-assistant.html");
 const communitySliceSource = readSource("src/features/community/communitySlice.ts");
 const authCookiesSource = readSource("server/runtime/authCookies.mjs");
@@ -2660,12 +2672,12 @@ addCheck(
   "guest landing page keeps localized assistant language",
   landingPageSource.includes("Побачити помічника") &&
     landingPageSource.includes("простір з помічником") &&
-    landingPageSource.includes("запитати помічника") &&
-    landingPageSource.includes("AI-сканер їжі") &&
+    landingPageSource.includes("Поставте запитання, розберіть день") &&
+    landingPageSource.includes("Сканер їжі без загадок") &&
     landingPageSource.includes("Zobacz asystenta") &&
     landingPageSource.includes("przestrzeń z asystentem") &&
-    landingPageSource.includes("zapytaj asystenta") &&
-    landingPageSource.includes("AI skaner jedzenia") &&
+    landingPageSource.includes("Zadaj pytanie, omów dzień") &&
+    landingPageSource.includes("Skaner jedzenia bez zgadywania") &&
     !/Побачити companion|companion-платформа|запитати companion|Zobacz companion|companion-platforma|zapytaj companion/.test(
       landingPageSource
     ),
@@ -2691,12 +2703,12 @@ addCheck(
 addCheck(
   "guest landing positions the assistant as an AI worker, not an AI feature",
   landingPageSource.includes("Тут працює твій") &&
-    landingPageSource.includes("AI-працівник харчування і здоров'я") &&
+    landingPageSource.includes("AI-працівник уже поруч") &&
     landingPageSource.includes("Ваш AI-помічник допомагає з їжею, водою, нагадуваннями й прогресом.") &&
     landingPageSource.includes("Помічник на зміні") &&
     landingPageSource.includes("Той самий працівник приймає фото, задачі, воду, ліки і тиск.") &&
     landingPageSource.includes("Tu pracuje Twój") &&
-    landingPageSource.includes("AI pracownik żywienia i zdrowia") &&
+    landingPageSource.includes("AI pracownik jest już obok") &&
     landingPageSource.includes("Twój asystent AI pomaga z jedzeniem, wodą, przypomnieniami i postępami.") &&
     landingPageSource.includes("Asystent na zmianie") &&
     landingPageSource.includes("AI worker") &&
@@ -2721,7 +2733,12 @@ addCheck(
     ].every((text) => landingPageSource.includes(text)) &&
     landingPageSource.includes("aria-label={copy.sliderShowLabel(slide.title)}") &&
     landingPageSource.includes("Показати ${title}") &&
-    landingPageSource.includes("Pokaż ${title}"),
+    landingPageSource.includes("Pokaż ${title}") &&
+    landingPageSource.includes("Приклад, не ваші дані") &&
+    landingPageSource.includes("Przykład, nie Twoje dane") &&
+    landingPageSource.includes("Example, not your data") &&
+    landingPageSource.includes("createAppEntryHref(destination)") &&
+    !landingPageSource.includes("SHOW_EXTENDED_LANDING_SECTIONS"),
   "Landing must describe user outcomes without invented user counts, preserve food review and confirmed-save boundaries in UK/PL/EN, and localize carousel names without removing aria-current or keyboard controls."
 );
 

@@ -74,6 +74,7 @@ export const OnboardingFrictionPage = ({
           <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
             <Button
               variant={allFrictionsSelected ? "contained" : "outlined"}
+              aria-pressed={allFrictionsSelected}
               onClick={() => updateSelectedFrictions(frictionOptions)}
               sx={{ borderRadius: 999, textTransform: "none", fontWeight: 800 }}
             >
@@ -92,6 +93,7 @@ export const OnboardingFrictionPage = ({
             {frictionOptions.map((friction) => (
               <Button
                 key={friction}
+                aria-pressed={selectedFrictions.includes(friction)}
                 variant={selectedFrictions.includes(friction) ? "contained" : "outlined"}
                 size="large"
                 onClick={() => toggleFriction(friction)}

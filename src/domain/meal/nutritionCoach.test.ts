@@ -39,6 +39,23 @@ const createEntry = ({
 };
 
 describe("generateNutritionCoachAnalysis", () => {
+  it("does not turn automatically initialized water history into a shortfall", () => {
+    const now = new Date(2026, 11, 12, 9);
+    const analysis = generateNutritionCoachAnalysis({
+      items: [], dailyCalories: 2000, goal: "maintain", dietStyle: "balanced", weight: 70, weightHistory: [], now,
+      waterHistory: [{ date: "2026-12-12", consumedMl: 0, targetMl: 2000 }],
+    });
+    expect(analysis.insights.map((insight) => insight.code)).not.toContain("water_low");
+    expect(analysis.waterTarget).toBe(0);
+  });
+  it("uses the same explicit day as the assistant when the weekly window rolls over", () => {
+    const entry = createEntry({ daysAgo: 0, mealType: "breakfast", calories: 500, protein: 30, fiber: 8 });
+    entry.eatenAt = new Date(2026, 11, 11, 12).toISOString();
+    const input = { items: [entry], dailyCalories: 2000, goal: "maintain" as const, dietStyle: "balanced" as const,
+      weight: 70, weightHistory: [], waterHistory: [] };
+    expect(generateNutritionCoachAnalysis({ ...input, now: new Date(2026, 11, 17, 23, 59) }).daysLogged).toBe(1);
+    expect(generateNutritionCoachAnalysis({ ...input, now: new Date(2026, 11, 18, 0, 1) }).daysLogged).toBe(0);
+  });
   it("flags weak logging and low protein when recent data is sparse", () => {
     const analysis = generateNutritionCoachAnalysis({
       items: [

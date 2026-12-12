@@ -60,7 +60,7 @@ import {
   buildWaterStateAfterTargetChange,
   buildWaterStateAfterWeightTargetSync,
 } from "./waterSaveModel";
-import { useWaterCloudAction } from "./useWaterCloudAction";
+import { resolveWaterCloudActionErrorMessage, useWaterCloudAction } from "./useWaterCloudAction";
 import type { AppLanguage } from "../../shared/types/i18n";
 import { getAssistantDisplayName } from "@features/assistant/assistantDisplayName";
 
@@ -112,11 +112,14 @@ const waterCopy = {
     save: "Зберегти",
     cancel: "Скасувати",
     saveError: "Не вдалося зберегти воду в хмарі.",
+    saveConflict: "Воду змінено на іншому пристрої. Завантажено актуальні дані. Перевірте об'єм перед новим додаванням.",
+    saveConflictRecoveryFailed: "Воду змінено на іншому пристрої. Не вдалося завантажити актуальні дані. Оновіть сторінку перед наступною спробою.",
     rewardSyncWarning:
       "Воду збережено, але прогрес помічника тимчасово не синхронізувався.",
     saveInProgress: "Вода вже зберігається. Зачекайте кілька секунд.",
     saving: "Зберігаю...",
     retry: "Повторити",
+    reload: "Оновити сторінку",
   },
   pl: {
     title: "Woda na dzień",
@@ -165,11 +168,14 @@ const waterCopy = {
     save: "Zapisz",
     cancel: "Anuluj",
     saveError: "Nie udało się zapisać wody w chmurze.",
+    saveConflict: "Zapis wody zmienił się na innym urządzeniu. Wczytano aktualne dane. Sprawdź ilość przed kolejnym dodaniem.",
+    saveConflictRecoveryFailed: "Zapis wody zmienił się na innym urządzeniu. Nie udało się wczytać aktualnych danych. Odśwież stronę przed kolejną próbą.",
     rewardSyncWarning:
       "Woda została zapisana, ale postęp asystenta chwilowo się nie zsynchronizował.",
     saveInProgress: "Woda już się zapisuje. Poczekaj kilka sekund.",
     saving: "Zapisuję...",
     retry: "Ponów",
+    reload: "Odśwież stronę",
   },
   en: {
     title: "Water today",
@@ -218,11 +224,14 @@ const waterCopy = {
     save: "Save",
     cancel: "Cancel",
     saveError: "Could not save water to cloud.",
+    saveConflict: "Water changed on another device. The latest data is loaded. Check the amount before adding water again.",
+    saveConflictRecoveryFailed: "Water changed on another device. The latest data could not be loaded. Reload the page before trying again.",
     rewardSyncWarning:
       "Water was saved, but assistant progress could not sync yet.",
     saveInProgress: "Water is already being saved. Please wait a moment.",
     saving: "Saving...",
     retry: "Retry",
+    reload: "Reload page",
   },
 } as const;
 
@@ -269,8 +278,10 @@ const WaterTracker = () => {
     () => ({
       saveFailed: copy.saveError,
       saveInProgress: copy.saveInProgress,
+      saveConflict: copy.saveConflict,
+      saveConflictRecoveryFailed: copy.saveConflictRecoveryFailed,
     }),
-    [copy.saveError, copy.saveInProgress],
+    [copy.saveError, copy.saveInProgress, copy.saveConflict, copy.saveConflictRecoveryFailed],
   );
   const waterAction = useWaterCloudAction(waterActionCopy);
   const {
@@ -280,6 +291,7 @@ const WaterTracker = () => {
     retryLastWaterSave,
     runWaterStateSave,
     saving: savingWater,
+    requiresReload: waterRequiresReload,
   } = waterAction;
   const [editingSlot, setEditingSlot] = useState<number | null>(null);
   const [partialAmountMl, setPartialAmountMl] = useState<number | "">(
@@ -310,12 +322,12 @@ const WaterTracker = () => {
       try {
         await runWaterStateSave(nextWater);
         return true;
-      } catch {
-        setSaveError(copy.saveError);
+      } catch (caughtError) {
+        setSaveError(resolveWaterCloudActionErrorMessage(caughtError, waterActionCopy));
         return false;
       }
     },
-    [clearWaterActionError, copy.saveError, runWaterStateSave],
+    [clearWaterActionError, runWaterStateSave, waterActionCopy],
   );
 
   const persistAutomaticWaterState = useCallback(
@@ -739,11 +751,15 @@ const WaterTracker = () => {
           <Alert
             severity="error"
             action={
-              waterActionHasRetry ? (
+              waterRequiresReload ? (
+                <Button color="inherit" size="small" onClick={() => window.location.reload()} sx={{ minHeight: 44 }}>
+                  {copy.reload}
+                </Button>
+              ) : waterActionHasRetry ? (
                 <Button
                   color="inherit"
                   size="small"
-                  disabled={savingWater}
+                  disabled={savingWater || waterRequiresReload}
                   onClick={() => {
                     setSaveError(null);
                     void retryLastWaterSave().catch(() => {
@@ -755,7 +771,7 @@ const WaterTracker = () => {
                 </Button>
               ) : undefined
             }
-            onClose={() => {
+            onClose={waterRequiresReload ? undefined : () => {
               setSaveError(null);
               clearWaterActionError();
             }}
@@ -951,7 +967,7 @@ const WaterTracker = () => {
             type="text"
             label={`${copy.target} (ml)`}
             value={targetInputValue}
-            disabled={savingWater}
+            disabled={savingWater || waterRequiresReload}
             onChange={(event) => {
               setTargetDraft(event.target.value);
               setSaveError(null);
@@ -978,7 +994,7 @@ const WaterTracker = () => {
             type="text"
             label={`${copy.glassSize} (ml)`}
             value={glassSizeInputValue}
-            disabled={savingWater}
+            disabled={savingWater || waterRequiresReload}
             onChange={(event) => {
               setGlassSizeDraft(event.target.value);
               setSaveError(null);
@@ -1018,7 +1034,7 @@ const WaterTracker = () => {
               component="button"
               type="button"
               onClick={() => handleGlassClick(glass.index, glass.fill)}
-              disabled={savingWater}
+              disabled={savingWater || waterRequiresReload}
               sx={{
                 p: 0,
                 minHeight: { xs: 82, sm: 118 },
@@ -1115,7 +1131,7 @@ const WaterTracker = () => {
                 variant={
                   amount === water.glassSizeMl ? "contained" : "outlined"
                 }
-                disabled={savingWater}
+                disabled={savingWater || waterRequiresReload}
                 onClick={() => addWaterAmount(amount, "quick_amount")}
                 size="small"
                 sx={{ minWidth: { xs: 76, sm: 82 }, flexShrink: 0 }}
@@ -1134,7 +1150,7 @@ const WaterTracker = () => {
         >
           <Button
             variant="contained"
-            disabled={savingWater}
+            disabled={savingWater || waterRequiresReload}
             onClick={() => addWaterAmount(water.glassSizeMl, "add_glass")}
             size="small"
             sx={{
@@ -1148,7 +1164,7 @@ const WaterTracker = () => {
           </Button>
           <Button
             variant="outlined"
-            disabled={savingWater}
+            disabled={savingWater || waterRequiresReload}
             onClick={openPartialPanel}
             size="small"
             sx={{ textTransform: "none", fontWeight: 700, borderRadius: 999 }}
@@ -1157,7 +1173,7 @@ const WaterTracker = () => {
           </Button>
           <Button
             variant="text"
-            disabled={savingWater}
+            disabled={savingWater || waterRequiresReload}
             onClick={() => addWaterAmount(-water.glassSizeMl, "remove_glass")}
             size="small"
             sx={{ textTransform: "none", fontWeight: 700 }}
@@ -1222,7 +1238,7 @@ const WaterTracker = () => {
                     variant={
                       partialAmountValue === amount ? "contained" : "outlined"
                     }
-                    disabled={savingWater}
+                    disabled={savingWater || waterRequiresReload}
                     onClick={() => setPartialAmountMl(amount)}
                   >
                     {formatMl(amount)}
@@ -1246,7 +1262,7 @@ const WaterTracker = () => {
                 flexWrap="wrap"
               >
                 <Button
-                  disabled={savingWater}
+                  disabled={savingWater || waterRequiresReload}
                   onClick={() => setEditingSlot(null)}
                 >
                   {copy.cancel}
@@ -1257,7 +1273,7 @@ const WaterTracker = () => {
                   }}
                   variant="contained"
                   disabled={
-                    savingWater ||
+                    savingWater || waterRequiresReload ||
                     partialAmountValue === null ||
                     partialAmountValue <= 0
                   }
@@ -1281,7 +1297,7 @@ const WaterTracker = () => {
               control={
                 <Switch
                   checked={water.reminders.enabled}
-                  disabled={savingWater}
+                  disabled={savingWater || waterRequiresReload}
                   onChange={(event) => {
                     void handleReminderToggle(event.target.checked);
                   }}
@@ -1300,7 +1316,7 @@ const WaterTracker = () => {
                 select
                 label={copy.reminderInterval}
                 value={water.reminders.intervalMinutes}
-                disabled={savingWater}
+                disabled={savingWater || waterRequiresReload}
                 onChange={(event) =>
                   void saveWaterState(
                     buildWaterStateAfterReminderChange(water, {
@@ -1320,7 +1336,7 @@ const WaterTracker = () => {
                 type="time"
                 label={copy.reminderStart}
                 value={water.reminders.startTime}
-                disabled={savingWater}
+                disabled={savingWater || waterRequiresReload}
                 onChange={(event) =>
                   void saveWaterState(
                     buildWaterStateAfterReminderChange(water, {
@@ -1335,7 +1351,7 @@ const WaterTracker = () => {
                 type="time"
                 label={copy.reminderEnd}
                 value={water.reminders.endTime}
-                disabled={savingWater}
+                disabled={savingWater || waterRequiresReload}
                 onChange={(event) =>
                   void saveWaterState(
                     buildWaterStateAfterReminderChange(water, {

@@ -980,10 +980,12 @@ export const fetchRemoteAppState = async ({
   preferCache = false,
   force = false,
   scope,
+  cacheResult = true,
 }: {
   preferCache?: boolean;
   force?: boolean;
   scope?: RemoteProfileSaveScope;
+  cacheResult?: boolean;
 } = {}): Promise<AppSnapshot | null> => {
   if (!isRemoteAuthMode()) {
     return null;
@@ -1003,9 +1005,9 @@ export const fetchRemoteAppState = async ({
       { method: "GET", ...(scope ? { signal: scope.signal } : {}) },
       { requireAuth: true, scope }
     );
-    const nextData = preserveCachedCompanionState(data);
+    const nextData = cacheResult ? preserveCachedCompanionState(data) : data;
 
-    if (nextData) {
+    if (nextData && cacheResult) {
       writeCachedRemoteSnapshot(nextData);
     }
     return nextData;

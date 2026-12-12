@@ -6,12 +6,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { RootState } from "@app/store";
 import { AppThemeProvider } from "@shared/theme/AppThemeProvider";
 import { resolveMealAddTool, resolveMealWorkspaceSection } from "@features/meal/foodCommandCenterModel";
+import { appEntryDestinations } from "@features/auth/authDestination";
 import MealBuilderPage from "./MealBuilderPage";
 import RecipesPage from "./RecipesPage";
 
 const HISTORY_BACK_LABEL = "history back";
 
-const fixture = vi.hoisted(() => ({ language: "en", items: [], totals: { calories: 0 } }));
+const fixture = vi.hoisted(() => ({ language: "en", mobile: false, items: [], totals: { calories: 0 } }));
 vi.mock("react-redux", () => ({ useSelector: (selector: (state: RootState) => unknown) => selector({ profile: {
   dailyCalories: 2000, assistant: { name: "QA", companionKind: "robot" },
 } } as unknown as RootState) }));
@@ -33,6 +34,7 @@ vi.mock("../features/meal/PhotoMealAssistant", () => ({ PhotoMealAssistant: ({ m
 vi.mock("../features/platform/CatalogContributionCard", () => ({ CatalogContributionCard: () => <div data-tool="catalog" /> }));
 vi.mock("../features/meal/TemplateVault", () => ({ TemplateVault: ({ mealType }: { mealType: string }) => <div data-tool="templates" data-meal={mealType} /> }));
 vi.mock("../features/meal/YesterdayRepeater", () => ({ YesterdayRepeater: () => <div data-tool="yesterday" /> }));
+vi.mock("../features/meal/DailyMicronutrientsCard", () => ({ DailyMicronutrientsCard: () => <div data-tool="micronutrients" /> }));
 vi.mock("../features/fridge/FridgeRecipePlanner", () => ({ FridgeRecipePlanner: ({ mealType }: { mealType: string }) => <div data-tool="fridge" data-meal={mealType} /> }));
 vi.mock("../features/meal/RecipeSection", () => ({ RecipeSection: ({ mealType }: { mealType: string }) => <div data-tool="recipes" data-meal={mealType} /> }));
 
@@ -68,12 +70,41 @@ const clickLink = async (href: string) => {
 const params = () => new URLSearchParams(container.querySelector("output")!.textContent!.split("?")[1]);
 const tools = () => [...container.querySelectorAll<HTMLElement>("[data-tool]")].map((node) => node.dataset.tool);
 beforeEach(() => {
-  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); fixture.language = "en";
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); fixture.language = "en"; fixture.mobile = false;
+  vi.stubGlobal("matchMedia", (query: string) => ({
+    matches: fixture.mobile && query.includes("899.95px"), media: query, onchange: null,
+    addListener: vi.fn(), removeListener: vi.fn(), addEventListener: vi.fn(), removeEventListener: vi.fn(), dispatchEvent: () => true,
+  }));
   container = document.createElement("div"); document.body.appendChild(container); root = createRoot(container);
 });
 afterEach(async () => { await act(async () => root.unmount()); container.remove(); vi.unstubAllGlobals(); });
 
 describe("meal workspace navigation", () => {
+  for (const language of ["en", "uk", "pl"]) {
+    for (const mobile of [false, true]) {
+      it.each(["photo", "barcode"])(`returns from direct %s to the diary without earlier browser history (${language}, mobile=${mobile})`, async (mode) => {
+        fixture.language = language; fixture.mobile = mobile;
+        await render(`/meals?mode=${mode}&mealType=dinner&source=qa`);
+        await clickText("mealBuilder.diary");
+        expect(Object.fromEntries(params())).toMatchObject({ section: "day", mealType: "dinner", source: "qa" });
+        expect(params().has("mode")).toBe(false);
+        expect(tools()).toEqual(["micronutrients"]);
+        await clickText(HISTORY_BACK_LABEL);
+        expect(tools()).toEqual([mode === "photo" ? "photo" : "scanner"]);
+      });
+      it.each([
+        { path: appEntryDestinations.food, expected: ["quick"] },
+        { path: appEntryDestinations.photo, expected: ["photo"] },
+        { path: appEntryDestinations.barcode, expected: ["scanner"] },
+        { path: appEntryDestinations.manual, expected: ["composer"] },
+        { path: appEntryDestinations.repeat, expected: ["yesterday", "templates"] },
+      ])(`opens only the selected landing tool ($path, ${language}, mobile=${mobile})`, async ({ path, expected }) => {
+        fixture.language = language; fixture.mobile = mobile;
+        await render(path);
+        expect(tools()).toEqual(expected);
+      });
+    }
+  }
   it.each(["en", "uk", "pl"])("keeps templates focused and hands the selected dinner to existing recipe/fridge routes in %s", async (language) => {
     fixture.language = language;
     await render("/meals?section=templates&mealType=dinner");

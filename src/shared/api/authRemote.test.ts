@@ -9,6 +9,7 @@ import {
   updateRemoteProfileWithState,
   updateRemoteAccountName,
   createRemoteProfileSaveScope,
+  fetchRemoteAppState,
   pushRemoteProfileState,
 } from "./authRemote";
 import {
@@ -87,6 +88,22 @@ describe("remote API base URL guards", () => {
     expect(readCachedRemoteSnapshot()).toEqual(other);
     setCachedRemoteStateOwner(null); setCachedRemoteStateOwner(user.id);
     expect(() => scope.assertCurrent()).toThrow();
+  });
+
+  it("can read a scoped snapshot without writing unvalidated data into the cache", async () => {
+    vi.stubGlobal("window", { location: { hostname: loopbackIpv4, origin: LOCAL_DEV_ORIGIN } });
+    const user = { id: "snapshot-read-owner", name: "QA", email: "snapshot-read@example.test" };
+    const previous = { profile: null, meal: null, water: { consumedMl: 250 }, fridge: null, community: null };
+    const fresh = { ...previous, water: { consumedMl: 750 } };
+    const fetchMock = vi.fn().mockResolvedValueOnce(new Response(JSON.stringify({ user, snapshot: previous }), { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+    await remoteAuthProvider.login(user.email, "synthetic-unit-fixture");
+    fetchMock.mockImplementation(async () => new Response(JSON.stringify(fresh), { status: 200 }));
+    const scope = createRemoteProfileSaveScope(user.id);
+    await expect(fetchRemoteAppState({ force: true, scope, cacheResult: false })).resolves.toEqual(fresh);
+    expect(readCachedRemoteSnapshot()).toEqual(previous);
+    await expect(fetchRemoteAppState({ force: true, scope })).resolves.toEqual(fresh);
+    expect(readCachedRemoteSnapshot()).toEqual(fresh);
   });
 
   it("shares the local same-origin proxy with auxiliary authenticated APIs", () => {

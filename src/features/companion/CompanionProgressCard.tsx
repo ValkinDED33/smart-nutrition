@@ -3,6 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { ArrowRight, RefreshCw } from "lucide-react";
 import { useDispatch, useSelector } from "react-redux";
 import { Link } from "react-router-dom";
+import { useCurrentDate } from "@shared/lib/useCurrentDate";
 import type { AppDispatch, RootState } from "../../app/store";
 import { buildDailyContext } from "@domain/meal/dailyContext";
 import { buildAssistantPersonalizationPlan } from "@core/assistant/personalizationPlan";
@@ -21,6 +22,7 @@ const labels = {
 const START = "flex-start";
 
 const CompanionProgressCard = ({ embedded = false }: { embedded?: boolean }) => {
+  const now = useCurrentDate();
   const dispatch = useDispatch<AppDispatch>();
   const userId = useSelector((state: RootState) => state.auth.user?.id);
   const companion = useSelector((state: RootState) => state.companion);
@@ -37,8 +39,9 @@ const CompanionProgressCard = ({ embedded = false }: { embedded?: boolean }) => 
   const confirmed = Boolean(userId && companion.serverUserId === userId && companion.serverRevision);
   const model = buildCompanionProgressCardModel(confirmed ? companion : null);
   const context = buildDailyContext({ items, dailyCalories: profile.dailyCalories, macroTargets,
-    waterConsumedMl: water.consumedMl, waterLastLoggedOn: water.lastLoggedOn, waterTargetMl: water.dailyWaterGoal });
-  const nextStep = buildAssistantPersonalizationPlan(profile.assistant.onboarding, appLanguage, { context }).nextStep;
+    waterConsumedMl: water.consumedMl, waterLastLoggedOn: water.lastLoggedOn, waterTargetMl: water.dailyWaterGoal,
+    waterHistory: water.history, now });
+  const nextStep = buildAssistantPersonalizationPlan(profile.assistant.onboarding, appLanguage, { context, now }).nextStep;
   const stats = [{ label: copy.level, value: model.level }, { label: copy.xp, value: model.xp }, { label: copy.coins, value: model.coins }];
   const content = <Stack spacing={2}>
     <Stack direction="row" justifyContent="space-between" alignItems="center" gap={1}>

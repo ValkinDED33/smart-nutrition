@@ -34,6 +34,9 @@ const getFailedMealActionCopy = (
 export const useMealActionFeedback = (copy: MealActionFeedbackCopy) => {
   const [feedback, setFeedback] = useState(createInitialMealActionFeedbackState);
   const retryActionRef = useRef<(() => Promise<unknown>) | null>(null);
+  const pendingActionIdsRef = useRef(new Set<string>());
+  const [pendingActionIds, setPendingActionIds] = useState<string[]>([]);
+  const feedbackRevisionRef = useRef(0);
 
   const notice = useMemo(
     () => resolveMealActionNotice(feedback, copy),
@@ -41,6 +44,7 @@ export const useMealActionFeedback = (copy: MealActionFeedbackCopy) => {
   );
 
   const clearFeedback = useCallback(() => {
+    feedbackRevisionRef.current += 1;
     retryActionRef.current = null;
     setFeedback(createInitialMealActionFeedbackState());
   }, []);
@@ -55,23 +59,34 @@ export const useMealActionFeedback = (copy: MealActionFeedbackCopy) => {
       kind: MealActionKind;
       action: () => Promise<unknown>;
     }) => {
+      if (pendingActionIdsRef.current.has(actionId)) return false;
+      pendingActionIdsRef.current.add(actionId);
+      setPendingActionIds([...pendingActionIdsRef.current]);
+      const feedbackRevision = ++feedbackRevisionRef.current;
       retryActionRef.current = null;
       setFeedback(createMealActionSavingState(kind, actionId));
 
       try {
         await action();
-        setFeedback(createMealActionConfirmedState(kind, actionId));
+        if (feedbackRevision === feedbackRevisionRef.current) {
+          setFeedback(createMealActionConfirmedState(kind, actionId));
+        }
         return true;
       } catch {
-        retryActionRef.current = action;
-        setFeedback(
-          createMealActionFailedState({
-            kind,
-            actionId,
-            message: getFailedMealActionCopy(copy, kind),
-          })
-        );
+        if (feedbackRevision === feedbackRevisionRef.current) {
+          retryActionRef.current = action;
+          setFeedback(
+            createMealActionFailedState({
+              kind,
+              actionId,
+              message: getFailedMealActionCopy(copy, kind),
+            })
+          );
+        }
         return false;
+      } finally {
+        pendingActionIdsRef.current.delete(actionId);
+        setPendingActionIds([...pendingActionIdsRef.current]);
       }
     },
     [copy]
@@ -92,9 +107,8 @@ export const useMealActionFeedback = (copy: MealActionFeedbackCopy) => {
   }, [feedback, runMealAction]);
 
   const isSavingAction = useCallback(
-    (actionId: string) =>
-      feedback.status === "saving" && feedback.actionId === actionId,
-    [feedback]
+    (actionId: string) => pendingActionIds.includes(actionId),
+    [pendingActionIds]
   );
 
   return {

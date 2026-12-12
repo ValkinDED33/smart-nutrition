@@ -15,7 +15,7 @@ const APP_CONTENT_MARKER = "app-content";
 
 const fixture = vi.hoisted(() => ({
   state: { auth: { user: { id: "layout-qa", name: "Layout QA", role: "OWNER", gender: "female" } },
-    profile: { womenHealth: null as unknown as RootState["profile"]["womenHealth"], partnerSharing: { links: [] as RootState["profile"]["partnerSharing"]["links"] } } },
+    profile: { assistant: { onboarding: { completedAt: "" } }, womenHealth: null as unknown as RootState["profile"]["womenHealth"], partnerSharing: { links: [] as RootState["profile"]["partnerSharing"]["links"] } } },
 }));
 vi.mock("react-redux", () => ({
   useDispatch: () => vi.fn(),
