@@ -1,4 +1,4 @@
-import { requestRemote } from "./authRemote";
+import { requestRemote, type RemoteProfileSaveScope } from "./authRemote";
 
 export type ReminderType =
   | "medication"
@@ -143,16 +143,18 @@ const requireReminderItem = (value: unknown) => {
   return item;
 };
 
-export const listRemoteReminders = async ({ activeOnly = true } = {}) => {
+export const listRemoteReminders = async ({ activeOnly = true, scope }: {
+  activeOnly?: boolean;
+  scope?: RemoteProfileSaveScope;
+} = {}) => {
   const { data } = await requestRemote<ReminderListResponse>(
     `/reminders${activeOnly ? "?active=true" : ""}`,
-    { method: "GET" },
-    { requireAuth: true }
+    { method: "GET", ...(scope?.signal ? { signal: scope.signal } : {}) },
+    { requireAuth: true, ...(scope ? { scope } : {}) }
   );
 
-  return Array.isArray(data.items)
-    ? data.items.map(readReminderItem).filter((item): item is ReminderItem => item !== null)
-    : [];
+  if (!Array.isArray(data?.items)) throw new Error("Invalid reminder list response.");
+  return data.items.map(requireReminderItem);
 };
 
 export const createRemoteReminder = async ({
@@ -161,14 +163,15 @@ export const createRemoteReminder = async ({
 }: {
   type: ReminderType;
   text: string;
-}) => {
+}, scope?: RemoteProfileSaveScope) => {
   const { data } = await requestRemote<ReminderMutationResponse>(
     "/reminders",
     {
       method: "POST",
       body: JSON.stringify({ type, text }),
+      ...(scope?.signal ? { signal: scope.signal } : {}),
     },
-    { requireAuth: true }
+    { requireAuth: true, ...(scope ? { scope } : {}) }
   );
 
   return requireReminderItem(data.item);
@@ -177,15 +180,17 @@ export const createRemoteReminder = async ({
 export const updateRemoteReminderAction = async (
   reminderId: string,
   action: ReminderAction,
-  options: { minutes?: number } = {}
+  options: { minutes?: number } = {},
+  scope?: RemoteProfileSaveScope
 ) => {
   const { data } = await requestRemote<ReminderMutationResponse>(
     `/reminders/${encodeURIComponent(reminderId)}`,
     {
       method: "PATCH",
       body: JSON.stringify({ action, ...options }),
+      ...(scope?.signal ? { signal: scope.signal } : {}),
     },
-    { requireAuth: true }
+    { requireAuth: true, ...(scope ? { scope } : {}) }
   );
 
   return requireReminderItem(data.item);
@@ -193,24 +198,26 @@ export const updateRemoteReminderAction = async (
 
 export const updateRemoteReminderSchedule = async (
   reminderId: string,
-  text: string
+  text: string,
+  scope?: RemoteProfileSaveScope
 ) => {
   const { data } = await requestRemote<ReminderMutationResponse>(
     `/reminders/${encodeURIComponent(reminderId)}`,
     {
       method: "PATCH",
       body: JSON.stringify({ action: "schedule", text }),
+      ...(scope?.signal ? { signal: scope.signal } : {}),
     },
-    { requireAuth: true }
+    { requireAuth: true, ...(scope ? { scope } : {}) }
   );
 
   return requireReminderItem(data.item);
 };
 
-export const deleteRemoteReminder = async (reminderId: string) => {
+export const deleteRemoteReminder = async (reminderId: string, scope?: RemoteProfileSaveScope) => {
   await requestRemote<void>(
     `/reminders/${encodeURIComponent(reminderId)}`,
-    { method: "DELETE" },
-    { requireAuth: true }
+    { method: "DELETE", ...(scope?.signal ? { signal: scope.signal } : {}) },
+    { requireAuth: true, ...(scope ? { scope } : {}) }
   );
 };

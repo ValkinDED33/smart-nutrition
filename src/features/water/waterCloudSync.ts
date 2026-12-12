@@ -10,7 +10,7 @@ import {
   isCloudStateConflict,
   recoverLatestCloudSnapshotAfterConflict,
 } from "@features/auth/cloudConflictRecovery";
-import { syncRemoteWaterState } from "@shared/api/auth";
+import { syncRemoteWaterState, type RemoteProfileSaveScope } from "@shared/api/auth";
 import { resolveCloudSyncFailureMessage } from "@shared/lib/cloudSyncErrors";
 import { clearSyncOutbox } from "@shared/lib/syncOutbox";
 import type { WaterState } from "./waterSlice";
@@ -52,18 +52,22 @@ const getWaterSyncErrorMessage = (result: {
 export const saveWaterStateToCloud = async (
   dispatch: WaterSyncDispatch,
   water: WaterState,
-  confirmedAt = new Date().toISOString()
+  confirmedAt = new Date().toISOString(),
+  scope?: RemoteProfileSaveScope
 ) => {
+  scope?.assertCurrent();
   dispatch(markSyncStarted());
-  const result = await syncRemoteWaterState(water);
+  const result = scope ? await syncRemoteWaterState(water, scope) : await syncRemoteWaterState(water);
+  scope?.assertCurrent();
 
   if (!result.ok) {
     if (isCloudStateConflict(result)) {
       let recovered = false;
       try {
-        const snapshot = await recoverLatestCloudSnapshotAfterConflict(dispatch);
+        const snapshot = await recoverLatestCloudSnapshotAfterConflict(dispatch, scope);
         recovered = snapshot.water !== null && snapshot.water !== undefined;
       } catch {
+        scope?.assertCurrent();
         recovered = false;
       }
       const conflictError = new WaterStateConflictError(recovered);

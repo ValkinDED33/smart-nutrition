@@ -1242,7 +1242,8 @@ export const pushRemoteMealState = async (
 };
 
 export const pushRemoteWaterState = async (
-  water: unknown
+  water: unknown,
+  scope?: RemoteProfileSaveScope
 ): Promise<RemoteSyncResult> => {
   if (!isRemoteAuthMode()) {
     return {
@@ -1256,7 +1257,8 @@ export const pushRemoteWaterState = async (
   return getRemoteMutationResult("/water-state", {
     method: "PUT",
     body: JSON.stringify(water),
-  });
+    ...(scope ? { signal: scope.signal } : {}),
+  }, scope);
 };
 
 export const pushRemoteFridgeState = async (

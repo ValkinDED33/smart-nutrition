@@ -11,7 +11,10 @@ import {
   createRemoteProfileSaveScope,
   fetchRemoteAppState,
   pushRemoteProfileState,
+  pushRemoteWaterState,
+  type RemoteProfileSaveScope,
 } from "./authRemote";
+import { listRemoteReminders, createRemoteReminder, updateRemoteReminderAction, updateRemoteReminderSchedule, deleteRemoteReminder } from "./reminders";
 import {
   getClientStorageItem,
   removeClientStorageItem,
@@ -43,6 +46,8 @@ const HTTP_ONLY_COOKIE_SESSION_AUTH = "httpOnly-cookie-session";
 const SESSION_EXPIRED_MESSAGE = "Session expired.";
 const TEST_REMOTE_API_URL = "https://smart-nutrition.example/api";
 const REQUEST_ID_HEADER = "X-Request-Id";
+const SYNTHETIC_PASSWORD = "synthetic-unit-fixture";
+const OWNED_REMINDER_ID = "owned-reminder";
 
 describe("remote API base URL guards", () => {
   afterEach(() => {
@@ -74,7 +79,7 @@ describe("remote API base URL guards", () => {
     const user = { id: "draft-a", name: "QA", email: "draft-a@example.test" };
     const fetchMock = vi.fn().mockResolvedValueOnce(new Response(JSON.stringify({ user, snapshot: null }), { status: 200 }));
     vi.stubGlobal("fetch", fetchMock);
-    await remoteAuthProvider.login(user.email, "synthetic-unit-fixture");
+    await remoteAuthProvider.login(user.email, SYNTHETIC_PASSWORD);
     const scope = createRemoteProfileSaveScope(user.id);
     let finish!: (value: Response) => void;
     fetchMock.mockReturnValueOnce(new Promise<Response>((done) => { finish = done; }));
@@ -97,13 +102,52 @@ describe("remote API base URL guards", () => {
     const fresh = { ...previous, water: { consumedMl: 750 } };
     const fetchMock = vi.fn().mockResolvedValueOnce(new Response(JSON.stringify({ user, snapshot: previous }), { status: 200 }));
     vi.stubGlobal("fetch", fetchMock);
-    await remoteAuthProvider.login(user.email, "synthetic-unit-fixture");
+    await remoteAuthProvider.login(user.email, SYNTHETIC_PASSWORD);
     fetchMock.mockImplementation(async () => new Response(JSON.stringify(fresh), { status: 200 }));
     const scope = createRemoteProfileSaveScope(user.id);
     await expect(fetchRemoteAppState({ force: true, scope, cacheResult: false })).resolves.toEqual(fresh);
     expect(readCachedRemoteSnapshot()).toEqual(previous);
     await expect(fetchRemoteAppState({ force: true, scope })).resolves.toEqual(fresh);
     expect(readCachedRemoteSnapshot()).toEqual(fresh);
+  });
+
+  it.each([
+    { operation: "read", run: (scope: RemoteProfileSaveScope) => listRemoteReminders({ activeOnly: false, scope }) },
+    { operation: "create", run: (scope: RemoteProfileSaveScope) => createRemoteReminder({ type: "task", text: "Call QA at 10:00" }, scope) },
+    { operation: "update", run: (scope: RemoteProfileSaveScope) => updateRemoteReminderAction(OWNED_REMINDER_ID, "pause", {}, scope) },
+    { operation: "schedule", run: (scope: RemoteProfileSaveScope) => updateRemoteReminderSchedule(OWNED_REMINDER_ID, "12:00", scope) },
+    { operation: "delete", run: (scope: RemoteProfileSaveScope) => deleteRemoteReminder(OWNED_REMINDER_ID, scope) },
+  ].flatMap((testCase) => [200, 401].map((status) => ({ ...testCase, status }))))(
+    "rejects a late reminder $operation ($status) and never retries it in the next account", async ({ run, status }) => {
+    vi.stubGlobal("window", { location: { hostname: loopbackIpv4, origin: LOCAL_DEV_ORIGIN } });
+    const user = { id: "reminder-a", name: "QA", email: "reminder-a@example.test" };
+    const fetchMock = vi.fn().mockResolvedValueOnce(new Response(JSON.stringify({ user, snapshot: null }), { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+    await remoteAuthProvider.login(user.email, SYNTHETIC_PASSWORD);
+    let finish!: (response: Response) => void;
+    fetchMock.mockReturnValueOnce(new Promise<Response>((resolve) => { finish = resolve; }));
+    const pending = run(createRemoteProfileSaveScope(user.id));
+    setCachedRemoteStateOwner("reminder-b");
+    finish(new Response(JSON.stringify({ items: [], item: { id: OWNED_REMINDER_ID, title: "Private reminder" } }), { status }));
+    await expect(pending).rejects.toThrow();
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([200, 401])("does not cache or retry a late water response (%s) in another account", async (status) => {
+    vi.stubGlobal("window", { location: { hostname: loopbackIpv4, origin: LOCAL_DEV_ORIGIN } });
+    const user = { id: "water-a", name: "QA", email: "water-a@example.test" };
+    const fetchMock = vi.fn().mockResolvedValueOnce(new Response(JSON.stringify({ user, snapshot: null }), { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+    await remoteAuthProvider.login(user.email, SYNTHETIC_PASSWORD);
+    let finish!: (response: Response) => void;
+    fetchMock.mockReturnValueOnce(new Promise<Response>((resolve) => { finish = resolve; }));
+    const pending = pushRemoteWaterState({ consumedMl: 250 }, createRemoteProfileSaveScope(user.id));
+    setCachedRemoteStateOwner("water-b");
+    const next = { profile: null, meal: null, water: { consumedMl: 1500 }, fridge: null, community: null, updatedAt: "2026-12-12T12:00:00Z" };
+    writeCachedRemoteSnapshot(next);
+    finish(new Response(JSON.stringify({ meta: { updatedAt: "2026-12-12T10:00:00Z" } }), { status }));
+    expect((await pending).ok).toBe(false); expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(readCachedRemoteSnapshot()).toEqual(next);
   });
 
   it("shares the local same-origin proxy with auxiliary authenticated APIs", () => {

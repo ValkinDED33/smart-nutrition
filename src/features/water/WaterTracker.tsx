@@ -60,9 +60,10 @@ import {
   buildWaterStateAfterTargetChange,
   buildWaterStateAfterWeightTargetSync,
 } from "./waterSaveModel";
-import { resolveWaterCloudActionErrorMessage, useWaterCloudAction } from "./useWaterCloudAction";
+import { useWaterCloudAction } from "./useWaterCloudAction";
 import type { AppLanguage } from "../../shared/types/i18n";
 import { getAssistantDisplayName } from "@features/assistant/assistantDisplayName";
+import { CloudSnapshotReturnSync } from "@features/auth/CloudSnapshotReturnSync";
 
 const waterCopy = {
   uk: {
@@ -114,6 +115,7 @@ const waterCopy = {
     saveError: "Не вдалося зберегти воду в хмарі.",
     saveConflict: "Воду змінено на іншому пристрої. Завантажено актуальні дані. Перевірте об'єм перед новим додаванням.",
     saveConflictRecoveryFailed: "Воду змінено на іншому пристрої. Не вдалося завантажити актуальні дані. Оновіть сторінку перед наступною спробою.",
+    saveRetryExpired: "Дані води змінилися або почався новий день. Перевірте поточний об'єм перед новим додаванням.",
     rewardSyncWarning:
       "Воду збережено, але прогрес помічника тимчасово не синхронізувався.",
     saveInProgress: "Вода вже зберігається. Зачекайте кілька секунд.",
@@ -170,6 +172,7 @@ const waterCopy = {
     saveError: "Nie udało się zapisać wody w chmurze.",
     saveConflict: "Zapis wody zmienił się na innym urządzeniu. Wczytano aktualne dane. Sprawdź ilość przed kolejnym dodaniem.",
     saveConflictRecoveryFailed: "Zapis wody zmienił się na innym urządzeniu. Nie udało się wczytać aktualnych danych. Odśwież stronę przed kolejną próbą.",
+    saveRetryExpired: "Dane wody zmieniły się lub zaczął się nowy dzień. Sprawdź bieżącą ilość przed kolejnym dodaniem.",
     rewardSyncWarning:
       "Woda została zapisana, ale postęp asystenta chwilowo się nie zsynchronizował.",
     saveInProgress: "Woda już się zapisuje. Poczekaj kilka sekund.",
@@ -226,6 +229,7 @@ const waterCopy = {
     saveError: "Could not save water to cloud.",
     saveConflict: "Water changed on another device. The latest data is loaded. Check the amount before adding water again.",
     saveConflictRecoveryFailed: "Water changed on another device. The latest data could not be loaded. Reload the page before trying again.",
+    saveRetryExpired: "Water data changed or a new day started. Check the current amount before adding water again.",
     rewardSyncWarning:
       "Water was saved, but assistant progress could not sync yet.",
     saveInProgress: "Water is already being saved. Please wait a moment.",
@@ -280,8 +284,9 @@ const WaterTracker = () => {
       saveInProgress: copy.saveInProgress,
       saveConflict: copy.saveConflict,
       saveConflictRecoveryFailed: copy.saveConflictRecoveryFailed,
+      saveRetryExpired: copy.saveRetryExpired,
     }),
-    [copy.saveError, copy.saveInProgress, copy.saveConflict, copy.saveConflictRecoveryFailed],
+    [copy.saveError, copy.saveInProgress, copy.saveConflict, copy.saveConflictRecoveryFailed, copy.saveRetryExpired],
   );
   const waterAction = useWaterCloudAction(waterActionCopy);
   const {
@@ -300,7 +305,7 @@ const WaterTracker = () => {
   const [targetDraft, setTargetDraft] = useState<string | null>(null);
   const [glassSizeDraft, setGlassSizeDraft] = useState<string | null>(null);
   const [reminderMessage, setReminderMessage] = useState<string | null>(null);
-  const [saveError, setSaveError] = useState<string | null>(null);
+  const [rewardWarning, setRewardWarning] = useState<string | null>(null);
   const didSyncWaterDay = useRef(false);
   const lastAutoTargetWeightRef = useRef<number | null>(null);
   const targetInputValue = targetDraft ?? String(water.dailyWaterGoal);
@@ -316,18 +321,17 @@ const WaterTracker = () => {
 
   const saveWaterState = useCallback(
     async (nextWater: WaterState) => {
-      setSaveError(null);
+      setRewardWarning(null);
       clearWaterActionError();
 
       try {
         await runWaterStateSave(nextWater);
         return true;
-      } catch (caughtError) {
-        setSaveError(resolveWaterCloudActionErrorMessage(caughtError, waterActionCopy));
+      } catch {
         return false;
       }
     },
-    [clearWaterActionError, runWaterStateSave, waterActionCopy],
+    [clearWaterActionError, runWaterStateSave],
   );
 
   const persistAutomaticWaterState = useCallback(
@@ -559,7 +563,7 @@ const WaterTracker = () => {
       if (receipt.awardedEvents.includes("water_logged")) companionRewardPayload =
         createCompanionRewardAnalyticsPayload("water_logged");
     } catch {
-      setSaveError(copy.rewardSyncWarning);
+      setRewardWarning(copy.rewardSyncWarning);
     }
 
     trackRuntimeEvent("water_added", {
@@ -722,6 +726,7 @@ const WaterTracker = () => {
   return (
     <SectionCard>
       <Stack spacing={{ xs: 1.15, md: 2.5 }}>
+        <CloudSnapshotReturnSync paused={savingWater || waterRequiresReload || editingSlot !== null || targetDraft !== null || glassSizeDraft !== null} />
         <Stack spacing={{ xs: 0.25, md: 0.6 }}>
           <Typography
             component="h2"
@@ -747,7 +752,7 @@ const WaterTracker = () => {
             {reminderMessage}
           </Alert>
         ) : null}
-        {saveError || waterActionError ? (
+        {rewardWarning || waterActionError ? (
           <Alert
             severity="error"
             action={
@@ -761,10 +766,8 @@ const WaterTracker = () => {
                   size="small"
                   disabled={savingWater || waterRequiresReload}
                   onClick={() => {
-                    setSaveError(null);
-                    void retryLastWaterSave().catch(() => {
-                      setSaveError(copy.saveError);
-                    });
+                    setRewardWarning(null);
+                    void retryLastWaterSave().catch(() => undefined);
                   }}
                 >
                   {copy.retry}
@@ -772,11 +775,11 @@ const WaterTracker = () => {
               ) : undefined
             }
             onClose={waterRequiresReload ? undefined : () => {
-              setSaveError(null);
+              setRewardWarning(null);
               clearWaterActionError();
             }}
           >
-            {saveError ?? waterActionError}
+            {waterActionError ?? rewardWarning}
           </Alert>
         ) : null}
 
@@ -970,7 +973,7 @@ const WaterTracker = () => {
             disabled={savingWater || waterRequiresReload}
             onChange={(event) => {
               setTargetDraft(event.target.value);
-              setSaveError(null);
+              setRewardWarning(null);
               clearWaterActionError();
             }}
             onBlur={saveWaterTargetDraft}
@@ -997,7 +1000,7 @@ const WaterTracker = () => {
             disabled={savingWater || waterRequiresReload}
             onChange={(event) => {
               setGlassSizeDraft(event.target.value);
-              setSaveError(null);
+              setRewardWarning(null);
               clearWaterActionError();
             }}
             onBlur={saveGlassSizeDraft}
@@ -1212,7 +1215,7 @@ const WaterTracker = () => {
                 onChange={(event) => {
                   const value = event.target.value;
                   const nextValue = Number(value);
-                  setSaveError(null);
+                  setRewardWarning(null);
                   clearWaterActionError();
                   setPartialAmountMl(
                     value === "" || !Number.isFinite(nextValue)

@@ -2,6 +2,9 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   listRemoteReminders,
   updateRemoteReminderAction,
+  createRemoteReminder,
+  updateRemoteReminderSchedule,
+  deleteRemoteReminder,
 } from "./reminders";
 
 const authRemoteMock = vi.hoisted(() => ({
@@ -35,6 +38,33 @@ const createReminderItem = (overrides = {}) => ({
 describe("reminders api", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+  });
+
+  it.each([undefined, null, {}, { items: null }, { items: [createReminderItem(), { id: "broken" }] }])(
+    "rejects an incomplete list instead of replacing existing reminders with an empty result: %j", async (data) => {
+      authRemoteMock.requestRemote.mockResolvedValueOnce({ data });
+      await expect(listRemoteReminders()).rejects.toThrow();
+    },
+  );
+
+  it("accepts a confirmed empty list", async () => {
+    authRemoteMock.requestRemote.mockResolvedValueOnce({ data: { items: [] } });
+    await expect(listRemoteReminders()).resolves.toEqual([]);
+  });
+
+  it("passes the existing owner scope and abort signal through every reminder operation", async () => {
+    const scope = { expectedUserId: "reminder-owner", signal: new AbortController().signal, assertCurrent: vi.fn() };
+    authRemoteMock.requestRemote.mockResolvedValue({ data: { items: [], item: createReminderItem() } });
+    await listRemoteReminders({ activeOnly: false, scope });
+    await createRemoteReminder({ type: "task", text: "Call QA at 10:00" }, scope);
+    await updateRemoteReminderAction("task-1", "pause", {}, scope);
+    await updateRemoteReminderSchedule("task-1", "12:00", scope);
+    await deleteRemoteReminder("task-1", scope);
+    expect(authRemoteMock.requestRemote).toHaveBeenCalledTimes(5);
+    for (const call of authRemoteMock.requestRemote.mock.calls) {
+      expect(call[1]).toEqual(expect.objectContaining({ signal: scope.signal }));
+      expect(call[2]).toEqual({ requireAuth: true, scope });
+    }
   });
 
   it("lists inactive and active reminders when requested", async () => {

@@ -68,6 +68,7 @@ import { useAppColorMode } from "../shared/theme/colorMode";
 import { bottomSheetVariants, fadeUpVariants } from "@shared/ui/motion";
 import { AIMasterBlueprintPanel, SectionCard, SectionTabs } from "@shared/ui";
 import SyncStatusChip from "@widgets/SyncStatusChip";
+import { CloudSnapshotReturnSync } from "@features/auth/CloudSnapshotReturnSync";
 import type { AppLanguage } from "@shared/types/i18n";
 
 const COMMON_KCAL_KEY = "common.kcal";
@@ -153,6 +154,7 @@ const homeCopy = {
     waterSaveInProgress: "Вода вже зберігається. Зачекайте кілька секунд.",
     waterSaveConflict: "Воду змінено на іншому пристрої. Завантажено актуальні дані. Перевірте об'єм перед новим додаванням.",
     waterSaveConflictRecoveryFailed: "Воду змінено на іншому пристрої. Не вдалося завантажити актуальні дані. Оновіть сторінку перед наступною спробою.",
+    waterRetryExpired: "Дані води змінилися або почався новий день. Перевірте поточний об'єм перед новим додаванням.",
     waterRetry: "Повторити",
     waterReload: "Оновити сторінку",
     close: "Закрити",
@@ -239,6 +241,7 @@ const homeCopy = {
     waterSaveInProgress: "Woda już się zapisuje. Poczekaj kilka sekund.",
     waterSaveConflict: "Zapis wody zmienił się na innym urządzeniu. Wczytano aktualne dane. Sprawdź ilość przed kolejnym dodaniem.",
     waterSaveConflictRecoveryFailed: "Zapis wody zmienił się na innym urządzeniu. Nie udało się wczytać aktualnych danych. Odśwież stronę przed kolejną próbą.",
+    waterRetryExpired: "Dane wody zmieniły się lub zaczął się nowy dzień. Sprawdź bieżącą ilość przed kolejnym dodaniem.",
     waterRetry: "Ponów",
     waterReload: "Odśwież stronę",
     close: "Zamknij",
@@ -325,6 +328,7 @@ const homeCopy = {
     waterSaveInProgress: "Water is already being saved. Please wait a moment.",
     waterSaveConflict: "Water changed on another device. The latest data is loaded. Check the amount before adding water again.",
     waterSaveConflictRecoveryFailed: "Water changed on another device. The latest data could not be loaded. Reload the page before trying again.",
+    waterRetryExpired: "Water data changed or a new day started. Check the current amount before adding water again.",
     waterRetry: "Retry",
     waterReload: "Reload page",
     close: "Close",
@@ -435,8 +439,9 @@ const HomePage = () => {
       saveInProgress: copy.waterSaveInProgress,
       saveConflict: copy.waterSaveConflict,
       saveConflictRecoveryFailed: copy.waterSaveConflictRecoveryFailed,
+      saveRetryExpired: copy.waterRetryExpired,
     }),
-    [copy.waterSaveFailed, copy.waterSaveInProgress, copy.waterSaveConflict, copy.waterSaveConflictRecoveryFailed]
+    [copy.waterSaveFailed, copy.waterSaveInProgress, copy.waterSaveConflict, copy.waterSaveConflictRecoveryFailed, copy.waterRetryExpired]
   );
   const {
     clearError: clearWaterActionError,
@@ -747,6 +752,7 @@ const HomePage = () => {
       }}
     >
       <Stack spacing={{ xs: 0.8, md: 2.4 }}>
+      <CloudSnapshotReturnSync paused={savingWater || waterRequiresReload || quickAddOpen} />
       {waterActionError ? (
         <Alert
           severity="warning"

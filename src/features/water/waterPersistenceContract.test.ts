@@ -18,7 +18,12 @@ describe("water persistence contract", () => {
     expect(source).toContain("replaceWaterState");
     expect(source).toContain("runWaterStateSave");
     expect(source).toContain("retryLastWaterSave");
-    expect(source).toContain("failedWaterRef.current = nextWater");
+    expect(source).toContain("control.failed = { water: nextWater, baseline, day, scope }");
+    expect(source).toContain("pending.baseline !== store.getState().water");
+    expect(source).toContain("pending.day !== createWaterDayKey()");
+    expect(source).toContain("pending.scope.assertCurrent()");
+    expect(source).toContain("createRemoteProfileSaveScope");
+    expect(source).toContain("isCurrentControl(control)");
     expect(source).toContain("surfaceFailure");
     expect(source).toContain("resolveWaterCloudActionErrorMessage");
     expect(source).toContain("copy.saveFailed");

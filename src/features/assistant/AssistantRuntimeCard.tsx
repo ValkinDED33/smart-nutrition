@@ -150,6 +150,7 @@ const cardCopy = {
     retryHistory: "Повторити",
     refreshingData: "Оновлюємо дані...",
     refreshError: "Дію підтверджено, але дані на екрані не оновилися. Оновіть дані, не повторюйте команду.",
+    contextError: "Не вдалося оновити поточні дані. Оновіть їх перед новим повідомленням.",
     retryData: "Оновити дані",
     resetConversation: "Очистити розмову",
     quickTitle: "Швидкі питання",
@@ -185,6 +186,7 @@ const cardCopy = {
     retryHistory: "Ponów",
     refreshingData: "Odświeżam dane...",
     refreshError: "Działanie zostało potwierdzone, ale dane na ekranie nie zostały odświeżone. Odśwież dane, nie powtarzaj polecenia.",
+    contextError: "Nie udało się odświeżyć bieżących danych. Odśwież je przed wysłaniem nowej wiadomości.",
     retryData: "Odśwież dane",
     resetConversation: "Wyczyść rozmowę",
     quickTitle: "Szybkie pytania",
@@ -220,6 +222,7 @@ const cardCopy = {
     retryHistory: "Retry",
     refreshingData: "Refreshing data...",
     refreshError: "The action is confirmed, but the screen data could not refresh. Refresh data, do not repeat the command.",
+    contextError: "Could not refresh your current data. Refresh it before sending a new message.",
     retryData: "Refresh data",
     resetConversation: "Clear conversation",
     quickTitle: "Quick questions",
@@ -355,13 +358,17 @@ const AssistantRuntimeSession = () => {
   const [resetOpen, setResetOpen] = useState(false);
   const [historyLoadState, setHistoryLoadState] = useState<"loading" | "ready" | "failed">("loading");
   const [historyAttempt, setHistoryAttempt] = useState(0);
-  const [dataRefreshState, setDataRefreshState] = useState<"idle" | "pending" | "failed">("idle");
-  const requiredSlicesRef = useRef<SnapshotSlice[]>([]);
+  const [dataRefreshState, setDataRefreshState] = useState<"idle" | "pending" | "failed">("pending");
+  const [refreshReason, setRefreshReason] = useState<"context" | "action">("context");
+  const requiredSlicesRef = useRef<SnapshotSlice[]>(["profile", "meal", "water"]);
+  const dataReadInFlightRef = useRef(false);
+  const [resumeVersion, setResumeVersion] = useState(0);
+  const resumePendingRef = useRef(false);
   const inFlightRef = useRef(false);
   const mountedRef = useRef(false);
   const historyReady = activeUserId === userId && storedHistoryReady && historyLoadState === "ready";
   const actionsReady = historyReady && dataRefreshState === "idle";
-  const messages = historyReady ? storedMessages : EMPTY_MESSAGES;
+  const messages = activeUserId === userId && storedHistoryReady ? storedMessages : EMPTY_MESSAGES;
   const transcriptRef = useRef<HTMLDivElement>(null);
   const followLatestRef = useRef(true);
 
@@ -373,6 +380,25 @@ const AssistantRuntimeSession = () => {
     mountedRef.current && reduxStore.getState().auth.user?.id === userId &&
     useAssistantChatStore.getState().activeUserId === userId,
   [reduxStore, userId]);
+
+  const refreshData = useCallback(() => {
+    if (!userId || dataReadInFlightRef.current) return Promise.resolve(false);
+    dataReadInFlightRef.current = true;
+    return dispatch(pullLatestCloudSnapshot({ expectedUserId: userId, preserveLocalChanges: true,
+      requiredSlices: requiredSlicesRef.current })).unwrap()
+      .then(() => {
+        dataReadInFlightRef.current = false;
+        if (!isCurrentSession()) return false;
+        requiredSlicesRef.current = [];
+        setDataRefreshState("idle");
+        return true;
+      })
+      .catch(() => {
+        dataReadInFlightRef.current = false;
+        if (isCurrentSession()) setDataRefreshState("failed");
+        return false;
+      });
+  }, [dispatch, isCurrentSession, userId]);
 
   useEffect(() => {
     const transcript = transcriptRef.current;
@@ -478,11 +504,13 @@ const AssistantRuntimeSession = () => {
       };
     }
 
-    const welcomeMessage = getWelcomeMessage();
-
+    const cachedChat = useAssistantChatStore.getState();
+    const hasOwnedHistory = cachedChat.activeUserId === userId && cachedChat.historyReady;
     setActiveUserId(userId);
-    setHistoryReady(false);
-    setMessages([]);
+    if (!hasOwnedHistory) {
+      setHistoryReady(false);
+      setMessages([]);
+    }
 
     void loadAssistantConversationHistory(userId)
       .then((history) => {
@@ -490,7 +518,7 @@ const AssistantRuntimeSession = () => {
           return;
         }
 
-        setMessages(history.length > 0 ? history : [welcomeMessage]);
+        setMessages(history);
         setHistoryReady(true);
         setHistoryLoadState("ready");
       })
@@ -515,29 +543,55 @@ const AssistantRuntimeSession = () => {
     userId,
   ]);
 
+  useEffect(() => { void refreshData(); }, [refreshData]);
+
+  useEffect(() => {
+    if (historyReady && dataRefreshState === "idle" && messages.length === 0 && isCurrentSession()) {
+      setMessages([getWelcomeMessage()]);
+    }
+  }, [dataRefreshState, historyReady, isCurrentSession, messages.length, setMessages]);
+
+  useEffect(() => {
+    let away = document.visibilityState === "hidden";
+    const markAway = () => { away = true; };
+    const refreshOnReturn = () => {
+      if (document.visibilityState === "hidden") { away = true; return; }
+      if (!away) return;
+      away = false;
+      resumePendingRef.current = true;
+      setResumeVersion((version) => version + 1);
+    };
+    window.addEventListener("blur", markAway);
+    window.addEventListener("focus", refreshOnReturn);
+    document.addEventListener("visibilitychange", refreshOnReturn);
+    return () => {
+      window.removeEventListener("blur", markAway);
+      window.removeEventListener("focus", refreshOnReturn);
+      document.removeEventListener("visibilitychange", refreshOnReturn);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!resumePendingRef.current || loading || dataReadInFlightRef.current || historyLoadState === "loading" ||
+      document.visibilityState === "hidden" || !isCurrentSession()) return;
+    resumePendingRef.current = false;
+    requiredSlicesRef.current = ["profile", "meal", "water"];
+    setRefreshReason("context");
+    setDataRefreshState("pending");
+    void refreshData();
+    setHistoryLoadState("loading");
+    setHistoryAttempt((attempt) => attempt + 1);
+  }, [dataRefreshState, historyLoadState, isCurrentSession, loading, refreshData, resumeVersion]);
+
   if (!user) {
     return null;
   }
 
-  const refreshConfirmedData = async () => {
-    setDataRefreshState("pending");
-    try {
-      await dispatch(pullLatestCloudSnapshot({ expectedUserId: user.id, preserveLocalChanges: true,
-        requiredSlices: requiredSlicesRef.current })).unwrap();
-      if (!isCurrentSession()) return false;
-      requiredSlicesRef.current = [];
-      setDataRefreshState("idle");
-      return true;
-    } catch {
-      if (isCurrentSession()) setDataRefreshState("failed");
-      return false;
-    }
-  };
-
   const handleRetryData = async () => {
     if (inFlightRef.current || !isCurrentSession() || requiredSlicesRef.current.length === 0) return;
     inFlightRef.current = true;
-    try { await refreshConfirmedData(); }
+    setDataRefreshState("pending");
+    try { await refreshData(); }
     finally { inFlightRef.current = false; }
   };
 
@@ -547,7 +601,7 @@ const AssistantRuntimeSession = () => {
   ) => {
     const trimmedQuestion = nextQuestion.trim();
 
-    if (!trimmedQuestion || inFlightRef.current || requiredSlicesRef.current.length > 0 || !historyReady || !isCurrentSession()) {
+    if (!trimmedQuestion || inFlightRef.current || resumePendingRef.current || requiredSlicesRef.current.length > 0 || !historyReady || !isCurrentSession()) {
       return;
     }
 
@@ -587,7 +641,11 @@ const AssistantRuntimeSession = () => {
       setMessages(savedMessages);
 
       requiredSlicesRef.current = getConfirmedSnapshotSlices(response.actions);
-      if (requiredSlicesRef.current.length > 0 && !await refreshConfirmedData()) return;
+      if (requiredSlicesRef.current.length > 0) {
+        setRefreshReason("action");
+        setDataRefreshState("pending");
+        if (!await refreshData()) return;
+      }
       if (!isCurrentSession()) return;
 
       if (targetRoute) {
@@ -622,7 +680,7 @@ const AssistantRuntimeSession = () => {
   };
 
   const handleResetConversation = async () => {
-    if (inFlightRef.current || requiredSlicesRef.current.length > 0 || !historyReady || !isCurrentSession()) {
+    if (inFlightRef.current || resumePendingRef.current || requiredSlicesRef.current.length > 0 || !historyReady || !isCurrentSession()) {
       return;
     }
 
@@ -748,7 +806,7 @@ const AssistantRuntimeSession = () => {
         {dataRefreshState === "failed" ? <Alert severity="warning" action={
           <Button color="inherit" size="small" onClick={() => { void handleRetryData(); }}
             sx={{ minHeight: 44 }}>{copy.retryData}</Button>
-        }>{copy.refreshError}</Alert> : null}
+        }>{refreshReason === "action" ? copy.refreshError : copy.contextError}</Alert> : null}
         {error ? <Alert severity="warning">{error}</Alert> : null}
 
         <Stack component="form" data-assistant-composer="true" direction="row" spacing={1} alignItems="flex-end"
