@@ -1,4 +1,4 @@
-import type { CompanionCatalogItem } from "../types";
+import type { CompanionCatalogItem, CompanionCatalogLocale } from "../types";
 
 const text = (uk: string, pl: string, en: string) => ({ uk, pl, en });
 
@@ -662,3 +662,17 @@ export const companionShopCatalog: CompanionCatalogItem[] = [
 
 export const getCompanionCatalogItemById = (itemId: string) =>
   companionShopCatalog.find((item) => item.id === itemId) ?? null;
+
+export const getCompanionKindLabel = (kind: string, locale: CompanionCatalogLocale) => {
+  const item = companionShopCatalog.find((candidate) => candidate.companionKind === kind);
+  // Keep the legacy kind readable without replacing an existing user's appearance.
+  const labels = item?.title ?? (kind === "dog"
+    ? text("Собака", "Pies", "Dog")
+    : text("AI-помічник", "Asystent AI", "AI assistant"));
+
+  switch (locale) {
+    case "pl": return labels.pl;
+    case "en": return labels.en;
+    default: return labels.uk;
+  }
+};

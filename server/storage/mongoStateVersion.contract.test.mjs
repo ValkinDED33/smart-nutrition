@@ -13,10 +13,13 @@ describe("Mongo state version contract", () => {
   it("guards snapshot writes with the caller base version inside one transaction", () => {
     expect(mongoStorageSource).toContain("const session = client.startSession()");
     expect(mongoStorageSource).toContain("await session.withTransaction(async () =>");
-    expect(mongoStorageSource).toContain("baseVersion ? { userId, updatedAt: baseVersion } : { userId }");
+    expect(mongoStorageSource).toContain("baseVersion ? { userId, updatedAt: baseVersion } : { userId, updatedAt: null }");
     expect(mongoStorageSource).toContain("{ upsert: !baseVersion, session }");
     expect(mongoStorageSource).toContain("stateUpdate.matchedCount === 0");
     expect(mongoStorageSource).toContain("\"STATE_CONFLICT\"");
+    expect(mongoStorageSource).toContain("return { ...normalizedSyncContext, baseVersion: meta.updatedAt ?? null }");
+    expect(mongoStorageSource).toContain("if (requireTransaction || !isMongoTransactionUnsupportedError(error))");
+    expect(mongoStorageSource).toContain("requireTransaction: true");
   });
 
   it("falls back without masking real conflicts when Mongo transactions are unsupported", () => {

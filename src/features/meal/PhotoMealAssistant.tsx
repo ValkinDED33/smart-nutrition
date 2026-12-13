@@ -42,6 +42,8 @@ import { selectInputValue } from "../../shared/lib/inputSelection";
 import { addMealEntriesToCloud } from "./mealCloudSync";
 import { useMealActionFeedback } from "./useMealActionFeedback";
 import { searchProducts } from "../../shared/api/products";
+import { captureRemoteStateOwner } from "@shared/lib/remoteStateCache";
+import { createRemoteProfileSaveScope } from "@shared/api/authRemote";
 
 const FLEX_START_ALIGNMENT = "flex-start";
 const PHOTO_BORDER_SOFT_COLOR = "var(--sn-border-soft)";
@@ -629,6 +631,7 @@ export const PhotoMealAssistant = ({ mealType }: Props) => {
   const meal = useSelector((state: RootState) => state.meal);
   const { appLanguage, t } = useLanguage();
   const copy = getPhotoCopy(appLanguage);
+  const [owner] = useState(captureRemoteStateOwner);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [analysis, setAnalysis] = useState<PhotoMealAnalysis | null>(null);
   const [portionSize, setPortionSize] = useState<PhotoPortionSize>("regular");
@@ -644,7 +647,12 @@ export const PhotoMealAssistant = ({ mealType }: Props) => {
   const [error, setError] = useState<string | null>(null);
   const photoRequestRef = useRef(0);
   const draftSaveRef = useRef<number | null>(null);
-  useEffect(() => () => { photoRequestRef.current += 1; }, []);
+  const analysisControllerRef = useRef<AbortController | null>(null);
+  useEffect(() => () => {
+    photoRequestRef.current += 1;
+    analysisControllerRef.current?.abort();
+  }, []);
+  const isCurrentPhoto = (requestId: number) => requestId === photoRequestRef.current && owner.isCurrent();
   const {
     notice: mealActionNotice,
     runMealAction,
@@ -721,11 +729,15 @@ export const PhotoMealAssistant = ({ mealType }: Props) => {
   const betterPhotoGuidanceVisible = analysis ? shouldShowBetterPhotoGuidance(analysis) : false;
 
   const handleFileChange = async (file: File | null) => {
-    if (!file || isSavingAction(PHOTO_DRAFT_ACTION_ID)) {
+    if (!file || !owner.ownerUserId || !owner.isCurrent() || isSavingAction(PHOTO_DRAFT_ACTION_ID)) {
       return;
     }
 
     const requestId = ++photoRequestRef.current;
+    analysisControllerRef.current?.abort();
+    const controller = new AbortController();
+    analysisControllerRef.current = controller;
+    const scope = createRemoteProfileSaveScope(owner.ownerUserId, controller.signal, owner.isCurrent);
     setIsRecognizing(true);
     setIsResolvingProducts(false);
     setPreviewUrl(null);
@@ -739,13 +751,13 @@ export const PhotoMealAssistant = ({ mealType }: Props) => {
     try {
       const dataUrl = await readPhotoFileAsDataUrl(file);
 
-      if (requestId !== photoRequestRef.current) return;
+      if (!isCurrentPhoto(requestId)) return;
       setPreviewUrl(dataUrl);
 
       try {
-        const remoteAnalysis = await analyzeMealPhoto(dataUrl, mealType, appLanguage);
+        const remoteAnalysis = await analyzeMealPhoto(dataUrl, mealType, appLanguage, scope);
 
-        if (requestId !== photoRequestRef.current) return;
+        if (!isCurrentPhoto(requestId)) return;
         if (!remoteAnalysis) {
           throw new Error("PHOTO_ANALYSIS_UNAVAILABLE");
         }
@@ -765,14 +777,14 @@ export const PhotoMealAssistant = ({ mealType }: Props) => {
         setQuantityDrafts({});
         setAnalysisMode("cloud");
       } catch {
-        if (requestId !== photoRequestRef.current) return;
+        if (!isCurrentPhoto(requestId)) return;
         setAnalysis(createUnavailablePhotoAnalysis(copy));
         setSelectedItemIndexes([]);
         setQuantityDrafts({});
         setAnalysisMode("cloud");
       }
     } catch (readError) {
-      if (requestId !== photoRequestRef.current) return;
+      if (!isCurrentPhoto(requestId)) return;
       const message =
         readError instanceof Error && readError.message === "UNSUPPORTED_PHOTO_TYPE"
           ? copy.invalidType
@@ -782,13 +794,14 @@ export const PhotoMealAssistant = ({ mealType }: Props) => {
 
       setError(message);
     } finally {
-      if (requestId === photoRequestRef.current) setIsRecognizing(false);
+      if (isCurrentPhoto(requestId)) setIsRecognizing(false);
     }
   };
 
   const handleRemovePhoto = () => {
     if (isSavingAction(PHOTO_DRAFT_ACTION_ID)) return;
     photoRequestRef.current += 1;
+    analysisControllerRef.current?.abort();
     setIsRecognizing(false);
     setIsResolvingProducts(false);
     setPreviewUrl(null);
@@ -958,7 +971,7 @@ export const PhotoMealAssistant = ({ mealType }: Props) => {
 
   const handleAddDraft = async () => {
     const requestId = photoRequestRef.current;
-    if (!analysis || draftSaveRef.current === requestId || isSavingAction(PHOTO_DRAFT_ACTION_ID)) {
+    if (!analysis || !owner.ownerUserId || !isCurrentPhoto(requestId) || draftSaveRef.current === requestId || isSavingAction(PHOTO_DRAFT_ACTION_ID)) {
       return;
     }
 
@@ -982,7 +995,7 @@ export const PhotoMealAssistant = ({ mealType }: Props) => {
       setProductResolutionNotice(null);
       setIsResolvingProducts(true);
       const matchedProducts = await resolveConfirmedPhotoProducts(selectedItems);
-      if (requestId !== photoRequestRef.current) return;
+      if (!isCurrentPhoto(requestId)) return;
       const matchedCount = matchedProducts.filter(Boolean).length;
       setIsResolvingProducts(false);
       const resolvedEntries = createConfirmedPhotoEntries(
@@ -1000,7 +1013,7 @@ export const PhotoMealAssistant = ({ mealType }: Props) => {
         kind: "add",
         action: () => addMealEntriesToCloud(dispatch, meal, resolvedEntries),
       });
-      if (saved && requestId === photoRequestRef.current) {
+      if (saved && isCurrentPhoto(requestId)) {
         setProductResolutionNotice(
           matchedCount === selectedItems.length
             ? { severity: "success", text: copy.productLookupMatched }
@@ -1009,9 +1022,11 @@ export const PhotoMealAssistant = ({ mealType }: Props) => {
       }
     } finally {
       if (draftSaveRef.current === requestId) draftSaveRef.current = null;
-      if (requestId === photoRequestRef.current) setIsResolvingProducts(false);
+      if (isCurrentPhoto(requestId)) setIsResolvingProducts(false);
     }
   };
+
+  if (!owner.isCurrent()) return null;
 
   return (
     <Paper

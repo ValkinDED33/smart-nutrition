@@ -1,5 +1,7 @@
 import crypto from "node:crypto";
 import { normalizeOnboardingDraft } from "../../contracts/onboardingDraft.mjs";
+import { normalizeMealDraftState } from "../../contracts/mealEntryDraft.mjs";
+import { applyMealEntryCommand, preserveMealDraftState } from "../lib/mealEntryDrafts.mjs";
 import { createPostgresSupportRepository } from "./supportPostgres.mjs";
 import { SUPPORT_SQL_V1, SUPPORT_POSTGRES_DELETE_TRIGGER } from "./supportSql.mjs";
 import { createPostgresCommunityRepository } from "./communityPostgres.mjs";
@@ -200,7 +202,7 @@ const normalizeProductCollection = (value, prefix) =>
     ? value.map((item, index) => normalizeProduct(item, `${prefix}-${index}`))
     : [];
 
-const normalizeMealState = (value) => {
+const normalizeMealState = (value, ownerUserId) => {
   const fallback = createInitialMealState();
   const record = value && typeof value === "object" && !Array.isArray(value) ? value : {};
   const items = normalizeMealEntries(record.items);
@@ -214,6 +216,7 @@ const normalizeMealState = (value) => {
     savedProducts: normalizeProductCollection(record.savedProducts, "saved"),
     recentProducts: normalizeProductCollection(record.recentProducts, "recent"),
     personalBarcodeProducts: normalizeProductCollection(record.personalBarcodeProducts, "barcode"),
+    ...normalizeMealDraftState(record, ownerUserId),
   };
 };
 
@@ -264,7 +267,7 @@ const normalizeCommunityState = (value) => ({
 
 const normalizeSnapshotForUser = (snapshot, user) => ({
   profile: normalizeProfileState(snapshot?.profile, user),
-  meal: normalizeMealState(snapshot?.meal),
+  meal: normalizeMealState(snapshot?.meal, user.id),
   water: normalizeWaterState(snapshot?.water),
   fridge: normalizeFridgeState(snapshot?.fridge),
   community: normalizeCommunityState(snapshot?.community),
@@ -821,12 +824,15 @@ export const createPostgresStorage = async ({
       profile: snapshotRow.profile_json, meal: snapshotRow.meal_json, water: snapshotRow.water_json,
       companion: legacyCompanion,
     } : null, user), sessions: (await connection.query("SELECT created_at AS \"createdAt\" FROM sessions WHERE user_id = $1", [userId])).rows };
-  }, onChanged: (connection, userId, now) => connection.query("UPDATE snapshots SET updated_at = $2 WHERE user_id = $1", [userId, now]) });
+  }, onChanged: async (connection, userId) => {
+    const row = (await connection.query("SELECT updated_at FROM snapshots WHERE user_id = $1 FOR UPDATE", [userId])).rows[0];
+    await connection.query("UPDATE snapshots SET updated_at = $2 WHERE user_id = $1", [userId, nextSnapshotVersion(row?.updated_at)]);
+  } });
 
   const backupWriteTracker = new Map();
 
-  const queryOne = async (sql, params = []) => {
-    const result = await pool.query(sql, params);
+  const queryOne = async (sql, params = [], connection = pool) => {
+    const result = await connection.query(sql, params);
     return result.rows[0] ?? null;
   };
 
@@ -835,8 +841,8 @@ export const createPostgresStorage = async ({
     return result.rows;
   };
 
-  const getResolvedUser = async (userId) =>
-    mapUserRow(await queryOne("SELECT * FROM users WHERE id = $1 LIMIT 1", [userId]));
+  const getResolvedUser = async (userId, connection = pool) =>
+    mapUserRow(await queryOne("SELECT * FROM users WHERE id = $1 LIMIT 1", [userId], connection));
 
   const pruneUserBackups = (userId) => {
     const userBackupDir = path.join(backupDir, userId);
@@ -945,6 +951,14 @@ export const createPostgresStorage = async ({
         : null,
   });
 
+  const snapshotMetaFromRow = (row) => ({
+    updatedAt: row?.updated_at ?? null,
+    profileUpdatedAt: row?.profile_updated_at ?? row?.updated_at ?? null,
+    mealUpdatedAt: row?.meal_updated_at ?? row?.updated_at ?? null,
+    waterUpdatedAt: row?.water_updated_at ?? row?.updated_at ?? null,
+    backupEnabled: row?.backup_enabled ?? true,
+    lastWriterDeviceId: row?.last_writer_device_id ?? null,
+  });
   const getSnapshotMeta = async (userId) => {
     const row = await queryOne(
       `
@@ -957,26 +971,14 @@ export const createPostgresStorage = async ({
       [userId]
     );
 
-    return {
-      updatedAt: row?.updated_at ?? null,
-      profileUpdatedAt: row?.profile_updated_at ?? row?.updated_at ?? null,
-      mealUpdatedAt: row?.meal_updated_at ?? row?.updated_at ?? null,
-      waterUpdatedAt: row?.water_updated_at ?? row?.updated_at ?? null,
-      backupEnabled: row?.backup_enabled ?? true,
-      lastWriterDeviceId: row?.last_writer_device_id ?? null,
-    };
+    return snapshotMetaFromRow(row);
   };
 
   const assertNoStateConflict = async (userId, syncContext = undefined) => {
     const normalizedSyncContext = normalizeSyncContext(syncContext);
-
-    if (!normalizedSyncContext.baseVersion) {
-      return normalizedSyncContext;
-    }
-
     const meta = await getSnapshotMeta(userId);
 
-    if (meta.updatedAt && meta.updatedAt !== normalizedSyncContext.baseVersion) {
+    if (normalizedSyncContext.baseVersion && meta.updatedAt !== normalizedSyncContext.baseVersion) {
       throw new StateApiError(
         "STATE_CONFLICT",
         "Cloud data changed on another device. Pull the latest cloud state before retrying.",
@@ -984,7 +986,12 @@ export const createPostgresStorage = async ({
       );
     }
 
-    return normalizedSyncContext;
+    return { ...normalizedSyncContext, baseVersion: meta.updatedAt ?? null };
+  };
+
+  const nextSnapshotVersion = (baseVersion) => {
+    const previous = Date.parse(baseVersion ?? "");
+    return new Date(Math.max(Date.now(), (Number.isFinite(previous) ? previous : 0) + 1)).toISOString();
   };
 
   const upsertSnapshotRow = async (
@@ -996,11 +1003,12 @@ export const createPostgresStorage = async ({
       mealUpdatedAt = undefined,
       waterUpdatedAt = undefined,
       deviceId = undefined,
+      baseVersion = null,
     } = {}
   ) => {
     const existingMeta = await getSnapshotMeta(userId);
 
-    await pool.query(
+    const result = await pool.query(
       `
         INSERT INTO snapshots (
           user_id,
@@ -1029,6 +1037,8 @@ export const createPostgresStorage = async ({
           meal_updated_at = COALESCE(EXCLUDED.meal_updated_at, snapshots.meal_updated_at, EXCLUDED.updated_at),
           water_updated_at = COALESCE(EXCLUDED.water_updated_at, snapshots.water_updated_at, EXCLUDED.updated_at),
           last_writer_device_id = COALESCE(EXCLUDED.last_writer_device_id, snapshots.last_writer_device_id)
+        WHERE snapshots.updated_at IS NOT DISTINCT FROM $13
+        RETURNING user_id
       `,
       [
         userId,
@@ -1043,11 +1053,16 @@ export const createPostgresStorage = async ({
         mealUpdatedAt ?? existingMeta.mealUpdatedAt ?? updatedAt,
         waterUpdatedAt ?? existingMeta.waterUpdatedAt ?? updatedAt,
         deviceId ?? existingMeta.lastWriterDeviceId ?? null,
+        baseVersion,
       ]
     );
+    if (result.rowCount !== 1) {
+      throw new StateApiError("STATE_CONFLICT", "Cloud data changed before the write was committed.",
+        { meta: await getSnapshotMeta(userId) });
+    }
   };
 
-  const getSnapshotRow = async (userId) =>
+  const getSnapshotRow = async (userId, connection = pool) =>
     queryOne(
       `
         SELECT profile_json, meal_json, water_json, fridge_json, community_json, companion_json,
@@ -1057,18 +1072,19 @@ export const createPostgresStorage = async ({
         WHERE user_id = $1
         LIMIT 1
       `,
-      [userId]
+      [userId],
+      connection
     );
 
-  const buildSnapshot = async (userId, user = null) => {
-    const resolvedUser = user ?? (await getResolvedUser(userId));
+  const buildSnapshot = async (userId, user = null, connection = pool) => {
+    const resolvedUser = user ?? (await getResolvedUser(userId, connection));
 
     if (!resolvedUser) {
       return null;
     }
 
-    const row = await getSnapshotRow(userId);
-    const meta = await getSnapshotMeta(userId);
+    const row = await getSnapshotRow(userId, connection);
+    const meta = snapshotMetaFromRow(row);
     const baseSnapshot = normalizeSnapshotForUser(
       row
         ? {
@@ -1082,7 +1098,7 @@ export const createPostgresStorage = async ({
         : null,
       resolvedUser
     );
-    const progress = await companionProgress.find(userId);
+    const progress = await companionProgress.find(userId, connection);
 
     return {
       ...baseSnapshot,
@@ -1097,21 +1113,28 @@ export const createPostgresStorage = async ({
     };
   };
 
-  const withCurrentSnapshot = async (userId, syncContext, mutator, metaPatch, reason) => {
+  const withCurrentSnapshot = async (userId, syncContext, mutator, metaPatch, reason, command = null) => {
     const resolvedUser = await getResolvedUser(userId);
 
     if (!resolvedUser) {
       return null;
     }
 
+    if (command) {
+      const currentMeal = normalizeMealState((await getSnapshotRow(userId))?.meal_json, userId);
+      if (applyMealEntryCommand(currentMeal, command, userId, new Date().toISOString()) === currentMeal) return { meal: currentMeal };
+    }
     const normalizedSyncContext = await assertNoStateConflict(userId, syncContext);
     const currentSnapshot = await buildSnapshot(userId, resolvedUser);
-    const updatedAt = new Date().toISOString();
-    const nextSnapshot = normalizeSnapshotForUser(mutator(currentSnapshot, resolvedUser), resolvedUser);
+    const updatedAt = nextSnapshotVersion(normalizedSyncContext.baseVersion);
+    const nextSnapshot = normalizeSnapshotForUser(command
+      ? { ...currentSnapshot, meal: applyMealEntryCommand(currentSnapshot.meal, command, userId, updatedAt) }
+      : mutator(currentSnapshot, resolvedUser), resolvedUser);
 
     await upsertSnapshotRow(userId, nextSnapshot, {
       updatedAt,
       deviceId: normalizedSyncContext.deviceId,
+      baseVersion: normalizedSyncContext.baseVersion,
       ...metaPatch(updatedAt),
     });
     writeBackupSnapshot(userId, nextSnapshot, reason, updatedAt);
@@ -1421,7 +1444,7 @@ export const createPostgresStorage = async ({
 
     upsertUserProfileAndState: async (userId, profileState, user, syncContext = undefined) => {
       const client = await pool.connect();
-      const updatedAt = new Date().toISOString();
+      let updatedAt;
       let savedUser = null;
       let savedProfile = null;
       let savedSnapshot = null;
@@ -1457,24 +1480,19 @@ export const createPostgresStorage = async ({
 
         if (
           normalizedSyncContext.baseVersion &&
-          snapshotMetaRow?.updated_at &&
-          snapshotMetaRow.updated_at !== normalizedSyncContext.baseVersion
+          snapshotMetaRow?.updated_at !== normalizedSyncContext.baseVersion
         ) {
           throw new StateApiError(
             "STATE_CONFLICT",
             "Cloud data changed on another device. Pull the latest cloud state before retrying.",
             {
               meta: {
-                updatedAt: snapshotMetaRow.updated_at,
-                profileUpdatedAt: snapshotMetaRow.profile_updated_at ?? snapshotMetaRow.updated_at,
-                mealUpdatedAt: snapshotMetaRow.meal_updated_at ?? snapshotMetaRow.updated_at,
-                waterUpdatedAt: snapshotMetaRow.water_updated_at ?? snapshotMetaRow.updated_at,
-                backupEnabled: snapshotMetaRow.backup_enabled ?? true,
-                lastWriterDeviceId: snapshotMetaRow.last_writer_device_id ?? null,
+                ...snapshotMetaFromRow(snapshotMetaRow),
               },
             }
           );
         }
+        updatedAt = nextSnapshotVersion(snapshotMetaRow?.updated_at);
 
         const nextUser = {
           ...existingUser,
@@ -1548,7 +1566,7 @@ export const createPostgresStorage = async ({
           throw new StateApiError("PROFILE_NOT_FOUND", "Cloud user profile is unavailable.");
         }
 
-        await client.query(
+        const snapshotWrite = await client.query(
           `
             INSERT INTO snapshots (
               user_id,
@@ -1577,6 +1595,8 @@ export const createPostgresStorage = async ({
               meal_updated_at = COALESCE(snapshots.meal_updated_at, EXCLUDED.meal_updated_at),
               water_updated_at = COALESCE(snapshots.water_updated_at, EXCLUDED.water_updated_at),
               last_writer_device_id = COALESCE(EXCLUDED.last_writer_device_id, snapshots.last_writer_device_id)
+            WHERE snapshots.updated_at IS NOT DISTINCT FROM $13
+            RETURNING user_id
           `,
           [
             userId,
@@ -1591,8 +1611,12 @@ export const createPostgresStorage = async ({
             snapshotMetaRow?.meal_updated_at ?? updatedAt,
             snapshotMetaRow?.water_updated_at ?? updatedAt,
             normalizedSyncContext.deviceId ?? snapshotMetaRow?.last_writer_device_id ?? null,
+            snapshotMetaRow?.updated_at ?? null,
           ]
         );
+        if (snapshotWrite.rowCount !== 1) {
+          throw new StateApiError("STATE_CONFLICT", "Cloud data changed before the profile write was committed.");
+        }
 
         await client.query("COMMIT");
       } catch (error) {
@@ -2168,7 +2192,21 @@ export const createPostgresStorage = async ({
       return getResolvedUser(userId);
     },
 
-    getSnapshotByUserId: (userId, user = null) => buildSnapshot(userId, user),
+    getSnapshotByUserId: async (userId, user = null) => {
+      let connection, failure;
+      try {
+        connection = await pool.connect();
+        await connection.query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");
+        const snapshot = await buildSnapshot(userId, user, connection);
+        await connection.query("COMMIT");
+        return snapshot;
+      } catch (error) {
+        failure = error;
+        await connection?.query("ROLLBACK").catch(() => {});
+        if (error instanceof StateApiError) throw error;
+        throw new StateApiError("STATE_SYNC_UNAVAILABLE", "Cloud data could not be read consistently. Try again.");
+      } finally { connection?.release(failure); }
+    },
 
     getSnapshotMetaByUserId: (userId) => getSnapshotMeta(userId),
 
@@ -2179,11 +2217,13 @@ export const createPostgresStorage = async ({
         return null;
       }
 
-      const updatedAt = snapshot?.updatedAt ?? new Date().toISOString();
       const normalizedSyncContext = await assertNoStateConflict(userId, syncContext);
+      const updatedAt = nextSnapshotVersion(normalizedSyncContext.baseVersion);
       const normalizedSnapshot = normalizeSnapshotForUser(snapshot, resolvedUser);
 
-      normalizedSnapshot.community = (await buildSnapshot(userId, resolvedUser)).community;
+      const currentSnapshot = await buildSnapshot(userId, resolvedUser);
+      normalizedSnapshot.community = currentSnapshot.community;
+      normalizedSnapshot.meal = preserveMealDraftState(normalizedSnapshot.meal, currentSnapshot.meal, userId);
 
       await upsertSnapshotRow(userId, normalizedSnapshot, {
         updatedAt,
@@ -2191,6 +2231,7 @@ export const createPostgresStorage = async ({
         mealUpdatedAt: updatedAt,
         waterUpdatedAt: updatedAt,
         deviceId: normalizedSyncContext.deviceId,
+        baseVersion: normalizedSyncContext.baseVersion,
       });
       writeBackupSnapshot(userId, normalizedSnapshot, "snapshot", updatedAt);
       return buildSnapshot(userId, resolvedUser);
@@ -2215,6 +2256,11 @@ export const createPostgresStorage = async ({
 
     getMealStateByUserId: async (userId) => (await buildSnapshot(userId))?.meal ?? null,
 
+    getMealStateReceiptByUserId: async (userId) => {
+      const row = await getSnapshotRow(userId);
+      return { meal: normalizeMealState(row?.meal_json, userId), meta: snapshotMetaFromRow(row) };
+    },
+
     upsertMealState: async (userId, mealState, syncContext = undefined) =>
       (
         await withCurrentSnapshot(
@@ -2222,7 +2268,7 @@ export const createPostgresStorage = async ({
           syncContext,
           (snapshot) => ({
             ...snapshot,
-            meal: mealState,
+            meal: preserveMealDraftState(mealState, snapshot.meal, userId),
           }),
           (updatedAt) => ({ mealUpdatedAt: updatedAt }),
           "meal-state"
@@ -2230,6 +2276,11 @@ export const createPostgresStorage = async ({
       )?.meal ?? null,
 
     getWaterStateByUserId: async (userId) => (await buildSnapshot(userId))?.water ?? null,
+
+    mutateMealEntry: async (userId, command, syncContext) =>
+      (await withCurrentSnapshot(userId, syncContext, null,
+        (updatedAt) => command.operation === "apply" ? { mealUpdatedAt: updatedAt } : {},
+        "meal-entry", command))?.meal ?? null,
 
     upsertWaterState: async (userId, waterState, syncContext = undefined) =>
       (

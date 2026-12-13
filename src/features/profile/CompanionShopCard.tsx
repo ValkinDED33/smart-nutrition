@@ -30,6 +30,7 @@ import {
   companionShopCatalog,
   getEquippedCompanionItems,
   getOwnedCompanionItems,
+  getCompanionKindLabel,
   hasCompanionItem,
   isCompanionItemEquipped,
   type CompanionCatalogItem,
@@ -66,7 +67,7 @@ const shopCopy = {
     saveError: "Не вдалося застосувати образ. Спробуйте ще раз.",
     loadError: "Не вдалося завантажити колекцію. Оновіть дані.",
     refresh: "Оновити колекцію", loading: "Завантажуємо колекцію...",
-    coins: "монет", profileLook: "Образ із профілю", freePrice: "безкоштовно", renderModeLoading: "Готую образ",
+    coins: "монет", freePrice: "безкоштовно", renderModeLoading: "Готую образ",
     category: "Категорія", pagination: "Сторінки колекції", previous: "Попередня сторінка", next: "Наступна сторінка",
     empty: "У цій категорії поки немає доступних образів.",
     filters: { all: "Усі", robot: "Роботи", animal: "Тварини", fantasy: "Фантазія", nature: "Природа", cosmos: "Космос", minimal: "Мінімал", premium: "Преміум" },
@@ -83,7 +84,7 @@ const shopCopy = {
     saveError: "Nie udało się zastosować wyglądu. Spróbuj ponownie.",
     loadError: "Nie udało się wczytać kolekcji. Odśwież dane.",
     refresh: "Odśwież kolekcję", loading: "Wczytujemy kolekcję...",
-    coins: "monet", profileLook: "Wygląd z profilu", freePrice: "za darmo", renderModeLoading: "Przygotowuję wygląd",
+    coins: "monet", freePrice: "za darmo", renderModeLoading: "Przygotowuję wygląd",
     category: "Kategoria", pagination: "Strony kolekcji", previous: "Poprzednia strona", next: "Następna strona",
     empty: "W tej kategorii nie ma jeszcze dostępnych wyglądów.",
     filters: { all: "Wszystkie", robot: "Roboty", animal: "Zwierzęta", fantasy: "Fantazja", nature: "Natura", cosmos: "Kosmos", minimal: "Minimal", premium: "Premium" },
@@ -100,7 +101,7 @@ const shopCopy = {
     saveError: "Could not apply the look. Please try again.",
     loadError: "Could not load the collection. Refresh to try again.",
     refresh: "Refresh collection", loading: "Loading collection...",
-    coins: "coins", profileLook: "Profile look", freePrice: "free", renderModeLoading: "Preparing look",
+    coins: "coins", freePrice: "free", renderModeLoading: "Preparing look",
     category: "Category", pagination: "Collection pages", previous: "Previous page", next: "Next page",
     empty: "No looks are available in this category yet.",
     filters: { all: "All", robot: "Robots", animal: "Animals", fantasy: "Fantasy", nature: "Nature", cosmos: "Cosmos", minimal: "Minimal", premium: "Premium" },
@@ -306,8 +307,8 @@ const CompanionShopStudio = ({ userId }: { userId: string | undefined }) => {
   const equipped = Boolean(canonical && focusedPreview && isCompanionItemEquipped(companion, focusedPreview.id));
   const locked = Boolean(focusedPreview && !owned && !canPurchaseCompanionItem(companion, focusedPreview));
   const price = focusedPreview?.price ?? 0;
-  const actionLabel = owned || price === 0 ? copy.choose : `${copy.buyAndChoose} · ${price} ${copy.coins}`;
-  const selectedStatus = equipped ? copy.equipped : owned ? copy.owned : locked ? copy.locked : copy.available;
+  const actionLabel = canonical && !focusedPreview ? copy.equipped : owned || price === 0 ? copy.choose : `${copy.buyAndChoose} · ${price} ${copy.coins}`;
+  const selectedStatus = !focusedPreview || equipped ? copy.equipped : owned ? copy.owned : locked ? copy.locked : copy.available;
   const freeBaseCount = availableCatalogItems.filter((item) => item.category === "robot" && item.price === 0).length;
   const collectibleCount = availableCatalogItems.filter((item) => item.category !== "robot" && item.price > 0).length;
   const previewItem = (itemId: string) => {
@@ -372,13 +373,21 @@ const CompanionShopStudio = ({ userId }: { userId: string | undefined }) => {
                 <Stack spacing={0.7} sx={{ minWidth: 0 }}>
                   <Typography variant="caption" color="text.secondary">{copy.preview}</Typography>
                   <Typography ref={previewTitleRef} component="h2" tabIndex={-1} aria-live="polite" variant="subtitle1" sx={{ fontWeight: 800, overflowWrap: "anywhere" }}>
-                    {focusedPreview ? getCatalogText(focusedPreview.title, locale) : copy.profileLook}
+                    {focusedPreview ? getCatalogText(focusedPreview.title, locale) : getCompanionKindLabel(assistant.companionKind, locale)}
                   </Typography>
                   {canonical && <Typography variant="body2" color={equipped ? "success.main" : "text.secondary"} role="status">
                     {selectedStatus}{locked ? ` · ${price} ${copy.coins}` : ""}
                   </Typography>}
                 </Stack>
               </Stack>
+              {focusedPreview && <Stack spacing={0.75} data-companion-preview-details="true" sx={{ minWidth: 0 }}>
+                <Typography component="span" variant="caption" sx={{ color: "text.primary", fontWeight: 700, overflowWrap: "anywhere" }}>
+                  {getCatalogText(focusedPreview.tagLabel, locale)}
+                </Typography>
+                <Typography variant="body2" color="text.secondary" sx={{ overflowWrap: "anywhere" }}>
+                  {getCatalogText(focusedPreview.description, locale)}
+                </Typography>
+              </Stack>}
               {saveError && <Alert severity="error">{copy.saveError}</Alert>}
               <Button variant="contained" disabled={!canonical || savingItemId !== null || equipped || locked || !focusedPreview}
                 onClick={() => { if (focusedPreview) void handleItemAction(focusedPreview); }}

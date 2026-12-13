@@ -96,5 +96,5 @@ export const createPostgresCompanionProgress = (pool, { readSource, onChanged = 
     } catch (error) { failure = error; try { await connection.query("ROLLBACK"); } catch (rollbackError) { failure = rollbackError; } throw error; }
     finally { connection.release(failure); }
   };
-  return { find: (userId) => read(pool, userId), initialize: (userId) => change(userId, null, true), reconcile: (userId) => change(userId), select: (userId, itemId) => change(userId, itemId), importForUser, exportForUser };
+  return { find: (userId, connection = pool) => read(connection, userId), initialize: (userId) => change(userId, null, true), reconcile: (userId) => change(userId), select: (userId, itemId) => change(userId, itemId), importForUser, exportForUser };
 };

@@ -1,3 +1,4 @@
+import { isAssistantCompanionKind } from "../../../contracts/assistantCompanionKinds.mjs";
 import type { CompanionState } from "../../companion/types";
 import type { AssistantCompanionKind } from "@domain/profile/types";
 import type { AppSnapshotMeta } from "../types/appSnapshot";
@@ -35,8 +36,7 @@ const request = async (userId: string, itemId?: string, signal?: AbortSignal): P
   if (!data || data.userId !== userId || !isCanonicalCompanionState(data.companion) ||
       data.companion.serverUserId !== userId || data.companion.serverRevision !== data.revision ||
       !Array.isArray(data.awardedEvents) || !data.awardedEvents.every((event) => typeof event === "string") ||
-      typeof data.changed !== "boolean" || (data.companionKind !== null &&
-        (typeof data.companionKind !== "string" || !/^[a-z][a-z_]{0,47}$/.test(data.companionKind)))) {
+      typeof data.changed !== "boolean" || (data.companionKind !== null && !isAssistantCompanionKind(data.companionKind))) {
     throw new Error("COMPANION_RESPONSE_INVALID");
   }
   return data;

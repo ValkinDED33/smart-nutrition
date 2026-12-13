@@ -1,6 +1,10 @@
-import { describe, expect, it, vi } from "vitest";
-import { createInitialWaterState } from "./waterSlice";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { configureStore } from "@reduxjs/toolkit";
+import waterReducer, { createInitialWaterState, replaceWaterState } from "./waterSlice";
 import { saveWaterStateToCloud } from "./waterCloudSync";
+import authReducer, { setCredentials } from "@features/auth/authSlice";
+import { clearCachedRemoteState, setCachedRemoteStateOwner } from "@shared/lib/remoteStateCache";
+import { clearSyncOutbox } from "@shared/lib/syncOutbox";
 
 const authApiMock = vi.hoisted(() => ({
   syncRemoteWaterState: vi.fn(),
@@ -13,8 +17,19 @@ const MARK_SYNC_STARTED = "auth/markSyncStarted";
 const MARK_SYNC_ERROR = "auth/markSyncError";
 const WATER_SYNC_FAILED_MESSAGE = "Cloud sync could not save the latest water data.";
 const RAW_WATER_SYNC_ERROR = "Provider stack trace: water write failed";
+const OWNER = "water-recovery-owner";
+const conflictDispatch = () => {
+  const store = configureStore({ reducer: { auth: authReducer, water: waterReducer } });
+  store.dispatch(setCredentials({ user: { id: OWNER, name: "QA", email: "water@example.test", role: "USER", age: 30, weight: 70, height: 175, gender: "male", goal: "maintain", activity: "moderate" }, syncMode: "remote-cloud", syncOutbox: clearSyncOutbox() }));
+  return { store, dispatch: vi.fn(store.dispatch) };
+};
 
 describe("waterCloudSync", () => {
+  beforeEach(() => {
+    vi.resetAllMocks(); clearCachedRemoteState(); clearSyncOutbox(); setCachedRemoteStateOwner(OWNER);
+    vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(new Date("2026-12-13T10:00:00Z"));
+  });
+  afterEach(() => { setCachedRemoteStateOwner(null); clearCachedRemoteState(); clearSyncOutbox(); vi.useRealTimers(); });
   it("marks water sync success only after remote save", async () => {
     const dispatch = vi.fn();
     const water = createInitialWaterState();
@@ -57,7 +72,7 @@ describe("waterCloudSync", () => {
   });
 
   it("pulls and applies the latest cloud snapshot when water save conflicts", async () => {
-    const dispatch = vi.fn();
+    const { dispatch, store } = conflictDispatch();
     const cloudWater = createInitialWaterState();
     authApiMock.syncRemoteWaterState.mockResolvedValueOnce({
       ok: false,
@@ -85,20 +100,18 @@ describe("waterCloudSync", () => {
       })
     ).rejects.toThrow("latest cloud version has been loaded");
 
-    expect(authApiMock.pullRemoteAppSnapshot).toHaveBeenCalledWith({ force: true });
+    expect(authApiMock.pullRemoteAppSnapshot).toHaveBeenCalledWith({ force: true, cacheResult: false,
+      scope: expect.objectContaining({ expectedUserId: OWNER }) });
     expect(dispatch.mock.calls.map(([action]) => action.type)).toEqual([
       MARK_SYNC_STARTED,
-      MARK_SYNC_STARTED,
-      "water/replaceWaterState",
-      "companion/hydrateCompanionState",
-      "auth/hydrateSyncOutbox",
-      "auth/setCloudMeta",
-      "auth/markSyncSuccess",
+      MARK_SYNC_ERROR,
+      undefined,
     ]);
+    expect(store.getState().water).toEqual(waterReducer(undefined, replaceWaterState(cloudWater)));
   });
 
   it("does not let empty local water overwrite valid cloud water on conflict", async () => {
-    const dispatch = vi.fn();
+    const { dispatch, store } = conflictDispatch();
     const emptyLocalWater = createInitialWaterState();
     const cloudWater = {
       ...createInitialWaterState(),
@@ -129,9 +142,6 @@ describe("waterCloudSync", () => {
       "latest cloud version has been loaded"
     );
 
-    expect(dispatch).toHaveBeenCalledWith({
-      type: "water/replaceWaterState",
-      payload: cloudWater,
-    });
+    expect(store.getState().water).toEqual(waterReducer(undefined, replaceWaterState(cloudWater)));
   });
 });

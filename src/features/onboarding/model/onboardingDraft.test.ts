@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { assistantCompanionKinds } from "../../../../contracts/assistantCompanionKinds.mjs";
 import {
   clearPreAuthOnboardingDraft,
   hasPreAuthOnboardingDraft,
@@ -7,6 +8,13 @@ import {
 } from "./onboardingDraft";
 
 describe("onboardingDraft", () => {
+  it.each(assistantCompanionKinds)("preserves supported identity %s in the compatibility reader", (kind) => {
+    clearPreAuthOnboardingDraft();
+    writePreAuthOnboardingDraft({ ...readPreAuthOnboardingDraft("en"), assistantAvatar: kind });
+    expect(readPreAuthOnboardingDraft("en").assistantAvatar).toBe(kind);
+    clearPreAuthOnboardingDraft();
+  });
+
   it("does not assign a default assistant name before the user chooses one", () => {
     clearPreAuthOnboardingDraft();
 

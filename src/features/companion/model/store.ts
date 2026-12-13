@@ -2,9 +2,7 @@ import { createSlice, type PayloadAction } from "@reduxjs/toolkit";
 import {
   applyCompanionReward,
   createInitialCompanionState,
-  equipCompanionItem as equipCompanionCatalogItem,
   getCompanionLevelForXp,
-  purchaseCompanionItem as purchaseCompanionCatalogItem,
   unlockCompanionAchievement as unlockAchievement,
   type CompanionAchievement,
   type CompanionAchievementCategory,
@@ -152,16 +150,6 @@ const companionSlice = createSlice({
       return unlockAchievement(state, action.payload);
     },
 
-    purchaseCompanionItem(state, action: PayloadAction<string>) {
-      if (state.serverUserId) return state;
-      return purchaseCompanionCatalogItem(state, action.payload);
-    },
-
-    equipCompanionItem(state, action: PayloadAction<string>) {
-      if (state.serverUserId) return state;
-      return equipCompanionCatalogItem(state, action.payload);
-    },
-
     resetCompanionState() {
       return createInitialCompanionState();
     },
@@ -179,8 +167,6 @@ const companionSlice = createSlice({
 export const {
   awardCompanionReward,
   unlockCompanionAchievement,
-  purchaseCompanionItem,
-  equipCompanionItem,
   resetCompanionState,
   hydrateCompanionState,
 } = companionSlice.actions;

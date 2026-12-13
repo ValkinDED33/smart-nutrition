@@ -18,6 +18,7 @@ COPY package.json package-lock.json ./
 RUN npm ci --omit=dev --no-audit --no-fund
 
 COPY server ./server
+COPY contracts ./contracts
 COPY --from=build /app/dist ./dist
 
 EXPOSE 8787

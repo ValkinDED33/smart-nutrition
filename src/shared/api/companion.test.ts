@@ -1,11 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { companionApi } from "./companion";
+import { assistantCompanionKinds } from "../../../contracts/assistantCompanionKinds.mjs";
 import { clearCachedRemoteState, readCachedRemoteSnapshot } from "../lib/remoteStateCache";
 import { removeClientStorageItem } from "../lib/clientPersistence";
 import { createInitialCompanionState } from "../../companion";
 
 const OWNER = "companion-A";
 const NEON_ITEM = "robot-neon";
+const INVALID_RESPONSE = "COMPANION_RESPONSE_INVALID";
 const receipt = () => ({ userId: OWNER, companion: { ...createInitialCompanionState("2026-11-08T10:00:00.000Z"), serverUserId: OWNER, serverRevision: 1 },
   revision: 1, companionKind: null, changed: false, awardedEvents: [], meta: null });
 beforeEach(() => {
@@ -16,6 +18,21 @@ beforeEach(() => {
 afterEach(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs(); vi.restoreAllMocks(); removeClientStorageItem("smart-nutrition.remote-base-url"); clearCachedRemoteState(); });
 
 describe("canonical companion HTTP contract", () => {
+  it.each(assistantCompanionKinds)("accepts confirmed supported appearance %s", async (kind) => {
+    const response = { ...receipt(), companionKind: kind };
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify(response))));
+    expect(await companionApi.progress(OWNER)).toEqual(response);
+  });
+
+  it.each([undefined, "", "unknown_kind", "constructor", "__proto__", {}, ["robot"]])(
+    "rejects unknown response appearance %j without writing cache",
+    async (kind) => {
+      vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ ...receipt(), companionKind: kind }))));
+      await expect(companionApi.progress(OWNER)).rejects.toThrow(INVALID_RESPONSE);
+      expect(readCachedRemoteSnapshot()).toBeNull();
+    }
+  );
+
   it("uses cookies and an owner-scoped uncached POST without any browser reward arithmetic", async () => {
     const fetch = vi.fn(async () => new Response(JSON.stringify(receipt())));
     vi.stubGlobal("fetch", fetch);
@@ -34,7 +51,7 @@ describe("canonical companion HTTP contract", () => {
     { companion: { ...receipt().companion, serverRevision: undefined } },
   ])("refuses malformed or foreign receipts: %j", async (patch) => {
     vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ ...receipt(), ...patch }))));
-    await expect(companionApi.progress(OWNER)).rejects.toThrow("COMPANION_RESPONSE_INVALID");
+    await expect(companionApi.progress(OWNER)).rejects.toThrow(INVALID_RESPONSE);
     expect(readCachedRemoteSnapshot()).toBeNull();
   });
 

@@ -8,7 +8,8 @@ import profileReducer, { normalizeProfileState } from "@features/profile/profile
 import authReducer from "@features/auth/authSlice";
 import type { RootState } from "@app/store";
 import { syncRemoteProfileState, pullRemoteAppSnapshot, type RemoteSyncResult } from "@shared/api/auth";
-import { setCachedRemoteStateOwner } from "@shared/lib/remoteStateCache";
+import { clearCachedRemoteState, setCachedRemoteStateOwner } from "@shared/lib/remoteStateCache";
+import { clearSyncOutbox } from "@shared/lib/syncOutbox";
 import { useOnboardingDraft } from "./useOnboardingDraft";
 
 const SAVED_DRAFT_TIMESTAMP = "2026-11-17T12:00:00.000Z";
@@ -19,7 +20,7 @@ let root: Root, container: HTMLDivElement;
 let controller: ReturnType<typeof useOnboardingDraft>;
 const user = { id: "draft-a", name: "Existing name", email: "draft-a@example.test", role: "USER" as const, age: 30, weight: 70, height: 175, gender: "male" as const, goal: "maintain" as const, activity: "moderate" as const };
 const createStore = () => configureStore({ reducer: { profile: profileReducer, auth: authReducer }, preloadedState: {
-  profile: normalizeProfileState({}), auth: { ...authReducer(undefined, { type: "init" }), user, isAuthenticated: true },
+  profile: normalizeProfileState({}), auth: { ...authReducer(undefined, { type: "init" }), user, isAuthenticated: true, syncMode: "remote-cloud" as const },
 } });
 let store: ReturnType<typeof createStore>;
 const Harness = () => {
@@ -30,13 +31,14 @@ const Harness = () => {
 };
 beforeEach(async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  clearCachedRemoteState(); clearSyncOutbox();
   setCachedRemoteStateOwner(user.id);
   store = createStore();
   container = document.createElement("div"); document.body.appendChild(container); root = createRoot(container);
   vi.mocked(syncRemoteProfileState).mockImplementation(async (profile) => ({ ok: true, profile, meta: { updatedAt: new Date().toISOString() } }));
   await act(async () => root.render(<Provider store={store}><Harness /></Provider>));
 });
-afterEach(async () => { await act(async () => root.unmount()); container.remove(); setCachedRemoteStateOwner(null); vi.clearAllMocks(); vi.unstubAllGlobals(); });
+afterEach(async () => { await act(async () => root.unmount()); container.remove(); setCachedRemoteStateOwner(null); clearCachedRemoteState(); clearSyncOutbox(); vi.clearAllMocks(); vi.unstubAllGlobals(); });
 const deferred = () => {
   let resolve!: (value: RemoteSyncResult) => void;
   const promise = new Promise<RemoteSyncResult>((done) => { resolve = done; });
@@ -131,7 +133,7 @@ describe("serialized canonical onboarding draft saves", () => {
   it("rebases only edited answers and does not resurrect a completed questionnaire", async () => {
     const completed = normalizeProfileState({ assistant: { onboarding: { completedAt: SAVED_DRAFT_TIMESTAMP } } });
     vi.mocked(syncRemoteProfileState).mockResolvedValueOnce({ ok: false, code: "STATE_CONFLICT" });
-    vi.mocked(pullRemoteAppSnapshot).mockResolvedValueOnce({ profile: completed } as Awaited<ReturnType<typeof pullRemoteAppSnapshot>>);
+    vi.mocked(pullRemoteAppSnapshot).mockResolvedValueOnce({ profile: completed, updatedAt: SAVED_DRAFT_TIMESTAMP } as Awaited<ReturnType<typeof pullRemoteAppSnapshot>>);
     await act(async () => controller.edit({ name: "Stale edit" }));
     expect(vi.mocked(syncRemoteProfileState).mock.calls[1]![0]).toMatchObject({ onboardingDraft: null });
     expect(store.getState().profile.assistant.onboarding.completedAt).toBeTruthy();
@@ -143,7 +145,7 @@ describe("serialized canonical onboarding draft saves", () => {
       ownerUserId: user.id, step: "age", updatedAt: SAVED_DRAFT_TIMESTAMP, answers: { age: 33, supportNote: "Other session" },
     } });
     vi.mocked(syncRemoteProfileState).mockResolvedValueOnce({ ok: false, code: "STATE_CONFLICT" });
-    vi.mocked(pullRemoteAppSnapshot).mockResolvedValueOnce({ profile: fresh } as Awaited<ReturnType<typeof pullRemoteAppSnapshot>>);
+    vi.mocked(pullRemoteAppSnapshot).mockResolvedValueOnce({ profile: fresh, updatedAt: SAVED_DRAFT_TIMESTAMP } as Awaited<ReturnType<typeof pullRemoteAppSnapshot>>);
     await act(async () => controller.edit({ name: "Only my changed field" }));
     expect(controller.status).toBe("saved");
     expect(store.getState().profile.onboardingDraft?.answers).toMatchObject({ name: "Only my changed field", age: 33, supportNote: "Other session" });

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useSelector, useDispatch } from "react-redux";
 import {
   Alert,
@@ -27,6 +27,7 @@ import {
   updateMealEntryInCloud,
 } from "./mealCloudSync";
 import { useMealActionFeedback } from "./useMealActionFeedback";
+import { captureRemoteStateOwner } from "@shared/lib/remoteStateCache";
 
 const mealTypeOrder: MealType[] = ["breakfast", "lunch", "dinner", "snack"];
 const COMMON_KCAL_KEY = "common.kcal";
@@ -290,6 +291,9 @@ export const MealDayOverview = () => {
   const [currentDate, setCurrentDate] = useState(() => new Date());
   const [editingItem, setEditingItem] = useState<MealEntry | null>(null);
   const [showEditPanel, setShowEditPanel] = useState(false);
+  const [owner] = useState(captureRemoteStateOwner);
+  const editorRevisionRef = useRef(0);
+  useEffect(() => () => { editorRevisionRef.current += 1; }, []);
   const {
     notice,
     runMealAction,
@@ -370,11 +374,14 @@ export const MealDayOverview = () => {
   );
 
   const handleEditClick = (item: MealEntry) => {
+    if (!owner.ownerUserId || !owner.isCurrent()) return;
+    editorRevisionRef.current += 1;
     setEditingItem(item);
     setShowEditPanel(true);
   };
 
   const handleDeleteClick = async (item: MealEntry) => {
+    if (!owner.ownerUserId || !owner.isCurrent()) return false;
     return runMealAction({
       actionId: `delete-${item.id}`,
       kind: "delete",
@@ -383,6 +390,8 @@ export const MealDayOverview = () => {
   };
 
   const handleSaveEdit = async (quantity: number, mealType: MealType) => {
+    if (!owner.ownerUserId || !owner.isCurrent()) return;
+    const revision = editorRevisionRef.current;
     if (editingItem) {
       const saved = await runMealAction({
         actionId: `edit-${editingItem.id}`,
@@ -393,10 +402,10 @@ export const MealDayOverview = () => {
           product: editingItem.product,
           quantity,
           mealType,
-          }),
+          }, editingItem),
       });
 
-      if (saved) {
+      if (saved && owner.isCurrent() && editorRevisionRef.current === revision) {
         setShowEditPanel(false);
         setEditingItem(null);
       }
@@ -404,6 +413,7 @@ export const MealDayOverview = () => {
   };
 
   const handleRepeatMealType = async (mealType: MealType) => {
+    if (!owner.ownerUserId || !owner.isCurrent()) return;
     const yesterdayMeals = items.filter(
       (item) =>
         getLocalDateKey(item.eatenAt) === yesterdayKey && item.mealType === mealType
@@ -429,7 +439,7 @@ export const MealDayOverview = () => {
   };
 
   const handleShareMealType = (mealType: MealType, entries: MealEntry[]) => {
-    if (!user || entries.length === 0) {
+    if (!user || !owner.isCurrent() || entries.length === 0) {
       return;
     }
 
@@ -458,6 +468,8 @@ export const MealDayOverview = () => {
       })
     );
   };
+
+  if (!owner.isCurrent()) return null;
 
   return (
     <>
@@ -640,14 +652,16 @@ export const MealDayOverview = () => {
         item={editingItem}
         open={showEditPanel}
         onClose={() => {
+          editorRevisionRef.current += 1;
           setShowEditPanel(false);
           setEditingItem(null);
         }}
         onSave={handleSaveEdit}
         onDelete={() => {
+          const revision = editorRevisionRef.current;
           if (editingItem) {
             void handleDeleteClick(editingItem).then((saved) => {
-              if (saved) {
+              if (saved && owner.isCurrent() && editorRevisionRef.current === revision) {
                 setShowEditPanel(false);
                 setEditingItem(null);
               }

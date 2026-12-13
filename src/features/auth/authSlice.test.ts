@@ -15,6 +15,7 @@ import fridgeReducer from "../fridge/fridgeSlice";
 import communityReducer from "../community/communitySlice";
 import companionReducer from "../companion/model/store";
 import { clearSyncOutbox, enqueueSyncOutbox } from "@shared/lib/syncOutbox";
+import { clearCachedRemoteState, setCachedRemoteStateOwner } from "@shared/lib/remoteStateCache";
 
 const authApiMock = vi.hoisted(() => ({
   getAuthRuntimeInfo: vi.fn(() => ({
@@ -110,6 +111,7 @@ describe("authSlice", () => {
   afterEach(() => {
     vi.useRealTimers();
     clearSyncOutbox();
+    setCachedRemoteStateOwner(null); clearCachedRemoteState();
     vi.clearAllMocks();
     sessionHintMock.hasRecentAuthSessionHint.mockReturnValue(false);
   });
@@ -431,6 +433,7 @@ describe("authSlice", () => {
   it("keeps shared cloud sync status free of raw backend failure text", async () => {
     const store = createTestStore();
     const user = createUser("sync-safe-copy-user");
+    setCachedRemoteStateOwner(user.id);
 
     store.dispatch(
       setCredentials({

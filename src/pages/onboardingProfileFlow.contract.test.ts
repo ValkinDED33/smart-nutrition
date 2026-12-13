@@ -214,7 +214,10 @@ describe("onboarding and profile flow contract", () => {
 
     expect(finishSource).toContain("resolveProfileCloudActionErrorMessage");
     expect(finishSource).toContain("saveFailed: t(\"error.genericProfile\")");
-    expect(finishSource).toContain("writePreAuthOnboardingDraft");
+    expect(finishSource).not.toContain("writePreAuthOnboardingDraft");
+    expect(finishSource).toContain("draftControl?.retry();");
+    expect(finishSource).toContain("draftControl.prepareCompletion()");
+    expect(finishSource).toContain("draftControl?.completionFailed();");
     expect(finishSource).toContain("preserveDraft();");
     expect(finishSource).toContain('data-onboarding-save-recovery="true"');
     expect(finishSource).toContain('t("onboarding.retrySave")');

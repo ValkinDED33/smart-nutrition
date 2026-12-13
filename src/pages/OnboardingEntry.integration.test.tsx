@@ -10,7 +10,7 @@ import profileReducer, { normalizeProfileState, replaceProfileState } from "@fea
 import { appEntryDestinations, getPendingAppDestinationPath, rememberAppDestination } from "@features/auth/authDestination";
 import { LanguageProvider } from "@shared/language";
 import { AppThemeProvider } from "@shared/theme/AppThemeProvider";
-import { PENDING_APP_DESTINATION_KEY, removeClientStorageItem, setClientStorageItem } from "@shared/lib/clientPersistence";
+import { PENDING_APP_DESTINATION_KEY, getClientStorageItem, removeClientStorageItem, setClientStorageItem } from "@shared/lib/clientPersistence";
 import Layout from "@app/layouts/AppLayout";
 import OnboardingPage from "./OnboardingPage";
 
@@ -126,6 +126,10 @@ describe("canonical onboarding to the selected entry destination", () => {
     expect(getPendingAppDestinationPath()).toBe(appEntryDestinations.photo);
     expect(store.getState().profile.assistant.onboarding.completedAt).toBeNull();
     expect(container.querySelector("[data-onboarding-save-recovery]")).not.toBeNull();
+    const draft = fixture.draft as { completionFailed: ReturnType<typeof vi.fn>; retry: ReturnType<typeof vi.fn> };
+    expect(draft.completionFailed).toHaveBeenCalledOnce();
+    expect(draft.retry).toHaveBeenCalledOnce();
+    expect(getClientStorageItem("smart-nutrition.pre-auth-onboarding")).toBeNull();
     expect(fixture.reward).not.toHaveBeenCalled();
   });
   it("enters the dashboard after confirmation without waiting for optional rewards", async () => {

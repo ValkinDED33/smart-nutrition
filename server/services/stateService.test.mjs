@@ -52,6 +52,52 @@ const createMealState = (entries = [], savedProducts = []) => ({
 });
 
 describe("stateService", () => {
+  it("delegates validated owner-bound draft commands only to capable storage", async () => {
+    const repository = { ...createStateRepositoryFixture(), mutateMealEntry: vi.fn(async () => ({ items: [] })) };
+    const service = createStateService({ stateRepository: repository });
+    const version = "2026-12-13T10:00:00.000Z";
+    const originalEntry = { id: "entry", product: createProduct(), quantity: 100, mealType: "lunch", eatenAt: version };
+    const request = { requestId: "draft", expectedRevision: null, originalEntry,
+      input: { product: createProduct(), quantityInput: "", mealType: "lunch", searchQuery: "QA" } };
+    await service.saveMealEntryDraft({ id: "A" }, "entry", request, { baseVersion: version });
+    expect(repository.mutateMealEntry).toHaveBeenCalledWith("A", expect.objectContaining({ operation: "save", entryId: "entry", requestId: "draft" }), { baseVersion: version });
+    expect(repository.getMealStateByUserId).not.toHaveBeenCalled();
+    expect(repository.upsertMealState).not.toHaveBeenCalled();
+    await expect(createStateService({ stateRepository: createStateRepositoryFixture() }).saveMealEntryDraft({ id: "A" }, "entry", request, { baseVersion: version }))
+      .rejects.toMatchObject({ code: "STATE_SYNC_UNAVAILABLE" });
+    repository.mutateMealEntry.mockResolvedValueOnce(null);
+    await expect(service.saveMealEntryDraft({ id: "A" }, "entry", request, { baseVersion: version })).rejects.toMatchObject({ code: "STATE_SYNC_UNAVAILABLE" });
+  });
+  it.each(["saveMealEntryDraft", "discardMealEntryDraft", "updateMealEntry"])("%s rejects malformed commands before storage without a replacement fallback", async (method) => {
+    const repository = { ...createStateRepositoryFixture(), mutateMealEntry: vi.fn() };
+    const service = createStateService({ stateRepository: repository });
+    await expect(service[method]({ id: "A" }, "entry", {}, undefined)).rejects.toMatchObject({ code: "INVALID_MEAL_DRAFT" });
+    expect(repository.mutateMealEntry).not.toHaveBeenCalled(); expect(repository.upsertMealState).not.toHaveBeenCalled();
+  });
+  it("uses an owner-bound storage receipt, not separate reads", async () => {
+    const receipt = { meal: createMealState(), meta: { updatedAt: "2026-12-12T12:00:00Z", mealUpdatedAt: "2026-12-12T12:00:00Z" } };
+    const repository = { ...createStateRepositoryFixture(), getMealStateReceiptByUserId: vi.fn(async () => receipt) };
+    expect(await createStateService({ stateRepository: repository }).getMealStateReceipt({ id: "A" })).toBe(receipt);
+    expect(repository.getMealStateReceiptByUserId).toHaveBeenCalledWith("A");
+    expect(repository.getMealStateByUserId).not.toHaveBeenCalled();
+    expect(repository.getSnapshotMetaByUserId).not.toHaveBeenCalled();
+  });
+
+  it.each([undefined, null, {}, { meal: null }, { meal: { items: [] }, meta: {} },
+    { meal: { items: [] }, meta: { updatedAt: "invalid", mealUpdatedAt: "invalid" } }])(
+    "rejects an incomplete meal receipt without manufacturing confirmation: %j", async (receipt) => {
+      const service = createStateService({ stateRepository: { getMealStateReceiptByUserId: async () => receipt } });
+      await expect(service.getMealStateReceipt({ id: "A" })).rejects.toMatchObject({ code: "STATE_SYNC_UNAVAILABLE" });
+    }
+  );
+
+  it("fails recoverably if consistent reads are absent or storage fails", async () => {
+    for (const repository of [{}, { getMealStateReceiptByUserId: async () => { throw new Error("Private database error"); } }]) {
+      await expect(createStateService({ stateRepository: repository }).getMealStateReceipt({ id: "A" }))
+        .rejects.toMatchObject({ code: "STATE_SYNC_UNAVAILABLE" });
+    }
+  });
+
   it("accepts only an item identifier for canonical appearance actions", async () => {
     const selectCompanionItem = vi.fn(async () => ({ confirmed: true }));
     const service = createStateService({ stateRepository: { ...createStateRepositoryFixture(), reconcileCompanionProgress: vi.fn(), selectCompanionItem } });

@@ -18,9 +18,12 @@ import { selectInputValue } from "../../shared/lib/inputSelection";
 import { useMealEntryEditor } from "./hooks/useMealEntryEditor";
 import { createProductKey } from "./productIdentity";
 import type { AppLanguage } from "@shared/types/i18n";
+import { FilePenLine, Save, Trash2 } from "lucide-react";
+import { getMealEntryDraftCopy } from "./mealEntryDraftCopy";
 
 interface Props {
   entry: MealEntry;
+  draftOnly?: boolean;
 }
 
 const editorCopy = {
@@ -35,6 +38,7 @@ const editorCopy = {
     cancel: "Скасувати",
     save: "Зберегти",
     saveFailed: "Не вдалося зберегти зміни. Спробуйте ще раз.",
+    entryChanged: "Запис уже змінився. Ваші правки залишилися тут; закрийте редактор і відкрийте актуальний запис.",
     quickPortions: "Швидкі порції",
     noMatches: "Не знайдено відповідних продуктів у каталозі або онлайн-базах.",
   },
@@ -49,6 +53,7 @@ const editorCopy = {
     cancel: "Anuluj",
     save: "Zapisz",
     saveFailed: "Nie udało się zapisać zmian. Spróbuj ponownie.",
+    entryChanged: "Wpis już się zmienił. Twoje poprawki są nadal tutaj; zamknij edytor i otwórz aktualny wpis.",
     quickPortions: "Szybkie porcje",
     noMatches: "Nie znaleziono pasujących produktów w katalogu ani bazach online.",
   },
@@ -63,6 +68,7 @@ const editorCopy = {
     cancel: "Cancel",
     save: "Save",
     saveFailed: "Could not save changes. Please try again.",
+    entryChanged: "This entry has changed. Your edits are still here; close the editor and open the current entry.",
     quickPortions: "Quick portions",
     noMatches: "No matching products found in catalog or online databases.",
   },
@@ -90,6 +96,7 @@ const CandidateProductCard = ({
   selectedLabel,
   unitLabel,
   onSelect,
+  disabled,
 }: {
   active: boolean;
   appLanguage: AppLanguage;
@@ -98,6 +105,7 @@ const CandidateProductCard = ({
   selectedLabel: string;
   unitLabel: string;
   onSelect: () => void;
+  disabled: boolean;
 }) => (
   <Paper
     variant="outlined"
@@ -121,17 +129,18 @@ const CandidateProductCard = ({
           {product.nutrients.calories.toFixed(0)} {unitLabel} / {product.unit}
         </Typography>
       </Stack>
-      <Button variant={active ? "contained" : "outlined"} onClick={onSelect}>
+      <Button variant={active ? "contained" : "outlined"} onClick={onSelect} disabled={disabled}>
         {active ? selectedLabel : selectLabel}
       </Button>
     </Stack>
   </Paper>
 );
 
-export const MealEntryEditorPanel = ({ entry }: Props) => {
+export const MealEntryEditorPanel = ({ entry, draftOnly = false }: Props) => {
   const { appLanguage, t } = useLanguage();
   const copy = getEditorCopy(appLanguage);
-  const editor = useMealEntryEditor(entry, { saveFailed: copy.saveFailed });
+  const editor = useMealEntryEditor(entry, copy);
+  const draftCopy = getMealEntryDraftCopy(appLanguage);
 
   const mealLabels: Record<MealType, string> = {
     breakfast: t("mealType.breakfast"),
@@ -143,11 +152,13 @@ export const MealEntryEditorPanel = ({ entry }: Props) => {
   return (
     <>
       <Stack direction={{ xs: "column", sm: "row" }} spacing={1}>
-        <Button onClick={editor.openEditor}>{copy.edit}</Button>
-        <Button color="error" onClick={editor.removeEntry}>
+        <Button onClick={editor.openEditor} disabled={editor.saving} sx={{ minHeight: 44 }} startIcon={editor.savedDraft ? <FilePenLine size={18} /> : undefined}>{editor.savedDraft ? draftCopy.resume : copy.edit}</Button>
+        {draftOnly ? <Button color="error" onClick={editor.discardDraft} disabled={editor.saving} sx={{ minHeight: 44 }} startIcon={<Trash2 size={18} />}>{draftCopy.discard}</Button> : <Button color="error" onClick={editor.removeEntry} disabled={editor.saving}>
           {t("mealBuilder.remove")}
-        </Button>
+        </Button>}
       </Stack>
+
+      {!editor.open && editor.saveError ? <Alert severity="error">{editor.saveError}</Alert> : null}
 
       {editor.open && (
         <Paper
@@ -161,6 +172,7 @@ export const MealEntryEditorPanel = ({ entry }: Props) => {
           }}
         >
           <Stack spacing={2}>
+            {editor.savedDraft ? <Alert severity={editor.draftConfirmed ? "success" : "info"} role="status">{editor.draftConfirmed ? draftCopy.saved : draftCopy.restored}</Alert> : null}
             {editor.saveError ? (
               <Alert severity="error">{editor.saveError}</Alert>
             ) : null}
@@ -193,6 +205,7 @@ export const MealEntryEditorPanel = ({ entry }: Props) => {
               type="text"
               label={`${t("meal.quantity")} (${editor.selectedProduct.unit})`}
               value={editor.quantity}
+              disabled={editor.saving}
               onChange={(event) => editor.updateQuantityInput(event.target.value)}
               onFocus={(event) => selectInputValue(event.target)}
               onClick={(event) => selectInputValue(event.currentTarget)}
@@ -213,6 +226,7 @@ export const MealEntryEditorPanel = ({ entry }: Props) => {
                   <Button
                     key={preset}
                     size="small"
+                    disabled={editor.saving}
                     variant={editor.quantity === preset ? "contained" : "outlined"}
                     onClick={() => editor.setQuantity(preset)}
                   >
@@ -226,6 +240,7 @@ export const MealEntryEditorPanel = ({ entry }: Props) => {
               select
               label={copy.mealType}
               value={editor.mealType}
+              disabled={editor.saving}
               onChange={(event) => editor.setMealType(event.target.value as MealType)}
             >
               {Object.entries(mealLabels).map(([value, label]) => (
@@ -238,6 +253,7 @@ export const MealEntryEditorPanel = ({ entry }: Props) => {
             <TextField
               label={copy.replaceProduct}
               value={editor.searchQuery}
+              disabled={editor.saving}
               onChange={(event) => editor.setSearchQuery(event.target.value)}
               placeholder={copy.replacePlaceholder}
             />
@@ -257,6 +273,7 @@ export const MealEntryEditorPanel = ({ entry }: Props) => {
                     <CandidateProductCard
                       key={createProductKey(product)}
                       active={active}
+                      disabled={editor.saving}
                       appLanguage={appLanguage}
                       product={product}
                       selectLabel={copy.select}
@@ -269,11 +286,13 @@ export const MealEntryEditorPanel = ({ entry }: Props) => {
               )}
             </Stack>
             <Stack direction="row" spacing={1} justifyContent="flex-end" useFlexGap flexWrap="wrap">
+              {editor.savedDraft ? <Button color="error" onClick={editor.discardDraft} disabled={editor.saving} sx={{ minHeight: 44 }} startIcon={<Trash2 size={18} />}>{draftCopy.discard}</Button> : null}
+              <Button onClick={editor.saveDraft} disabled={editor.saving} sx={{ minHeight: 44 }} startIcon={<Save size={18} />}>{draftCopy.save}</Button>
               <Button onClick={editor.closeEditor}>{copy.cancel}</Button>
               <Button
                 variant="contained"
                 onClick={editor.saveEditor}
-                disabled={typeof editor.quantity !== "number" || editor.quantity <= 0}
+                disabled={editor.saving || typeof editor.quantity !== "number" || editor.quantity <= 0}
               >
                 {copy.save}
               </Button>

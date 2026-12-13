@@ -9,6 +9,8 @@ import { removeClientStorageItem, setClientStorageItem } from "@shared/lib/clien
 import { OnboardingGoalPage } from "./OnboardingGoalPage";
 import { OnboardingFrictionPage } from "./OnboardingFrictionPage";
 import { OnboardingMotivationPage } from "./OnboardingMotivationPage";
+import { OnboardingAssistantPage } from "./OnboardingAssistantPage";
+import { companionShopCatalog } from "../../companion";
 import type { OnboardingState, OnboardingStepProps } from "./types";
 
 const LANGUAGE_KEY = "smart-nutrition.language";
@@ -110,5 +112,24 @@ describe.each(pages)("onboarding $name selected-state accessibility", ({ Page, c
     expect(selected()).toHaveLength(0);
     expect(button(labels.selectAll).getAttribute(PRESSED_ATTRIBUTE)).toBe("false");
     expect(button(labels.next).disabled).toBe(true);
+  });
+});
+
+describe("onboarding assistant catalog labels", () => {
+  it.each(["uk", "pl", "en"] as const)("shows each free look's own localized title and tag in %s", async (language) => {
+    setClientStorageItem(LANGUAGE_KEY, language);
+    await act(async () => root.render(
+      <LanguageProvider><AppThemeProvider><MemoryRouter><Harness Page={OnboardingAssistantPage} /></MemoryRouter></AppThemeProvider></LanguageProvider>
+    ));
+    const freeLooks = companionShopCatalog.filter((item) => item.available && item.slot === "companion" && item.price === 0);
+    for (const item of freeLooks) {
+      const [title, tag] = language === "uk" ? [item.title.uk, item.tagLabel.uk]
+        : language === "pl" ? [item.title.pl, item.tagLabel.pl] : [item.title.en, item.tagLabel.en];
+      const tile = [...container.querySelectorAll("button")].find((node) =>
+        [...node.querySelectorAll("span")].some((span) => span.textContent === title));
+      expect(tile).toBeDefined();
+      expect(tile?.textContent).toContain(tag);
+      expect(tile?.textContent).not.toContain(language === "uk" ? "Кіт" : language === "pl" ? "Kot" : "Cat");
+    }
   });
 });

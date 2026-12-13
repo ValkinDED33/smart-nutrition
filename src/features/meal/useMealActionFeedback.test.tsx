@@ -4,6 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useMealActionFeedback } from "./useMealActionFeedback";
 import type { MealActionKind } from "./mealActionFeedbackModel";
+import { setCachedRemoteStateOwner } from "@shared/lib/remoteStateCache";
 
 const FIRST_ACTION = "first-action";
 const SECOND_ACTION = "second-action";
@@ -33,13 +34,39 @@ const api = () => {
 };
 const run = (actionId: string, action: () => Promise<unknown>) => api().runMealAction({ actionId, kind: "add", action });
 beforeEach(async () => {
+  setCachedRemoteStateOwner("meal-feedback-owner");
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); current = null;
   container = document.createElement("div"); document.body.appendChild(container); root = createRoot(container);
   await act(async () => root.render(<Harness />));
 });
-afterEach(async () => { await act(async () => root.unmount()); container.remove(); vi.unstubAllGlobals(); });
+afterEach(async () => { await act(async () => root.unmount()); container.remove(); vi.unstubAllGlobals(); setCachedRemoteStateOwner(null); });
 
 describe("canonical meal action execution and feedback lifecycle", () => {
+  it.each(["another-account", "same-account-relogin"])("does not replay an old retry after %s", async (ownerChange) => {
+    const write = vi.fn(async () => { throw new Error("Synthetic outage"); });
+    await act(async () => { await run(FIRST_ACTION, write); });
+    setCachedRemoteStateOwner(ownerChange === "another-account" ? "meal-feedback-other" : null);
+    if (ownerChange === "same-account-relogin") setCachedRemoteStateOwner("meal-feedback-owner");
+    await act(async () => { expect(await api().retryMealAction()).toBe(false); });
+    expect(write).toHaveBeenCalledOnce();
+    expect(api().notice).toBeNull();
+  });
+
+  it.each(["success", "failure"])("does not show an old account's late %s or make it retryable", async (outcome) => {
+    const pending = deferred();
+    let result!: Promise<boolean>;
+    await act(async () => { result = run(FIRST_ACTION, () => pending.promise); });
+    setCachedRemoteStateOwner("meal-feedback-other");
+    await act(async () => {
+      if (outcome === "success") pending.resolve();
+      else pending.reject(new Error("Old account request failed"));
+    });
+    expect(await result).toBe(false);
+    expect(api().notice).toBeNull();
+    expect(api().isSavingAction(FIRST_ACTION)).toBe(false);
+    expect(await api().retryMealAction()).toBe(false);
+  });
+
   it("starts only one write for two immediate calls of the same action", async () => {
     const pending = deferred(), write = vi.fn(() => pending.promise);
     let first!: Promise<boolean>, second!: Promise<boolean>;

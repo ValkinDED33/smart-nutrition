@@ -1,5 +1,9 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
-import { normalizeProfileState, setAssistantCustomization } from "./profileSlice";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { configureStore } from "@reduxjs/toolkit";
+import profileReducer, { normalizeProfileState, setAssistantCustomization } from "./profileSlice";
+import authReducer, { setCredentials } from "@features/auth/authSlice";
+import { clearCachedRemoteState, setCachedRemoteStateOwner } from "@shared/lib/remoteStateCache";
+import { clearSyncOutbox } from "@shared/lib/syncOutbox";
 import {
   applyProfileActionInCloud,
   applyPartnerConnectionResult,
@@ -36,13 +40,13 @@ const PROFILE_REBASED_CALORIES = 2400;
 const CLOUD_SNAPSHOT_UPDATED_AT = "2026-07-02T08:20:00.000Z";
 const PROFILE_UPDATED_AT = "2026-07-01T08:20:00.000Z";
 const PROFILE_PREVIOUS_UPDATED_AT = "2026-07-01T08:19:00.000Z";
+const RECOVERY_UPDATED_AT = "2026-06-30T11:00:00.000Z";
 const ACTION_SYNC_STARTED = "auth/markSyncStarted";
 const ACTION_HYDRATE_SYNC_OUTBOX = "auth/hydrateSyncOutbox";
 const ACTION_SET_CLOUD_META = "auth/setCloudMeta";
 const ACTION_SYNC_SUCCESS = "auth/markSyncSuccess";
 const ACTION_SYNC_ERROR = "auth/markSyncError";
 const ACTION_REPLACE_PROFILE = "profile/replaceProfileState";
-const ACTION_HYDRATE_COMPANION = "companion/hydrateCompanionState";
 const USER_PROFILE_FIXTURE = {
   id: "user-1",
   email: "profile@example.com",
@@ -57,10 +61,17 @@ const USER_PROFILE_FIXTURE = {
   createdAt: "2026-07-01T08:00:00.000Z",
 } as const;
 
+const conflictDispatch = () => {
+  const store = configureStore({ reducer: { auth: authReducer, profile: profileReducer } });
+  store.dispatch(setCredentials({ user: USER_PROFILE_FIXTURE, syncMode: "remote-cloud", syncOutbox: clearSyncOutbox() }));
+  return { store, dispatch: vi.fn(store.dispatch) };
+};
+
 describe("profileCloudSync", () => {
   beforeEach(() => {
-    vi.clearAllMocks();
+    vi.resetAllMocks(); clearCachedRemoteState(); clearSyncOutbox(); setCachedRemoteStateOwner(USER_PROFILE_FIXTURE.id);
   });
+  afterEach(() => { setCachedRemoteStateOwner(null); clearCachedRemoteState(); clearSyncOutbox(); });
 
   it("applies confirmed partner access before navigation and keeps its cloud version", () => {
     const dispatch = vi.fn();
@@ -406,7 +417,7 @@ describe("profileCloudSync", () => {
   });
 
   it("rebases a combined profile and user save after a cloud conflict", async () => {
-    const dispatch = vi.fn();
+    const { dispatch, store } = conflictDispatch();
     const staleProfile = normalizeProfileState({
       dailyCalories: PROFILE_CALORIES,
       weightHistory: [{ date: "2026-07-01", weight: 76 }],
@@ -476,20 +487,17 @@ describe("profileCloudSync", () => {
     );
     expect(dispatch.mock.calls.map(([action]) => action.type)).toEqual([
       ACTION_SYNC_STARTED,
-      ACTION_SYNC_STARTED,
-      ACTION_REPLACE_PROFILE,
-      ACTION_HYDRATE_COMPANION,
-      ACTION_HYDRATE_SYNC_OUTBOX,
-      ACTION_SET_CLOUD_META,
-      ACTION_SYNC_SUCCESS,
+      ACTION_SYNC_ERROR,
+      undefined,
       ACTION_HYDRATE_SYNC_OUTBOX,
       ACTION_SET_CLOUD_META,
       ACTION_SYNC_SUCCESS,
     ]);
+    expect(store.getState().profile).toEqual(cloudProfile);
   });
 
   it("uses backend-confirmed profile after a combined conflict rebase", async () => {
-    const dispatch = vi.fn();
+    const { dispatch } = conflictDispatch();
     const staleProfile = normalizeProfileState({
       dailyCalories: PROFILE_CALORIES,
       weightHistory: [{ date: "2026-07-01", weight: 76 }],
@@ -573,7 +581,7 @@ describe("profileCloudSync", () => {
   });
 
   it("pulls and applies the latest cloud snapshot when profile save conflicts", async () => {
-    const dispatch = vi.fn();
+    const { dispatch, store } = conflictDispatch();
     const cloudProfile = normalizeProfileState({ dailyCalories: 2300 });
     authApiMock.syncRemoteProfileState.mockResolvedValueOnce({
       ok: false,
@@ -588,8 +596,8 @@ describe("profileCloudSync", () => {
       fridge: null,
       community: null,
       companion: null,
-      updatedAt: "2026-06-30T11:00:00.000Z",
-      profileUpdatedAt: "2026-06-30T11:00:00.000Z",
+      updatedAt: RECOVERY_UPDATED_AT,
+      profileUpdatedAt: RECOVERY_UPDATED_AT,
       mealUpdatedAt: null,
       waterUpdatedAt: null,
     });
@@ -598,20 +606,19 @@ describe("profileCloudSync", () => {
       saveProfileStateToCloud(dispatch, normalizeProfileState({ dailyCalories: 1800 }))
     ).rejects.toThrow("latest cloud version has been loaded");
 
-    expect(authApiMock.pullRemoteAppSnapshot).toHaveBeenCalledWith({ force: true });
+    expect(authApiMock.pullRemoteAppSnapshot).toHaveBeenCalledWith({ force: true, cacheResult: false,
+      scope: expect.objectContaining({ expectedUserId: USER_PROFILE_FIXTURE.id }) });
     expect(dispatch.mock.calls.map(([action]) => action.type)).toEqual([
       ACTION_SYNC_STARTED,
-      ACTION_SYNC_STARTED,
-      ACTION_REPLACE_PROFILE,
-      "companion/hydrateCompanionState",
-      ACTION_HYDRATE_SYNC_OUTBOX,
-      ACTION_SET_CLOUD_META,
-      ACTION_SYNC_SUCCESS,
+      ACTION_SYNC_ERROR,
+      undefined,
     ]);
+    expect(store.getState().profile).toEqual(cloudProfile);
+    expect(store.getState().auth.cloudMeta?.updatedAt).toBe(RECOVERY_UPDATED_AT);
   });
 
   it("rebases a profile-only save after a cloud conflict", async () => {
-    const dispatch = vi.fn();
+    const { dispatch, store } = conflictDispatch();
     const staleProfile = normalizeProfileState({
       dailyCalories: PROFILE_CALORIES,
       targetWeight: 80,
@@ -672,15 +679,12 @@ describe("profileCloudSync", () => {
     );
     expect(dispatch.mock.calls.map(([action]) => action.type)).toEqual([
       ACTION_SYNC_STARTED,
-      ACTION_SYNC_STARTED,
-      ACTION_REPLACE_PROFILE,
-      ACTION_HYDRATE_COMPANION,
-      ACTION_HYDRATE_SYNC_OUTBOX,
-      ACTION_SET_CLOUD_META,
-      ACTION_SYNC_SUCCESS,
+      ACTION_SYNC_ERROR,
+      undefined,
       ACTION_HYDRATE_SYNC_OUTBOX,
       ACTION_SET_CLOUD_META,
       ACTION_SYNC_SUCCESS,
     ]);
+    expect(store.getState().profile).toEqual(cloudProfile);
   });
 });

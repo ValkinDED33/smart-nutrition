@@ -1,9 +1,7 @@
 import { describe, expect, it } from "vitest";
 import companionReducer, {
   awardCompanionReward,
-  equipCompanionItem,
   hydrateCompanionState,
-  purchaseCompanionItem,
   resetCompanionState,
   unlockCompanionAchievement,
 } from "./store";
@@ -213,47 +211,28 @@ describe("companion store", () => {
     });
   });
 
-  it("purchases and equips companion items through persistent state", () => {
-    const hydrated = companionReducer(
-      undefined,
-      hydrateCompanionState({
-        level: 1,
-        xp: 0,
-        coins: 300,
-        relationshipLevel: 1,
-        achievements: [],
-        ownedItemIds: [],
-        equippedItemIds: [],
-        createdAt: CREATED_AT,
-        updatedAt: UPDATED_AT,
-      })
-    );
-    const purchased = companionReducer(hydrated, purchaseCompanionItem(DRAGON_ITEM_ID));
-    const equipped = companionReducer(purchased, equipCompanionItem(DRAGON_ITEM_ID));
+  it.each(["companion/purchaseCompanionItem", "companion/equipCompanionItem"])(
+    "ignores retired client mutation %s even with enough local coins",
+    (type) => {
+      const state = companionReducer(undefined, hydrateCompanionState({
+        coins: 300, ownedItemIds: [DRAGON_ITEM_ID], equippedItemIds: [],
+        createdAt: CREATED_AT, updatedAt: UPDATED_AT,
+      }));
+      expect(companionReducer(state, { type, payload: DRAGON_ITEM_ID })).toBe(state);
+      expect(state.coins).toBe(300);
+      expect(state.equippedItemIds).toEqual([]);
+    }
+  );
 
-    expect(purchased.coins).toBe(40);
-    expect(purchased.ownedItemIds).toContain(DRAGON_ITEM_ID);
-    expect(equipped.equippedItemIds).toContain(DRAGON_ITEM_ID);
-  });
-
-  it("does not purchase items when coins are insufficient", () => {
-    const state = companionReducer(
-      undefined,
-      hydrateCompanionState({
-        level: 1,
-        xp: 0,
-        coins: 5,
-        relationshipLevel: 1,
-        achievements: [],
-        ownedItemIds: [],
-        equippedItemIds: [],
-        createdAt: CREATED_AT,
-        updatedAt: UPDATED_AT,
-      })
-    );
-    const nextState = companionReducer(state, purchaseCompanionItem(DRAGON_ITEM_ID));
-
-    expect(nextState).toBe(state);
+  it("hydrates confirmed ownership, equipment and balance without recalculating prices", () => {
+    const state = companionReducer(undefined, hydrateCompanionState({
+      serverUserId: "inventory-owner", serverRevision: 2, coins: 40,
+      ownedItemIds: [DRAGON_ITEM_ID], equippedItemIds: [DRAGON_ITEM_ID],
+      createdAt: CREATED_AT, updatedAt: UPDATED_AT,
+    }));
+    expect(state.coins).toBe(40);
+    expect(state.ownedItemIds).toEqual([DRAGON_ITEM_ID]);
+    expect(state.equippedItemIds).toEqual([DRAGON_ITEM_ID]);
   });
 
   it("unlocks achievements idempotently", () => {

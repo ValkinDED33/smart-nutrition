@@ -1,7 +1,9 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { Worker } from "node:worker_threads";
+import { once } from "node:events";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createSqliteStorage } from "./sqlite.mjs";
 import { createStateRepository } from "../repositories/stateRepository.mjs";
 import { createStateService } from "../services/stateService.mjs";
@@ -26,6 +28,7 @@ beforeEach(async () => {
   storage.insertUser(user); service = stateService(storage);
 });
 afterEach(async () => {
+  vi.useRealTimers(); vi.restoreAllMocks();
   otherStorage?.close(); storage?.close();
   const target = resolve(directory);
   if (dirname(target) !== resolve(tmpdir()) || !basename(target).startsWith(PREFIX)) throw new Error("Unsafe daily-state cleanup");
@@ -33,6 +36,90 @@ afterEach(async () => {
 });
 
 describe("canonical daily food and water restore on isolated SQLite", () => {
+  it("keeps versions increasing across same-millisecond writes, rewards and a backward clock", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(new Date("2030-01-01T12:00:00Z"));
+    await service.addMealEntries(user, { entries: [entry] });
+    let previous = storage.getSnapshotMetaByUserId(user.id).updatedAt;
+    vi.setSystemTime(new Date("2026-12-12T12:00:00Z"));
+    const snapshot = storage.getSnapshotByUserId(user.id);
+    const operations = [
+      () => storage.addMealEntries(user.id, [{ ...entry, id: "second-entry" }]),
+      () => storage.upsertWaterState(user.id, water),
+      () => storage.upsertProfileState(user.id, snapshot.profile),
+      () => storage.upsertFridgeState(user.id, snapshot.fridge),
+      () => storage.upsertMealState(user.id, storage.getMealStateByUserId(user.id)),
+      () => storage.upsertSnapshot(user.id, { ...storage.getSnapshotByUserId(user.id), updatedAt: "2000-01-01T00:00:00Z" }),
+      () => service.getCompanionState(user),
+    ];
+    for (const operation of operations) {
+      await operation();
+      const current = storage.getSnapshotMetaByUserId(user.id).updatedAt;
+      expect(Date.parse(current)).toBeGreaterThan(Date.parse(previous));
+      previous = current;
+    }
+    expect(storage.getMealStateByUserId(user.id).items).toHaveLength(2);
+  });
+
+  it.each([true, false])("serializes independent SQLite workers (expected version: %s)", async (versioned) => {
+    vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(new Date("2030-01-01T12:00:00Z"));
+    storage.addMealEntries(user.id, [entry]);
+    const baseVersion = storage.getSnapshotMetaByUserId(user.id).updatedAt;
+    const source = `
+      const { parentPort, workerData } = require("node:worker_threads");
+      (async () => {
+        const { createSqliteStorage } = await import(workerData.adapter);
+        const storage = await createSqliteStorage(workerData.config);
+        Date.now = () => Date.parse("2026-12-12T12:00:00Z");
+        parentPort.once("message", () => {
+          try {
+            storage.addMealEntries(workerData.userId, [workerData.entry], workerData.context);
+            parentPort.postMessage({ ok: true });
+          } catch (error) { parentPort.postMessage({ ok: false, code: error.code }); }
+          finally { storage.close(); parentPort.close(); }
+        });
+        parentPort.postMessage("ready");
+      })().catch((error) => { throw error; });
+    `;
+    const workers = ["worker-a", "worker-b"].map((id) => new Worker(source, { eval: true, workerData: {
+      adapter: new URL("./sqlite.mjs", import.meta.url).href, config, userId: user.id,
+      entry: { ...entry, id }, context: versioned ? { baseVersion } : undefined,
+    } }));
+    try {
+      await Promise.all(workers.map((worker) => once(worker, "message")));
+      const pending = Promise.all(workers.map((worker) => once(worker, "message")));
+      workers.forEach((worker) => worker.postMessage("go"));
+      const results = (await pending).map(([result]) => result);
+      expect(results.filter((result) => result.ok)).toHaveLength(versioned ? 1 : 2);
+      if (versioned) expect(results.find((result) => !result.ok).code).toBe("STATE_CONFLICT");
+      expect(storage.getMealStateByUserId(user.id).items).toHaveLength(versioned ? 2 : 3);
+      expect(Date.parse(storage.getSnapshotMetaByUserId(user.id).updatedAt) - Date.parse(baseVersion)).toBe(versioned ? 1 : 2);
+    } finally { await Promise.all(workers.map((worker) => worker.terminate())); }
+  }, 15_000);
+
+  it("rolls a failed meal transaction back and releases its write lock", () => {
+    storage.addMealEntries(user.id, [entry]);
+    const before = storage.getMealStateReceiptByUserId(user.id);
+    const invalid = { ...entry, id: "broken-entry", product: { ...entry.product, get name() { throw new Error("Synthetic normalization failure"); } } };
+    expect(() => storage.addMealEntries(user.id, [invalid])).toThrow("Synthetic normalization failure");
+    expect(storage.getMealStateReceiptByUserId(user.id)).toEqual(before);
+    storage.addMealEntries(user.id, [{ ...entry, id: "retry-entry" }]);
+    expect(storage.getMealStateByUserId(user.id).items).toHaveLength(2);
+  });
+
+  it("returns food and metadata from the same SQLite read transaction and survives reopen", async () => {
+    await service.addMealEntries(user, { entries: [entry] });
+    const receipt = await service.getMealStateReceipt(user);
+    expect(receipt.meal.items).toMatchObject([{ id: entry.id, quantity: entry.quantity }]);
+    expect(receipt.meta).toEqual(storage.getSnapshotMetaByUserId(user.id));
+    storage.close(); storage = await createSqliteStorage(config); service = stateService(storage);
+    expect(await service.getMealStateReceipt(user)).toEqual(receipt);
+    otherStorage = await createSqliteStorage(config);
+    otherStorage.addMealEntries(user.id, [{ ...entry, id: "second-food" }]);
+    const updated = await service.getMealStateReceipt(user);
+    expect(updated.meal.items).toHaveLength(2);
+    expect(updated.meta).toEqual(otherStorage.getSnapshotMetaByUserId(user.id));
+  });
+
   it("preserves meals, water settings and history after reopening storage and retrying an entry", async () => {
     await service.saveWaterState(user, water);
     await service.addMealEntries(user, { entries: [entry] });

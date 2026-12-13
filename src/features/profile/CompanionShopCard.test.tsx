@@ -6,7 +6,7 @@ import { Provider } from "react-redux";
 import { MemoryRouter, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import authReducer, { setCredentials } from "@features/auth/authSlice";
-import profileReducer from "./profileSlice";
+import profileReducer, { setAssistantCustomization } from "./profileSlice";
 import companionReducer, { hydrateCompanionState, normalizeCompanionState } from "@features/companion/model/store";
 import { companionShopCatalog } from "../../companion";
 import type { CompanionProgressReceipt } from "@shared/api/companion";
@@ -14,6 +14,7 @@ import { setCachedRemoteStateOwner, clearCachedRemoteState } from "@shared/lib/r
 import CompanionShopCard from "./CompanionShopCard";
 
 const NEON_PREVIEW_SELECTOR = '[data-companion-preview="robot-neon"]';
+const NEON_ITEM_ID = "robot-neon";
 const LIVE_PREVIEW_ART_SELECTOR = '[data-companion-live-preview] [data-art]';
 const CONFIRM_SELECTION_SELECTOR = "[data-companion-confirm]";
 const ALERT_SELECTOR = '[role="alert"]';
@@ -69,6 +70,36 @@ afterEach(async () => {
 });
 
 describe("bounded assistant studio", () => {
+  it("keeps a legacy-only appearance named and unchanged until another look is confirmed", async () => {
+    await act(async () => {
+      store.dispatch(setAssistantCustomization({ companionKind: "dog", assistantAvatar: "dog" }));
+      store.dispatch(hydrateCompanionState({ ...canonical(), equippedItemIds: [], serverRevision: 2 }));
+    });
+    expect(element("[data-companion-live-preview] h2").textContent).toBe("Dog");
+    expect(element(LIVE_PREVIEW_ART_SELECTOR).getAttribute("data-art")).toBe("dog");
+    expect(element<HTMLButtonElement>(CONFIRM_SELECTION_SELECTOR).disabled).toBe(true);
+    expect(element(CONFIRM_SELECTION_SELECTOR).textContent).toBe("Active");
+    expect(container.querySelector("[data-companion-preview-details]")).toBeNull();
+    await click(element(NEON_PREVIEW_SELECTOR));
+    expect(store.getState().profile.assistant.companionKind).toBe("dog");
+    expect(store.getState().companion.coins).toBe(1000);
+    expect(fixture.select).not.toHaveBeenCalled();
+  });
+
+  it.each(["uk", "pl", "en"] as const)("shows the focused description and tag in %s without applying the preview", async (language) => {
+    fixture.language = language;
+    await render();
+    const item = available.find((entry) => entry.id === NEON_ITEM_ID)!;
+    const [description, tag] = language === "uk" ? [item.description.uk, item.tagLabel.uk]
+      : language === "pl" ? [item.description.pl, item.tagLabel.pl] : [item.description.en, item.tagLabel.en];
+    await click(element(NEON_PREVIEW_SELECTOR));
+    const details = element("[data-companion-preview-details]");
+    expect(details.textContent).toContain(description);
+    expect(details.textContent).toContain(tag);
+    expect(store.getState().profile.assistant.companionKind).toBe("robot");
+    expect(fixture.select).not.toHaveBeenCalled();
+  });
+
   it("keeps every available look reachable across bounded pages without mutations", async () => {
     expect(previews()).toHaveLength(6);
     const seen = new Set<string>();
@@ -108,10 +139,10 @@ describe("bounded assistant studio", () => {
     const confirm = element<HTMLButtonElement>(CONFIRM_SELECTION_SELECTOR);
     await act(async () => { confirm.click(); confirm.click(); });
     expect(fixture.select).toHaveBeenCalledTimes(1);
-    expect(fixture.select).toHaveBeenCalledWith(OWNER, "robot-neon");
+    expect(fixture.select).toHaveBeenCalledWith(OWNER, NEON_ITEM_ID);
     expect(confirm.disabled).toBe(true);
     expect(store.getState().profile.assistant.companionKind).toBe("robot");
-    await act(async () => resolve(receipt("robot-neon")));
+    await act(async () => resolve(receipt(NEON_ITEM_ID)));
     expect(store.getState().profile.assistant.companionKind).toBe("robot_neon");
     expect(element(CONFIRM_SELECTION_SELECTOR).textContent).toBe("Active");
   });

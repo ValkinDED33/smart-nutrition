@@ -18,6 +18,7 @@ import {
 import type { RootState } from "../app/store";
 import { FoodCommandCenter } from "../features/meal/FoodCommandCenter";
 import { MealEntryEditorPanel } from "../features/meal/MealEntryEditorPanel";
+import { MealEntryDraftList } from "../features/meal/MealEntryDraftList";
 import {
   selectTodayMealItems,
   selectTodayMealTotalNutrients,
@@ -517,6 +518,7 @@ const MealBuilderPage = () => {
 
   const diaryContent = (
     <Stack spacing={2}>
+      <MealEntryDraftList />
       <Typography component="h2" variant="h6" sx={{ fontWeight: 800 }}>
         {t("mealBuilder.diary")}
       </Typography>

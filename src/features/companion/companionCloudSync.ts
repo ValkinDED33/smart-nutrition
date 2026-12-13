@@ -1,11 +1,19 @@
-import type { AppDispatch } from "@app/store";
-import type { CompanionCatalogItem, CompanionRewardEvent } from "../../companion";
+import type { ThunkDispatch, UnknownAction } from "@reduxjs/toolkit";
+import type { CompanionCatalogItem, CompanionRewardEvent, CompanionState } from "../../companion";
 import { companionApi, isCanonicalCompanionState, type CompanionProgressReceipt } from "@shared/api/companion";
 import { readCachedRemoteMeta, readCachedRemoteSnapshot, writeCachedRemoteMeta, writeCachedRemoteSnapshot } from "@shared/lib/remoteStateCache";
 import { setCloudMeta } from "@features/auth/authSlice";
-import { replaceProfileState } from "@features/profile/profileSlice";
+import { replaceProfileState, type ProfileState } from "@features/profile/profileSlice";
 import { hydrateCompanionState } from "./model/store";
 import { resolveCloudSyncFailureMessage } from "@shared/lib/cloudSyncErrors";
+import type { AppSnapshotMeta } from "@shared/types/appSnapshot";
+
+type CompanionSyncState = {
+  auth: { user: { id: string } | null; cloudMeta: AppSnapshotMeta | null };
+  profile: ProfileState;
+  companion: CompanionState;
+};
+type CompanionSyncDispatch = ThunkDispatch<CompanionSyncState, unknown, UnknownAction>;
 
 const requestReceipt = async (operation: () => Promise<CompanionProgressReceipt>) => {
   try { return await operation(); } catch (error) {
@@ -16,7 +24,7 @@ const requestReceipt = async (operation: () => Promise<CompanionProgressReceipt>
   }
 };
 
-export const hydrateCanonicalCompanion = (dispatch: AppDispatch, value: unknown) => {
+export const hydrateCanonicalCompanion = (dispatch: CompanionSyncDispatch, value: unknown) => {
   if (!isCanonicalCompanionState(value)) return false;
   return dispatch((innerDispatch, getState) => {
     const current = getState();
@@ -32,11 +40,11 @@ export const hydrateCanonicalCompanion = (dispatch: AppDispatch, value: unknown)
   });
 };
 
-const assertOwner = (dispatch: AppDispatch, userId: string) => dispatch((_innerDispatch, getState) => {
+const assertOwner = (dispatch: CompanionSyncDispatch, userId: string) => dispatch((_innerDispatch, getState) => {
   if (!userId || getState().auth.user?.id !== userId) throw new Error("COMPANION_ACCOUNT_CHANGED");
 });
 
-const applyReceipt = (dispatch: AppDispatch, receipt: CompanionProgressReceipt) => dispatch((innerDispatch, getState) => {
+const applyReceipt = (dispatch: CompanionSyncDispatch, receipt: CompanionProgressReceipt) => dispatch((innerDispatch, getState) => {
   assertOwner(dispatch, receipt.userId);
   if (!hydrateCanonicalCompanion(dispatch, receipt.companion)) throw new Error("COMPANION_RESPONSE_STALE");
   const current = getState();
@@ -58,7 +66,7 @@ const applyReceipt = (dispatch: AppDispatch, receipt: CompanionProgressReceipt) 
 });
 
 export const applyCompanionShopSelectionInCloud = async (
-  dispatch: AppDispatch,
+  dispatch: CompanionSyncDispatch,
   state: { userId: string },
   item: Pick<CompanionCatalogItem, "id">,
 ) => {
@@ -71,7 +79,7 @@ export const applyCompanionShopSelectionInCloud = async (
 };
 
 export const refreshCompanionProgressInCloud = async (
-  dispatch: AppDispatch,
+  dispatch: CompanionSyncDispatch,
   state: { userId: string },
   signal?: AbortSignal,
 ) => {
@@ -85,7 +93,7 @@ export const refreshCompanionProgressInCloud = async (
 };
 
 export const applyCompanionRewardInCloud = async (
-  dispatch: AppDispatch, state: { userId: string }, event: CompanionRewardEvent,
+  dispatch: CompanionSyncDispatch, state: { userId: string }, event: CompanionRewardEvent,
 ) => {
   const receipt = await refreshCompanionProgressInCloud(dispatch, state);
   return { ...receipt, rewardConfirmed: receipt.awardedEvents.includes(event) };

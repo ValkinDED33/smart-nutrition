@@ -8,6 +8,7 @@ import type { MealEntry } from "@domain/meal/types";
 import { recipes } from "@domain/meal/recipes";
 import mealReducer, { createInitialMealState, replaceMealState } from "./mealSlice";
 import { YesterdayRepeater } from "./YesterdayRepeater";
+import { setCachedRemoteStateOwner } from "@shared/lib/remoteStateCache";
 
 const REPEAT_LABEL = "meal.repeatYesterday";
 const CONFIRMED_NOTICE = "Yesterday's entries were added to today and confirmed in the cloud.";
@@ -24,6 +25,7 @@ const createStore = () => configureStore({ reducer: { meal: mealReducer } });
 let root: Root, container: HTMLDivElement, store: ReturnType<typeof createStore>;
 let yesterday: MealEntry;
 beforeEach(async () => {
+  setCachedRemoteStateOwner("repeat-meal-owner");
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(new Date("2026-12-11T12:00:00Z"));
   yesterday = { id: "yesterday-entry", product: recipes[0]!.ingredients[0]!.product, quantity: 100,
@@ -35,6 +37,7 @@ beforeEach(async () => {
 });
 afterEach(async () => {
   await act(async () => root.unmount()); container.remove(); vi.resetAllMocks(); vi.useRealTimers(); vi.unstubAllGlobals();
+  setCachedRemoteStateOwner(null);
 });
 const button = (label: string) => {
   const element = [...container.querySelectorAll<HTMLButtonElement>("button")].find((node) => node.textContent === label);
@@ -67,7 +70,7 @@ describe("repeat yesterday uses the canonical meal operation", () => {
     fixture.write.mockResolvedValueOnce({ ok: true, meal: { ...createInitialMealState(), items: [...firstEntries, yesterday] } });
     await act(async () => button("Try again").click());
     expect(fixture.write).toHaveBeenCalledTimes(2);
-    expect(fixture.write).toHaveBeenLastCalledWith(firstEntries);
+    expect(fixture.write).toHaveBeenLastCalledWith(firstEntries, expect.objectContaining({ expectedUserId: "repeat-meal-owner" }));
     expect(container.textContent).toContain(CONFIRMED_NOTICE);
     expect(store.getState().meal.items).toHaveLength(2);
   });

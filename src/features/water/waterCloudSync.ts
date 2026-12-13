@@ -9,11 +9,13 @@ import {
 import {
   isCloudStateConflict,
   recoverLatestCloudSnapshotAfterConflict,
+  markCloudSliceSynced,
 } from "@features/auth/cloudConflictRecovery";
 import { syncRemoteWaterState, type RemoteProfileSaveScope } from "@shared/api/auth";
 import { resolveCloudSyncFailureMessage } from "@shared/lib/cloudSyncErrors";
-import { clearSyncOutbox } from "@shared/lib/syncOutbox";
 import type { WaterState } from "./waterSlice";
+import { captureRemoteStateOwner } from "@shared/lib/remoteStateCache";
+import { createRemoteProfileSaveScope } from "@shared/api/authRemote";
 
 type WaterSyncAction =
   | ReturnType<typeof hydrateSyncOutbox>
@@ -55,19 +57,20 @@ export const saveWaterStateToCloud = async (
   confirmedAt = new Date().toISOString(),
   scope?: RemoteProfileSaveScope
 ) => {
-  scope?.assertCurrent();
+  const ownerScope = scope ?? createRemoteProfileSaveScope(captureRemoteStateOwner().ownerUserId ?? "");
+  ownerScope.assertCurrent();
   dispatch(markSyncStarted());
   const result = scope ? await syncRemoteWaterState(water, scope) : await syncRemoteWaterState(water);
-  scope?.assertCurrent();
+  ownerScope.assertCurrent();
 
   if (!result.ok) {
     if (isCloudStateConflict(result)) {
       let recovered = false;
       try {
-        const snapshot = await recoverLatestCloudSnapshotAfterConflict(dispatch, scope);
+        const snapshot = await recoverLatestCloudSnapshotAfterConflict(dispatch, ownerScope, ["water"]);
         recovered = snapshot.water !== null && snapshot.water !== undefined;
       } catch {
-        scope?.assertCurrent();
+        ownerScope.assertCurrent();
         recovered = false;
       }
       const conflictError = new WaterStateConflictError(recovered);
@@ -80,9 +83,7 @@ export const saveWaterStateToCloud = async (
     throw new Error(message);
   }
 
-  dispatch(hydrateSyncOutbox(clearSyncOutbox()));
-  dispatch(setCloudMeta(result.meta ?? null));
-  dispatch(markSyncSuccess(result.meta?.updatedAt ?? confirmedAt));
+  markCloudSliceSynced(dispatch, result.meta, confirmedAt);
 
   return result;
 };

@@ -30,6 +30,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import type { RootState } from "../../app/store";
+import { getCompanionKindLabel } from "../../companion";
 import { setAssistantCustomization, type ProfileState } from "./profileSlice";
 import { useLanguage } from "../../shared/language";
 import type { AppLanguage } from "../../shared/types/i18n";
@@ -47,7 +48,6 @@ import {
   assistantMotivationStyles,
 } from "../../core/assistant";
 import type {
-  AssistantCompanionKind,
   AssistantDietFriction,
   AssistantMotivationStyle,
   AssistantTone,
@@ -112,38 +112,6 @@ const assistantCopy = {
       low_energy: "Мало енергії",
       social_pressure: "Соціальний тиск",
     },
-    companions: {
-      cat: "Кіт",
-      dog: "Собака",
-      fox: "Лис",
-      panda: "Панда",
-      owl: "Сова",
-      human: "Тренер",
-      capybara: "Капібара",
-      dragon: "Дракон",
-      robot: "Робот",
-      robot_minimal: "Мінімал",
-      robot_neon: "Неон",
-      robot_nature: "Природа",
-      robot_solar: "Сонячний",
-      raccoon: "Єнот",
-      corgi: "Коргі",
-      wolf: "Вовк",
-      tiger: "Тигр",
-      bear: "Ведмідь",
-      rabbit: "Кролик",
-      chameleon: "Хамелеон",
-      lion: "Лев",
-      otter: "Видра",
-      hedgehog: "Їжак",
-      koala: "Коала",
-      deer: "Олень",
-      turtle: "Черепаха",
-      axolotl: "Аксолотль",
-      phoenix: "Фенікс",
-      forest_spirit: "Дух лісу",
-      cosmic_beast: "Космічний звір",
-    },
   },
   pl: {
     title: "Mój asystent",
@@ -197,38 +165,6 @@ const assistantCopy = {
       low_energy: "Mało energii",
       social_pressure: "Presja społeczna",
     },
-    companions: {
-      cat: "Kot",
-      dog: "Pies",
-      fox: "Lis",
-      panda: "Panda",
-      owl: "Sowa",
-      human: "Trener",
-      capybara: "Kapibara",
-      dragon: "Smok",
-      robot: "Robot",
-      robot_minimal: "Minimal",
-      robot_neon: "Neon",
-      robot_nature: "Natura",
-      robot_solar: "Słoneczny",
-      raccoon: "Szop",
-      corgi: "Corgi",
-      wolf: "Wilk",
-      tiger: "Tygrys",
-      bear: "Niedźwiedź",
-      rabbit: "Królik",
-      chameleon: "Kameleon",
-      lion: "Lew",
-      otter: "Wydra",
-      hedgehog: "Jeż",
-      koala: "Koala",
-      deer: "Jeleń",
-      turtle: "Żółw",
-      axolotl: "Aksolotl",
-      phoenix: "Feniks",
-      forest_spirit: "Duch lasu",
-      cosmic_beast: "Kosmiczny zwierz",
-    },
   },
   en: {
     title: "My assistant",
@@ -281,38 +217,6 @@ const assistantCopy = {
       evening_snacking: "Evening snacking",
       low_energy: "Low energy",
       social_pressure: "Social pressure",
-    },
-    companions: {
-      cat: "Cat",
-      dog: "Dog",
-      fox: "Fox",
-      panda: "Panda",
-      owl: "Owl",
-      human: "Trainer",
-      capybara: "Capybara",
-      dragon: "Dragon",
-      robot: "Robot",
-      robot_minimal: "Minimal",
-      robot_neon: "Neon",
-      robot_nature: "Nature",
-      robot_solar: "Solar",
-      raccoon: "Raccoon",
-      corgi: "Corgi",
-      wolf: "Wolf",
-      tiger: "Tiger",
-      bear: "Bear",
-      rabbit: "Rabbit",
-      chameleon: "Chameleon",
-      lion: "Lion",
-      otter: "Otter",
-      hedgehog: "Hedgehog",
-      koala: "Koala",
-      deer: "Deer",
-      turtle: "Turtle",
-      axolotl: "Axolotl",
-      phoenix: "Phoenix",
-      forest_spirit: "Forest spirit",
-      cosmic_beast: "Cosmic beast",
     },
   },
 } as const;
@@ -372,75 +276,6 @@ const getAssistantCopy = (language: AppLanguage): AssistantCopy => {
     case "en":
     default:
       return assistantCopy.en;
-  }
-};
-
-const getCompanionLabel = (
-  copy: AssistantCopy,
-  kind: AssistantCompanionKind
-): string => {
-  switch (kind) {
-    case "dog":
-      return copy.companions.dog;
-    case "fox":
-      return copy.companions.fox;
-    case "panda":
-      return copy.companions.panda;
-    case "owl":
-      return copy.companions.owl;
-    case "human":
-      return copy.companions.human;
-    case "capybara":
-      return copy.companions.capybara;
-    case "dragon":
-      return copy.companions.dragon;
-    case "raccoon":
-      return copy.companions.raccoon;
-    case "corgi":
-      return copy.companions.corgi;
-    case "wolf":
-      return copy.companions.wolf;
-    case "tiger":
-      return copy.companions.tiger;
-    case "bear":
-      return copy.companions.bear;
-    case "rabbit":
-      return copy.companions.rabbit;
-    case "chameleon":
-      return copy.companions.chameleon;
-    case "lion":
-      return copy.companions.lion;
-    case "otter":
-      return copy.companions.otter;
-    case "hedgehog":
-      return copy.companions.hedgehog;
-    case "koala":
-      return copy.companions.koala;
-    case "deer":
-      return copy.companions.deer;
-    case "turtle":
-      return copy.companions.turtle;
-    case "axolotl":
-      return copy.companions.axolotl;
-    case "phoenix":
-      return copy.companions.phoenix;
-    case "forest_spirit":
-      return copy.companions.forest_spirit;
-    case "cosmic_beast":
-      return copy.companions.cosmic_beast;
-    case "robot_minimal":
-      return copy.companions.robot_minimal;
-    case "robot_neon":
-      return copy.companions.robot_neon;
-    case "robot_nature":
-      return copy.companions.robot_nature;
-    case "robot_solar":
-      return copy.companions.robot_solar;
-    case "robot":
-      return copy.companions.robot;
-    case "cat":
-    default:
-      return copy.companions.cat;
   }
 };
 
@@ -696,7 +531,7 @@ const AssistantCustomizationCard = () => {
               {copy.appearanceTitle}
             </Typography>
             <Typography color="text.secondary">
-              {getCompanionLabel(copy, assistant.companionKind)} · {assistantDisplayName}
+              {getCompanionKindLabel(assistant.companionKind, appLanguage)} · {assistantDisplayName}
             </Typography>
             <Typography variant="body2" color="text.secondary">
               {copy.appearanceHint}

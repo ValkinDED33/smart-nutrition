@@ -26,190 +26,6 @@ import {
   type OnboardingStepProps,
 } from "./types";
 
-const assistantAvatarLabels = {
-  uk: {
-    cat: "Кіт",
-    dog: "Собака",
-    fox: "Лис",
-    panda: "Панда",
-    owl: "Сова",
-    dragon: "Дракон",
-    robot: "Робот",
-    robot_minimal: "Мінімал",
-    robot_neon: "Неон",
-    robot_nature: "Природа",
-    robot_solar: "Сонячний",
-    human: "Тренер",
-    capybara: "Капібара",
-    raccoon: "Єнот",
-    corgi: "Коргі",
-    wolf: "Вовк",
-    tiger: "Тигр",
-    bear: "Ведмідь",
-    rabbit: "Кролик",
-    chameleon: "Хамелеон",
-    lion: "Лев",
-    otter: "Видра",
-    hedgehog: "Їжак",
-    koala: "Коала",
-    deer: "Олень",
-    turtle: "Черепаха",
-    axolotl: "Аксолотль",
-    phoenix: "Фенікс",
-    forest_spirit: "Дух лісу",
-    cosmic_beast: "Космічний звір",
-  },
-  pl: {
-    cat: "Kot",
-    dog: "Pies",
-    fox: "Lis",
-    panda: "Panda",
-    owl: "Sowa",
-    dragon: "Smok",
-    robot: "Robot",
-    robot_minimal: "Minimal",
-    robot_neon: "Neon",
-    robot_nature: "Natura",
-    robot_solar: "Słoneczny",
-    human: "Trener",
-    capybara: "Kapibara",
-    raccoon: "Szop",
-    corgi: "Corgi",
-    wolf: "Wilk",
-    tiger: "Tygrys",
-    bear: "Niedźwiedź",
-    rabbit: "Królik",
-    chameleon: "Kameleon",
-    lion: "Lew",
-    otter: "Wydra",
-    hedgehog: "Jeż",
-    koala: "Koala",
-    deer: "Jeleń",
-    turtle: "Żółw",
-    axolotl: "Aksolotl",
-    phoenix: "Feniks",
-    forest_spirit: "Duch lasu",
-    cosmic_beast: "Kosmiczny zwierz",
-  },
-  en: {
-    cat: "Cat",
-    dog: "Dog",
-    fox: "Fox",
-    panda: "Panda",
-    owl: "Owl",
-    dragon: "Dragon",
-    robot: "Robot",
-    robot_minimal: "Minimal",
-    robot_neon: "Neon",
-    robot_nature: "Nature",
-    robot_solar: "Solar",
-    human: "Trainer",
-    capybara: "Capybara",
-    raccoon: "Raccoon",
-    corgi: "Corgi",
-    wolf: "Wolf",
-    tiger: "Tiger",
-    bear: "Bear",
-    rabbit: "Rabbit",
-    chameleon: "Chameleon",
-    lion: "Lion",
-    otter: "Otter",
-    hedgehog: "Hedgehog",
-    koala: "Koala",
-    deer: "Deer",
-    turtle: "Turtle",
-    axolotl: "Axolotl",
-    phoenix: "Phoenix",
-    forest_spirit: "Forest spirit",
-    cosmic_beast: "Cosmic beast",
-  },
-} as const;
-
-type AssistantAvatarLabels = (typeof assistantAvatarLabels)[keyof typeof assistantAvatarLabels];
-
-const getAssistantAvatarLabels = (
-  language: AppLanguage
-): AssistantAvatarLabels => {
-  switch (language) {
-    case "uk":
-      return assistantAvatarLabels.uk;
-    case "pl":
-      return assistantAvatarLabels.pl;
-    case "en":
-    default:
-      return assistantAvatarLabels.en;
-  }
-};
-
-const getAssistantAvatarLabel = (
-  labels: AssistantAvatarLabels,
-  avatar: AssistantCompanionKind
-): string => {
-  switch (avatar) {
-    case "dog":
-      return labels.dog;
-    case "fox":
-      return labels.fox;
-    case "panda":
-      return labels.panda;
-    case "owl":
-      return labels.owl;
-    case "dragon":
-      return labels.dragon;
-    case "robot":
-      return labels.robot;
-    case "robot_minimal":
-      return labels.robot_minimal;
-    case "robot_neon":
-      return labels.robot_neon;
-    case "robot_nature":
-      return labels.robot_nature;
-    case "robot_solar":
-      return labels.robot_solar;
-    case "human":
-      return labels.human;
-    case "capybara":
-      return labels.capybara;
-    case "raccoon":
-      return labels.raccoon;
-    case "corgi":
-      return labels.corgi;
-    case "wolf":
-      return labels.wolf;
-    case "tiger":
-      return labels.tiger;
-    case "bear":
-      return labels.bear;
-    case "rabbit":
-      return labels.rabbit;
-    case "chameleon":
-      return labels.chameleon;
-    case "lion":
-      return labels.lion;
-    case "otter":
-      return labels.otter;
-    case "hedgehog":
-      return labels.hedgehog;
-    case "koala":
-      return labels.koala;
-    case "deer":
-      return labels.deer;
-    case "turtle":
-      return labels.turtle;
-    case "axolotl":
-      return labels.axolotl;
-    case "phoenix":
-      return labels.phoenix;
-    case "forest_spirit":
-      return labels.forest_spirit;
-    case "cosmic_beast":
-      return labels.cosmic_beast;
-    case "cat":
-    default:
-      return labels.cat;
-  }
-};
-
 const ASSISTANT_PREVIEW_FALLBACK_NAME = "Smart Nutrition";
 
 const assistantWorkerCopy = {
@@ -283,7 +99,6 @@ const freeAssistantAvatarItems = companionShopCatalog.filter(
 export const OnboardingAssistantPage = ({ state, updateState }: OnboardingStepProps) => {
   const navigate = useNavigate();
   const { appLanguage, languageLabels, setLanguage, t } = useLanguage();
-  const avatarLabels = getAssistantAvatarLabels(appLanguage);
   const workerCopy = getAssistantWorkerCopy(appLanguage);
   const previewName = getAssistantPreviewName(state.assistantName);
   const personalityOptions: PersonalityPreset[] = [
@@ -390,7 +205,6 @@ export const OnboardingAssistantPage = ({ state, updateState }: OnboardingStepPr
                         lineHeight: 1.25,
                       }}
                     >
-                      {getAssistantAvatarLabel(avatarLabels, avatar)} ·{" "}
                       {getLocalizedCatalogText(item.tagLabel, appLanguage)}
                     </Typography>
                   </Stack>

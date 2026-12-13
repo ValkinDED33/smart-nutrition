@@ -26,6 +26,31 @@ const setup = () => {
 };
 
 describe("canonical companion progress", () => {
+  it("preserves a legacy-only dog through migration and reread without minting inventory or charging coins", () => {
+    const { setSource, create } = setup();
+    const legacy = normalizeCompanionState({ coins: 9, xp: 25 });
+    const profile = { assistant: { companionKind: "dog", assistantAvatar: "dog" } };
+    setSource("legacy-dog", { legacyCompanion: legacy, snapshot: { companion: legacy, profile } });
+    const progress = create();
+    const first = progress.reconcile("legacy-dog");
+    expect(first).toMatchObject({ appearanceKind: "dog", state: legacy, awardedEvents: [] });
+    expect(projectCompanionAppearance(profile, progress.find("legacy-dog"))).toEqual(profile);
+    expect(create().reconcile("legacy-dog")).toMatchObject({ appearanceKind: "dog", state: legacy, awardedEvents: [] });
+    expect(() => progress.select("legacy-dog", "dog")).toThrow();
+    expect(progress.find("legacy-dog").state).toEqual(legacy);
+    expect(companionCatalog.some((item) => item.companionKind === "dog")).toBe(false);
+  });
+
+  it("does not grant legacy-only appearance access through a new profile selection", () => {
+    const profile = { assistant: { companionKind: "dog", assistantAvatar: "dog" } };
+    expect(projectCompanionAppearance(profile, null).assistant).toMatchObject({ companionKind: "robot", assistantAvatar: "robot" });
+    const { setSource, create } = setup();
+    setSource("new-dog", { snapshot: { profile } });
+    const progress = create();
+    expect(() => progress.select("new-dog", "dog")).toThrow();
+    expect(progress.find("new-dog")).toBeNull();
+  });
+
   it("imports existing balance, items and appearance once without regranting historical actions", () => {
     const { setSource, create } = setup();
     const legacy = normalizeCompanionState({ xp: 123, coins: 500, ownedItemIds: ["robot-neon"], equippedItemIds: ["robot-neon"] });

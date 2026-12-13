@@ -14,6 +14,7 @@ import { createPlatformRepository } from "../repositories/platformRepository.mjs
 import { createInitialProfileState } from "../lib/domain.mjs";
 import { createStateService } from "../services/stateService.mjs";
 import { createStateRepository } from "../repositories/stateRepository.mjs";
+import { requireMealEntryCommand } from "../lib/mealEntryDrafts.mjs";
 import { createSupportService } from "../services/supportService.mjs";
 import { companionCatalog } from "../services/companionProgressPolicy.mjs";
 
@@ -160,6 +161,66 @@ const runNativeStorageAcceptance = async (target) => {
     assert.equal((await first.companionProgress.find(a.id)).state.coins, 9);
     assert.equal((await first.companionProgress.exportForUser(a.id)).receipts.filter((row) => row.event_type === "meal_added" && row.granted === 1).length, 1);
     await assert.rejects(async () => first.upsertCompanionState(a.id, { coins: 99999 }), { code: "COMPANION_UPGRADE_REQUIRED" });
+    step = "concurrent-meal-command-conflicts-and-explicit-retry";
+    const mealUser = { ...b, id: `nativeqa_${randomUUID()}`, email: `nativeqa-${randomUUID()}@example.test` };
+    users.push(mealUser);
+    await first.insertUser(mealUser);
+    await first.upsertSnapshot(mealUser.id, { profile: createInitialProfileState(mealUser) });
+    const mealBase = (await first.getSnapshotMetaByUserId(mealUser.id)).updatedAt;
+    const foodCommands = ["first", "second"].map((id) => ({ id: `native-meal-${id}-${randomUUID()}`, quantity: 100,
+      eatenAt: new Date().toISOString(), mealType: "lunch", product: { id: "native-meal-product", name: "Synthetic QA meal", nutrients: { calories: 100 } } }));
+    const competingMeals = await Promise.allSettled([
+      first.addMealEntries(mealUser.id, [foodCommands[0]], { baseVersion: mealBase }),
+      second.addMealEntries(mealUser.id, [foodCommands[1]], { baseVersion: mealBase }),
+    ]);
+    assert.equal(competingMeals.filter((item) => item.status === "fulfilled").length, 1);
+    assert.equal(competingMeals.find((item) => item.status === "rejected")?.reason?.code, "STATE_CONFLICT");
+    const mealReceipt = await second.getMealStateReceiptByUserId(mealUser.id);
+    assert.equal(mealReceipt.meal.items.length, 1);
+    assert.ok(Date.parse(mealReceipt.meta.updatedAt) > Date.parse(mealBase));
+    const remainingFood = foodCommands.find((item) => item.id !== mealReceipt.meal.items[0].id);
+    await first.addMealEntries(mealUser.id, [remainingFood], { baseVersion: mealReceipt.meta.updatedAt });
+    await second.addMealEntries(mealUser.id, [remainingFood]);
+    const retriedReceipt = await first.getMealStateReceiptByUserId(mealUser.id);
+    assert.equal(retriedReceipt.meal.items.length, 2);
+    assert.ok(Date.parse(retriedReceipt.meta.updatedAt) > Date.parse(mealReceipt.meta.updatedAt));
+    const restoredMealSnapshot = await second.getSnapshotByUserId(mealUser.id, mealUser);
+    assert.deepEqual(restoredMealSnapshot.meal, retriedReceipt.meal);
+    assert.equal(restoredMealSnapshot.updatedAt, retriedReceipt.meta.updatedAt);
+    step = "meal-entry-drafts-concurrency-preservation-and-restart";
+    const draftEntry = retriedReceipt.meal.items[0];
+    const mealDraftInput = { product: draftEntry.product, quantityInput: "", mealType: "dinner", searchQuery: "Synthetic QA" };
+    const mealDraftBase = retriedReceipt.meta.updatedAt;
+    const mealDraftBodies = ["first", "second"].map((id) => ({ requestId: `native-draft-${id}-${randomUUID()}`, expectedRevision: null,
+      originalEntry: draftEntry, input: mealDraftInput }));
+    const draftResults = await Promise.allSettled([first, second].map((adapter, index) => adapter.mutateMealEntry(mealUser.id,
+      requireMealEntryCommand("save", draftEntry.id, mealDraftBodies[index], { baseVersion: mealDraftBase }), { baseVersion: mealDraftBase })));
+    assert.equal(draftResults.filter((item) => item.status === "fulfilled").length, 1);
+    assert.equal(draftResults.find((item) => item.status === "rejected")?.reason?.code, "STATE_CONFLICT");
+    const savedMealDraftReceipt = await second.getMealStateReceiptByUserId(mealUser.id);
+    const savedMealDraft = savedMealDraftReceipt.meal.entryDrafts[0];
+    assert.equal(savedMealDraft.quantityInput, "");
+    assert.equal(savedMealDraftReceipt.meta.mealUpdatedAt, retriedReceipt.meta.mealUpdatedAt);
+    assert.deepEqual(savedMealDraftReceipt.meal.items, retriedReceipt.meal.items);
+    const winningBody = mealDraftBodies.find((body) => body.requestId === savedMealDraft.requestId);
+    await second.mutateMealEntry(mealUser.id, requireMealEntryCommand("save", draftEntry.id, winningBody, { baseVersion: mealDraftBase }), { baseVersion: mealDraftBase });
+    assert.deepEqual(await second.getMealStateReceiptByUserId(mealUser.id), savedMealDraftReceipt);
+    await first.upsertMealState(mealUser.id, retriedReceipt.meal);
+    await second.upsertSnapshot(mealUser.id, restoredMealSnapshot);
+    assert.deepEqual((await second.getMealStateByUserId(mealUser.id)).entryDrafts, [savedMealDraft]);
+    await first.close(); first = await createStorage(config);
+    assert.deepEqual((await first.getMealStateByUserId(mealUser.id)).entryDrafts, [savedMealDraft]);
+    const finishBase = (await first.getSnapshotMetaByUserId(mealUser.id)).updatedAt;
+    const finishDraft = requireMealEntryCommand("apply", draftEntry.id, { ...winningBody, requestId: `native-finish-${randomUUID()}`,
+      expectedRevision: savedMealDraft.revision, input: { ...mealDraftInput, quantityInput: "42" } }, { baseVersion: finishBase });
+    await first.mutateMealEntry(mealUser.id, finishDraft, { baseVersion: finishBase });
+    const finishedMealDraft = await second.getMealStateReceiptByUserId(mealUser.id);
+    assert.equal(finishedMealDraft.meal.items.length, retriedReceipt.meal.items.length);
+    assert.equal(finishedMealDraft.meal.items.find((item) => item.id === draftEntry.id).quantity, 42);
+    assert.equal(finishedMealDraft.meal.entryDrafts.length, 0);
+    await second.mutateMealEntry(mealUser.id, finishDraft, { baseVersion: finishBase });
+    assert.deepEqual(await first.getMealStateReceiptByUserId(mealUser.id), finishedMealDraft);
+    await first.deleteUser(mealUser.id);
     step = "legacy-memory-import";
     await writeFile(join(directory, "assistant-memory.json"), JSON.stringify({ [a.id]: { goals: ["legacy QA goal"] } }));
     const memories = await createAssistantMemoryRepository({ storage: first, dataDir: directory, logger: quiet });
@@ -178,7 +239,7 @@ const runNativeStorageAcceptance = async (target) => {
     step = "two-account-consent-and-concurrent-messages";
     const community = createCommunityService({ communityRepository: first.community, logger: quiet });
     const peer = createCommunityService({ communityRepository: second.community, logger: quiet });
-    for (const user of users) await community.saveProfile(user, { displayName: user.name, handle: `qa_${randomUUID().replaceAll("-", "").slice(0, 18)}`, discoverable: true });
+    for (const user of [a, b, moderator]) await community.saveProfile(user, { displayName: user.name, handle: `qa_${randomUUID().replaceAll("-", "").slice(0, 18)}`, discoverable: true });
     const requested = await community.requestFriend(a, { userId: b.id });
     const { connection } = await peer.respondRequest(b, requested.connection.requestId, "accept");
     await Promise.all(Array.from({ length: 12 }, (_, index) => (index % 2 ? community : peer).sendMessage(a, connection.id, {
@@ -239,6 +300,7 @@ const runNativeStorageAcceptance = async (target) => {
     assert.deepEqual((await second.support.exportForUser(a.id)), { tickets: [], messages: [] });
     result = { provider: target.provider, passed: true, independentConnections: 2, concurrentMemoryWrites: 12, concurrentMessages: 12,
       rollback: true, restart: true, forgetting: true, deletionRace: true, companionRewards: true, companionConcurrentPurchase: true,
+      mealConflicts: true, mealReceipts: true, mealIdempotency: true,
       supportConcurrentReplies: 6, supportReadPersistence: true, supportDeletion: true, productionUsed: false };
   } catch (error) {
     const safe = new Error(`NATIVE_ACCEPTANCE_FAILED at ${step}`);

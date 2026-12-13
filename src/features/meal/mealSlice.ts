@@ -14,8 +14,11 @@ import {
   setNutrientValue,
 } from "@domain/meal/nutrients";
 import { createProductKey, normalizeBarcode } from "./productIdentity";
+import { normalizeMealDraftState, type MealEntryDraft, type MealEntryDraftReceipt } from "../../../contracts/mealEntryDraft.mjs";
 
 export interface MealState {
+  entryDrafts?: MealEntryDraft[];
+  entryDraftReceipts?: MealEntryDraftReceipt[];
   items: MealEntry[];
   templates: MealTemplate[];
   totalNutrients: Nutrients;
@@ -252,6 +255,8 @@ const createMealEntry = ({
 export { calculateMealTotalNutrients };
 
 export const createInitialMealState = (): MealState => ({
+  entryDrafts: [],
+  entryDraftReceipts: [],
   items: [],
   templates: [],
   totalNutrients: createEmptyNutrients(),
@@ -287,6 +292,7 @@ export const normalizeMealState = (value: unknown): MealState => {
     savedProducts,
     recentProducts,
     personalBarcodeProducts,
+    ...normalizeMealDraftState(value),
   };
 };
 

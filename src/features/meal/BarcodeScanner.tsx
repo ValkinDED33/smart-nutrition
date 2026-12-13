@@ -33,6 +33,7 @@ import {
   getProductCategoryLabel,
 } from "@domain/products/productCategory";
 import { useAutoDismiss } from "../../shared/hooks/useAutoDismiss";
+import { captureRemoteStateOwner } from "@shared/lib/remoteStateCache";
 import { selectInputValue } from "../../shared/lib/inputSelection";
 import {
   BARCODE_SCAN_NO_RESULT_TIMEOUT_MS,
@@ -426,16 +427,23 @@ export const BarcodeScanner = ({ mealType, onOpenProductSearch }: Props) => {
   const refreshTorchAvailabilityRef = useRef<() => void>(() => undefined);
   const cameraFailedMessageRef = useRef("");
   const pendingManualIntakeKeyRef = useRef<string | null>(null);
+  const mountedRef = useRef(false);
+  const lookupRevisionRef = useRef(0);
+  const manualPhotoRef = useRef<FileReader | null>(null);
+  const manualSaveRef = useRef(false);
+  const cameraPendingRef = useRef(false);
+  const cameraRevisionRef = useRef(0);
+  const [owner] = useState(captureRemoteStateOwner);
   const dispatch = useDispatch<AppDispatch>();
   const meal = useSelector((state: RootState) => state.meal);
   const personalBarcodeProducts = useSelector(selectPersonalBarcodeProducts);
-  const knownProducts = useSelector((state: RootState) => [
-    ...state.meal.personalBarcodeProducts,
-    ...state.meal.savedProducts,
-    ...state.meal.recentProducts,
-    ...state.meal.items.map((item) => item.product),
-  ]);
+  const knownProducts = useMemo(() => [
+    ...meal.personalBarcodeProducts, ...meal.savedProducts, ...meal.recentProducts,
+    ...meal.items.map((item) => item.product),
+  ], [meal]);
   const [scanning, setScanning] = useState(false);
+  const [cameraPending, setCameraPending] = useState(false);
+  const [manualSaving, setManualSaving] = useState(false);
   const [scanTimedOut, setScanTimedOut] = useState(false);
   const [isSearching, setIsSearching] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
@@ -457,6 +465,18 @@ export const BarcodeScanner = ({ mealType, onOpenProductSearch }: Props) => {
     useState<ScannerRuntimeState>("idle");
   const { appLanguage } = useLanguage();
   const copy = getScannerCopy(appLanguage);
+  const ownerCurrent = Boolean(owner.ownerUserId && owner.isCurrent());
+  const isCurrentView = useCallback(() => mountedRef.current && Boolean(owner.ownerUserId) && owner.isCurrent(), [owner]);
+  const isCurrentLookup = useCallback((revision: number) => isCurrentView() && lookupRevisionRef.current === revision, [isCurrentView]);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      lookupRevisionRef.current += 1;
+      manualPhotoRef.current?.abort();
+    };
+  }, []);
   const categoryOptions = useMemo(
     () => getKnownProductCategoryOptions(appLanguage),
     [appLanguage]
@@ -624,6 +644,7 @@ export const BarcodeScanner = ({ mealType, onOpenProductSearch }: Props) => {
       await track.applyConstraints({
         advanced: [{ torch: nextEnabled } as TorchMediaTrackConstraintSet],
       });
+      if (!isCurrentView() || getVideoTrack() !== track) return;
 
       const nextSettings = track.getSettings?.() as
         | TorchMediaTrackSettings
@@ -640,6 +661,7 @@ export const BarcodeScanner = ({ mealType, onOpenProductSearch }: Props) => {
       setTorchAvailable(true);
       setTorchMessage(nextEnabled ? copy.torchEnabled : copy.torchDisabled);
     } catch (error) {
+      if (!isCurrentView() || getVideoTrack() !== track) return;
       console.warn("Barcode scanner torch toggle failed", {
         name: error instanceof Error ? error.name : "unknown",
       });
@@ -647,7 +669,7 @@ export const BarcodeScanner = ({ mealType, onOpenProductSearch }: Props) => {
       setTorchEnabled(false);
       setTorchMessage(copy.torchFailed);
     } finally {
-      setTorchToggling(false);
+      if (isCurrentView() && getVideoTrack() === track) setTorchToggling(false);
     }
   }, [
     copy.torchDisabled,
@@ -657,10 +679,12 @@ export const BarcodeScanner = ({ mealType, onOpenProductSearch }: Props) => {
     copy.torchTurningOn,
     copy.torchUnavailable,
     getVideoTrack,
+    isCurrentView,
     torchEnabled,
   ]);
 
   const stopScanner = useCallback(() => {
+    cameraRevisionRef.current += 1;
     resetScanLock();
     controlsRef.current?.stop();
     controlsRef.current = null;
@@ -672,11 +696,29 @@ export const BarcodeScanner = ({ mealType, onOpenProductSearch }: Props) => {
     setScannerRuntimeState("idle");
 
     if (videoRef.current) {
+      const stream = videoRef.current.srcObject;
+      if (stream && "getTracks" in stream) stream.getTracks().forEach((track) => track.stop());
       videoRef.current.srcObject = null;
     }
 
     setScanning(false);
   }, [resetScanLock]);
+
+  const suspendScanner = useCallback(() => {
+    lookupRevisionRef.current += 1;
+    setIsSearching(false);
+    stopScanner();
+  }, [stopScanner]);
+
+  useEffect(() => {
+    const handleVisibility = () => { if (document.visibilityState === "hidden") suspendScanner(); };
+    document.addEventListener("visibilitychange", handleVisibility);
+    window.addEventListener("pagehide", suspendScanner);
+    return () => {
+      document.removeEventListener("visibilitychange", handleVisibility);
+      window.removeEventListener("pagehide", suspendScanner);
+    };
+  }, [suspendScanner]);
 
   const resetLookupUi = useCallback(() => {
     setLookupState("idle");
@@ -696,12 +738,15 @@ export const BarcodeScanner = ({ mealType, onOpenProductSearch }: Props) => {
 
   const submitManualProductToCatalog = useCallback(
     async (payload: Parameters<typeof submitCatalogSubmission>[0]) => {
+      if (!isCurrentView()) return;
       setCatalogSubmissionState({ status: "submitting", payload });
 
       try {
         await submitCatalogSubmission(payload);
+        if (!isCurrentView()) return;
         setCatalogSubmissionState({ status: "confirmed" });
       } catch {
+        if (!isCurrentView()) return;
         setCatalogSubmissionState({
           status: "failed",
           payload,
@@ -709,11 +754,13 @@ export const BarcodeScanner = ({ mealType, onOpenProductSearch }: Props) => {
         });
       }
     },
-    [copy.catalogRetry]
+    [copy.catalogRetry, isCurrentView]
   );
 
   const handleLookup = useCallback(
     async (rawBarcode: string, autoAdd = false) => {
+      if (!isCurrentView() || manualSaveRef.current) return;
+      const revision = ++lookupRevisionRef.current;
       const normalizedBarcode = normalizeBarcode(rawBarcode);
 
       if (!normalizedBarcode) {
@@ -731,11 +778,13 @@ export const BarcodeScanner = ({ mealType, onOpenProductSearch }: Props) => {
       setLookupState("idle");
       setFoundProduct(null);
       setSaveError(null);
+      let savingIntake = false;
 
       try {
         const knownProduct = findKnownProductByBarcode(normalizedBarcode);
         const product =
           knownProduct ?? (await fetchProductByBarcode(normalizedBarcode));
+        if (!isCurrentLookup(revision)) return;
 
         if (!product) {
           setLookupState("not_found");
@@ -765,6 +814,9 @@ export const BarcodeScanner = ({ mealType, onOpenProductSearch }: Props) => {
             return;
           }
 
+          savingIntake = true;
+          manualSaveRef.current = true;
+          setManualSaving(true);
           const intakeResult = await addProductIntakeToCloud(dispatch, {
             source: "barcode",
             product,
@@ -777,6 +829,7 @@ export const BarcodeScanner = ({ mealType, onOpenProductSearch }: Props) => {
               submitToCatalog: false,
             },
           });
+          if (!isCurrentLookup(revision)) return;
 
           if (!intakeResult.outcomes?.mealAdded) {
             throw new Error("Backend did not confirm the meal entry.");
@@ -786,7 +839,7 @@ export const BarcodeScanner = ({ mealType, onOpenProductSearch }: Props) => {
           setScannerRuntimeState("addConfirmed");
         } else {
           void rememberRecentMealProductInCloud(dispatch, meal, product).catch(() => {
-            setSaveError(copy.saveFailed);
+            if (isCurrentLookup(revision)) setSaveError(copy.saveFailed);
           });
           playScannerSuccess();
         }
@@ -794,6 +847,7 @@ export const BarcodeScanner = ({ mealType, onOpenProductSearch }: Props) => {
         const displayName = getProductDisplayName(product, appLanguage);
         setMessage(autoAdd ? `${copy.added}: ${displayName}` : displayName);
       } catch (error) {
+        if (!isCurrentLookup(revision)) return;
         console.error(error);
         setSaveError(copy.saveFailed);
         setLookupState("error");
@@ -807,7 +861,11 @@ export const BarcodeScanner = ({ mealType, onOpenProductSearch }: Props) => {
           stopScanner();
         }
       } finally {
-        setIsSearching(false);
+        if (savingIntake) {
+          manualSaveRef.current = false;
+          if (isCurrentView()) setManualSaving(false);
+        }
+        if (isCurrentLookup(revision)) setIsSearching(false);
       }
     },
     [
@@ -822,6 +880,8 @@ export const BarcodeScanner = ({ mealType, onOpenProductSearch }: Props) => {
       createIntakeIdempotencyKey,
       selectedQuantity,
       stopScanner,
+      isCurrentLookup,
+      isCurrentView,
     ]
   );
 
@@ -838,29 +898,35 @@ export const BarcodeScanner = ({ mealType, onOpenProductSearch }: Props) => {
   ]);
 
   useEffect(() => {
-    if (!scanning || !videoRef.current) {
+    if (!scanning || !videoRef.current || !ownerCurrent) {
       return;
     }
 
     let disposed = false;
+    const revision = cameraRevisionRef.current;
     const videoElement = videoRef.current;
     const codeReader = new BrowserMultiFormatReader();
+    let stream: MediaStream | null = null;
+    let controls: IScannerControls | null = null;
+    cameraPendingRef.current = true;
+    setCameraPending(true);
 
-    scheduleNoResultTimeout();
-
-    codeReader
-      .decodeFromConstraints(
-        {
-          audio: false,
-          video: {
-            facingMode: { ideal: "environment" },
-            width: { ideal: 1280 },
-            height: { ideal: 720 },
-          },
+    const startCamera = async () => {
+      const acquired = await navigator.mediaDevices.getUserMedia({
+        audio: false,
+        video: {
+          facingMode: { ideal: "environment" },
+          width: { ideal: 1280 },
+          height: { ideal: 720 },
         },
-        videoElement,
-        async (result) => {
-        if (disposed || !result || isProcessingRef.current) {
+      });
+      if (disposed || revision !== cameraRevisionRef.current || !isCurrentView()) {
+        acquired.getTracks().forEach((track) => track.stop());
+        return;
+      }
+      stream = acquired;
+      controls = await codeReader.decodeFromStream(stream, videoElement, async (result) => {
+        if (disposed || revision !== cameraRevisionRef.current || !isCurrentView() || !result || isProcessingRef.current) {
           return;
         }
 
@@ -888,22 +954,21 @@ export const BarcodeScanner = ({ mealType, onOpenProductSearch }: Props) => {
           isProcessingRef.current = false;
           cooldownRef.current = null;
         }, 900);
+      });
+      if (disposed || revision !== cameraRevisionRef.current || !isCurrentView()) {
+        controls.stop();
+        return;
       }
-      )
-      .then((controls) => {
-        if (disposed) {
-          controls.stop();
-          return;
-        }
+      controlsRef.current = controls;
+      setScannerRuntimeState("scanning");
+      scheduleNoResultTimeout();
+      refreshTorchAvailabilityRef.current();
+    };
 
-        controlsRef.current = controls;
-        setScannerRuntimeState("scanning");
-        window.setTimeout(() => {
-          refreshTorchAvailabilityRef.current();
-        }, 250);
-      })
+    void startCamera()
       .catch((error) => {
-        if (disposed) {
+        stream?.getTracks().forEach((track) => track.stop());
+        if (disposed || revision !== cameraRevisionRef.current || !isCurrentView()) {
           return;
         }
 
@@ -918,6 +983,10 @@ export const BarcodeScanner = ({ mealType, onOpenProductSearch }: Props) => {
         setScanning(false);
         clearNoResultTimeout();
         resetScanLock();
+      })
+      .finally(() => {
+        cameraPendingRef.current = false;
+        if (mountedRef.current) setCameraPending(false);
       });
 
     return () => {
@@ -926,6 +995,7 @@ export const BarcodeScanner = ({ mealType, onOpenProductSearch }: Props) => {
       clearNoResultTimeout();
       controlsRef.current?.stop();
       controlsRef.current = null;
+      stream?.getTracks().forEach((track) => track.stop());
       videoElement.srcObject = null;
     };
   }, [
@@ -934,9 +1004,12 @@ export const BarcodeScanner = ({ mealType, onOpenProductSearch }: Props) => {
     resetScanLock,
     scheduleNoResultTimeout,
     scanning,
+    ownerCurrent,
+    isCurrentView,
   ]);
 
   const handleStartScanner = () => {
+    if (!isCurrentView() || cameraPendingRef.current || document.visibilityState === "hidden") return;
     if (!cameraAvailability.available) {
       setLookupState("error");
       setMessage(copy.cameraUnavailableTitle);
@@ -954,6 +1027,8 @@ export const BarcodeScanner = ({ mealType, onOpenProductSearch }: Props) => {
   };
 
   const handleBarcodeChange = (value: string) => {
+    lookupRevisionRef.current += 1;
+    setIsSearching(false);
     setBarcodeInput(value);
 
     if (lookupState !== "idle" || foundProduct) {
@@ -985,9 +1060,11 @@ export const BarcodeScanner = ({ mealType, onOpenProductSearch }: Props) => {
     const file = event.target.files?.[0];
     event.target.value = "";
 
-    if (!file) {
+    if (!file || !isCurrentView()) {
       return;
     }
+    manualPhotoRef.current?.abort();
+    manualPhotoRef.current = null;
 
     if (!isSupportedManualPhotoFile(file)) {
       setMessage(
@@ -1000,7 +1077,9 @@ export const BarcodeScanner = ({ mealType, onOpenProductSearch }: Props) => {
     }
 
     const reader = new FileReader();
+    manualPhotoRef.current = reader;
     reader.addEventListener("load", () => {
+      if (!isCurrentView() || manualPhotoRef.current !== reader) return;
       if (
         typeof reader.result === "string" &&
         isSafeManualImageDataUrl(reader.result)
@@ -1013,6 +1092,7 @@ export const BarcodeScanner = ({ mealType, onOpenProductSearch }: Props) => {
       playScannerFailure();
     });
     reader.addEventListener("error", () => {
+      if (!isCurrentView() || manualPhotoRef.current !== reader) return;
       setMessage(copy.manualPhotoInvalid);
       playScannerFailure();
     });
@@ -1020,6 +1100,7 @@ export const BarcodeScanner = ({ mealType, onOpenProductSearch }: Props) => {
   };
 
   const handleCreateManualProduct = async () => {
+    if (!isCurrentView() || manualSaveRef.current) return;
     const name = manualDraft.name.trim();
 
     if (!name) {
@@ -1054,6 +1135,8 @@ export const BarcodeScanner = ({ mealType, onOpenProductSearch }: Props) => {
     });
 
     setSaveError(null);
+    manualSaveRef.current = true;
+    setManualSaving(true);
     let intakeCatalog = null as Awaited<ReturnType<typeof addProductIntakeToCloud>>["catalog"] | null;
 
     try {
@@ -1073,6 +1156,7 @@ export const BarcodeScanner = ({ mealType, onOpenProductSearch }: Props) => {
           submitToCatalog: true,
         },
       });
+      if (!isCurrentView()) return;
 
       if (!intakeResult.outcomes?.mealAdded) {
         throw new Error("Backend did not confirm the meal entry.");
@@ -1081,10 +1165,14 @@ export const BarcodeScanner = ({ mealType, onOpenProductSearch }: Props) => {
       intakeCatalog = intakeResult.catalog ?? null;
       pendingManualIntakeKeyRef.current = null;
     } catch {
+      if (!isCurrentView()) return;
       setSaveError(copy.saveFailed);
       setScannerRuntimeState("saveFailed");
       playScannerFailure();
       return;
+    } finally {
+      manualSaveRef.current = false;
+      if (isCurrentView()) setManualSaving(false);
     }
 
     setFoundProduct(product);
@@ -1109,6 +1197,8 @@ export const BarcodeScanner = ({ mealType, onOpenProductSearch }: Props) => {
 
   const showFallback = (lookupState === "not_found" || lookupState === "error") && barcodeInput;
   const manualImagePreviewUrl = normalizeManualImageUrl(manualDraft.imageUrl);
+
+  if (!ownerCurrent) return null;
 
   return (
     <Paper
@@ -1249,6 +1339,7 @@ export const BarcodeScanner = ({ mealType, onOpenProductSearch }: Props) => {
             <Button
               variant="contained"
               onClick={handleStartScanner}
+              disabled={cameraPending || manualSaving}
               sx={{ width: { xs: "100%", sm: "auto" } }}
             >
               {copy.start}
@@ -1257,7 +1348,7 @@ export const BarcodeScanner = ({ mealType, onOpenProductSearch }: Props) => {
             <Button
               variant="outlined"
               color="error"
-              onClick={stopScanner}
+              onClick={suspendScanner}
               sx={{ width: { xs: "100%", sm: "auto" } }}
             >
               {copy.stop}
@@ -1321,7 +1412,7 @@ export const BarcodeScanner = ({ mealType, onOpenProductSearch }: Props) => {
           <Button
             variant="outlined"
             onClick={() => void handleLookup(barcodeInput, true)}
-            disabled={isSearching || selectedQuantity === null}
+            disabled={isSearching || manualSaving || selectedQuantity === null}
             sx={{ width: { xs: "100%", md: 220 } }}
           >
             {copy.search}
@@ -1722,7 +1813,7 @@ export const BarcodeScanner = ({ mealType, onOpenProductSearch }: Props) => {
               <Button
                 variant="contained"
                 onClick={() => void handleCreateManualProduct()}
-                disabled={!manualDraft.name.trim() || selectedQuantity === null}
+                disabled={manualSaving || !manualDraft.name.trim() || selectedQuantity === null}
               >
                 {copy.manualAdd}
               </Button>

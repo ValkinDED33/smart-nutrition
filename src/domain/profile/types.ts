@@ -1,4 +1,6 @@
 import type { Gender, Goal } from "@domain/user/types";
+import type { AssistantCompanionKind } from "../../../contracts/assistantCompanionKinds.mjs";
+export type { AssistantCompanionKind } from "../../../contracts/assistantCompanionKinds.mjs";
 
 export interface OnboardingDraftAnswers {
   assistantName: string;
@@ -49,48 +51,6 @@ export type DietStyle =
   | "gluten_free";
 
 export type AdaptiveMode = "automatic" | "manual";
-export type AssistantCompanionKind =
-  | "robot"
-  | "robot_minimal"
-  | "robot_neon"
-  | "robot_nature"
-  | "robot_solar"
-  | "robot_luna"
-  | "robot_orion"
-  | "robot_nova"
-  | "robot_iris"
-  | "robot_cosmos"
-  | "robot_crystal"
-  | "robot_cyber"
-  | "robot_flame"
-  | "robot_hologram"
-  | "cat"
-  | "dog"
-  | "shiba"
-  | "fox"
-  | "panda"
-  | "owl"
-  | "human"
-  | "capybara"
-  | "dragon"
-  | "baby_dragon"
-  | "raccoon"
-  | "corgi"
-  | "wolf"
-  | "tiger"
-  | "bear"
-  | "rabbit"
-  | "chameleon"
-  | "lion"
-  | "otter"
-  | "hedgehog"
-  | "koala"
-  | "deer"
-  | "turtle"
-  | "axolotl"
-  | "phoenix"
-  | "forest_spirit"
-  | "cosmic_beast";
 export type AssistantRole = "friend" | "assistant" | "coach";
 export type AssistantTone = "gentle" | "playful" | "focused" | "calm" | "scientific";
 export type AssistantMood = "idle" | "happy" | "coach" | "concerned" | "sleepy" | "celebrate";

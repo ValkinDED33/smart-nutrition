@@ -74,6 +74,18 @@ export const createStateRepository = (storage) => {
     storage.removeMealProduct(userId, bucketType, productKey, syncContext),
   };
 
+  if (typeof storage.getMealStateReceiptByUserId === "function") {
+    repository.getMealStateReceiptByUserId = (userId) => storage.getMealStateReceiptByUserId(userId);
+  }
+
+  if (typeof storage.mutateMealEntry === "function") {
+    repository.mutateMealEntry = async (userId, command, syncContext) => {
+      const result = await storage.mutateMealEntry(userId, command, syncContext);
+      if (result != null && command.operation === "apply") await reconcileAfterSave(userId);
+      return result;
+    };
+  }
+
   if (typeof storage.upsertUserProfileAndState === "function") {
     repository.upsertUserProfileAndState = async (userId, profileState, user, syncContext) =>
     save(userId, async () => storage.upsertUserProfileAndState(userId, await prepareProfile(userId, profileState), user, syncContext));

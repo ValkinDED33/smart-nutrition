@@ -1,3 +1,5 @@
+import type { CatalogCompanionKind } from "../../../contracts/assistantCompanionKinds.mjs";
+
 export type CompanionLevel = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10;
 
 export type KnownCompanionRewardEvent =
@@ -85,49 +87,6 @@ export type CompanionCatalogRarity =
   | "epic"
   | "legendary";
 
-type CompanionCatalogCompanionKind =
-  | "robot"
-  | "robot_minimal"
-  | "robot_neon"
-  | "robot_nature"
-  | "robot_solar"
-  | "robot_luna"
-  | "robot_orion"
-  | "robot_nova"
-  | "robot_iris"
-  | "robot_cosmos"
-  | "robot_crystal"
-  | "robot_cyber"
-  | "robot_flame"
-  | "robot_hologram"
-  | "cat"
-  | "dog"
-  | "shiba"
-  | "fox"
-  | "panda"
-  | "owl"
-  | "dragon"
-  | "baby_dragon"
-  | "capybara"
-  | "human"
-  | "raccoon"
-  | "corgi"
-  | "wolf"
-  | "tiger"
-  | "bear"
-  | "rabbit"
-  | "chameleon"
-  | "lion"
-  | "otter"
-  | "hedgehog"
-  | "koala"
-  | "deer"
-  | "turtle"
-  | "axolotl"
-  | "phoenix"
-  | "forest_spirit"
-  | "cosmic_beast";
-
 type CompanionItemSlot =
   | "companion"
   | "outfit"
@@ -144,6 +103,6 @@ export interface CompanionCatalogItem {
   price: number;
   rarity: CompanionCatalogRarity;
   slot: CompanionItemSlot;
-  companionKind?: CompanionCatalogCompanionKind;
+  companionKind?: CatalogCompanionKind;
   available: boolean;
 }

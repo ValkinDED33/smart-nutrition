@@ -144,6 +144,15 @@ export const writeCachedRemoteSnapshot = (snapshot: AppSnapshot) =>
 export const readCachedRemoteMeta = (options?: { allowStale?: boolean }) =>
   defaultRemoteStateCache.readMeta(options);
 
+export const isCurrentRemoteStateMeta = (meta?: AppSnapshotMeta | null) => {
+  const incoming = Date.parse(meta?.updatedAt ?? "");
+  return [readCachedRemoteMeta({ allowStale: true })?.updatedAt, readCachedRemoteSnapshot()?.updatedAt]
+    .every((version) => {
+      const current = Date.parse(version ?? "");
+      return !Number.isFinite(current) || (Number.isFinite(incoming) && incoming >= current);
+    });
+};
+
 export const writeCachedRemoteMeta = (meta: AppSnapshotMeta) =>
   defaultRemoteStateCache.writeMeta(meta);
 
@@ -153,6 +162,7 @@ export const setCachedRemoteStateOwner = (userId: string | null) => {
   if (activeOwnerUserId !== userId) {
     ownerEpoch += 1;
     removeClientStorageItem("smart-nutrition.pre-auth-onboarding");
+    removeClientStorageItem("smart-nutrition.sync-outbox");
   }
   activeOwnerUserId = userId;
 };

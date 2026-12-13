@@ -9,7 +9,7 @@ import mealReducer from "@features/meal/mealSlice";
 import waterReducer from "@features/water/waterSlice";
 import fridgeReducer from "@features/fridge/fridgeSlice";
 import communityReducer from "@features/community/communitySlice";
-import companionReducer, { awardCompanionReward, purchaseCompanionItem, hydrateCompanionState, normalizeCompanionState } from "./model/store";
+import companionReducer, { awardCompanionReward, hydrateCompanionState, normalizeCompanionState } from "./model/store";
 import { applyCompanionRewardInCloud, applyCompanionShopSelectionInCloud, hydrateCanonicalCompanion } from "./companionCloudSync";
 
 const api = vi.hoisted(() => ({ progress: vi.fn(), select: vi.fn() }));
@@ -47,7 +47,8 @@ describe("canonical companion receipts", () => {
     store.dispatch(hydrateCompanionState(receipt().companion));
     const before = store.getState().companion;
     store.dispatch(awardCompanionReward("onboarding_completed"));
-    store.dispatch(purchaseCompanionItem(NEON_ITEM));
+    store.dispatch({ type: "companion/purchaseCompanionItem", payload: NEON_ITEM });
+    store.dispatch({ type: "companion/equipCompanionItem", payload: NEON_ITEM });
     store.dispatch(hydrateCompanionState({ xp: 99999, coins: 99999 }));
     expect(store.getState().companion).toEqual(before);
   });

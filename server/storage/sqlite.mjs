@@ -1,5 +1,8 @@
+import { isAssistantCompanionKind } from "../../contracts/assistantCompanionKinds.mjs";
 import { DatabaseSync } from "node:sqlite";
 import { normalizeOnboardingDraft } from "../../contracts/onboardingDraft.mjs";
+import { normalizeMealDraftState } from "../../contracts/mealEntryDraft.mjs";
+import { applyMealEntryCommand, preserveMealDraftState } from "../lib/mealEntryDrafts.mjs";
 import { createSqliteSupportRepository } from "./supportSqlite.mjs";
 import { createSqliteCommunityRepository } from "./communitySqlite.mjs";
 import { createSqliteAssistantMemoryStorage } from "./assistantMemorySqlite.mjs";
@@ -76,48 +79,6 @@ const isAssistantTone = (value) =>
   value === "focused" ||
   value === "calm" ||
   value === "scientific";
-const isAssistantCompanionKind = (value) =>
-  value === "robot" ||
-  value === "robot_minimal" ||
-  value === "robot_neon" ||
-  value === "robot_nature" ||
-  value === "robot_solar" ||
-  value === "robot_luna" ||
-  value === "robot_orion" ||
-  value === "robot_nova" ||
-  value === "robot_iris" ||
-  value === "robot_cosmos" ||
-  value === "robot_crystal" ||
-  value === "robot_cyber" ||
-  value === "robot_flame" ||
-  value === "robot_hologram" ||
-  value === "cat" ||
-  value === "dog" ||
-  value === "shiba" ||
-  value === "fox" ||
-  value === "panda" ||
-  value === "owl" ||
-  value === "human" ||
-  value === "capybara" ||
-  value === "dragon" ||
-  value === "baby_dragon" ||
-  value === "raccoon" ||
-  value === "corgi" ||
-  value === "wolf" ||
-  value === "tiger" ||
-  value === "bear" ||
-  value === "rabbit" ||
-  value === "chameleon" ||
-  value === "lion" ||
-  value === "otter" ||
-  value === "hedgehog" ||
-  value === "koala" ||
-  value === "deer" ||
-  value === "turtle" ||
-  value === "axolotl" ||
-  value === "phoenix" ||
-  value === "forest_spirit" ||
-  value === "cosmic_beast";
 const isAssistantCompanionRenderMode = (value) => value === "2d" || value === "3d";
 const isAssistantMood = (value) =>
   value === "idle" ||
@@ -740,6 +701,7 @@ const normalizeMealState = (value) => {
     recentProducts,
     personalBarcodeProducts,
     totalNutrients: calculateMealTotalNutrients(items),
+    ...normalizeMealDraftState(record),
   };
 };
 
@@ -2058,6 +2020,7 @@ const buildMealStateFromRows = (database, userId) => {
     savedProducts: buckets.saved,
     recentProducts: buckets.recent,
     personalBarcodeProducts: buckets.barcode,
+    ...normalizeMealDraftState(parseJson(database.prepare("SELECT meal_json FROM snapshots WHERE user_id = ? LIMIT 1").get(userId)?.meal_json, null), userId),
   };
 };
 
@@ -2382,7 +2345,7 @@ export const createSqliteStorage = async ({
       meal: buildMealStateFromRows(database, userId), water: buildWaterStateFromRows(database, userId),
       companion: legacyCompanion,
     }, sessions: database.prepare("SELECT created_at AS createdAt FROM sessions WHERE user_id = ?").all(userId) };
-  }, onChanged: (userId, now) => database.prepare("UPDATE snapshots SET updated_at = ? WHERE user_id = ?").run(now, userId) });
+  }, onChanged: (userId) => database.prepare("UPDATE snapshots SET updated_at = ? WHERE user_id = ?").run(nextSnapshotVersion(userId), userId) });
 
   const pruneUserBackups = (userId) => {
     const userBackupDir = path.join(backupDir, userId);
@@ -2728,9 +2691,8 @@ export const createSqliteStorage = async ({
       .slice(0, Math.max(Number(limit) || 0, 1));
   };
 
-  const commitMealState = (userId, resolvedUser, nextMealState) => {
-    const normalizedMeal = replaceMealStateRows(database, userId, nextMealState);
-    const updatedAt = new Date().toISOString();
+  const commitMealState = (userId, resolvedUser, nextMealState, updatedAt, draftOnly) => {
+    const normalizedMeal = draftOnly ? normalizeMealState(nextMealState) : replaceMealStateRows(database, userId, nextMealState);
     const snapshot = {
       profile: buildProfileStateFromRows(database, userId, resolvedUser),
       meal: normalizedMeal,
@@ -2836,7 +2798,7 @@ export const createSqliteStorage = async ({
 
     const meta = getSnapshotMeta(userId);
 
-    if (meta.updatedAt && meta.updatedAt !== normalizedSyncContext.baseVersion) {
+    if (meta.updatedAt !== normalizedSyncContext.baseVersion) {
       throw new StateApiError(
         "STATE_CONFLICT",
         "Cloud data changed on another device. Pull the latest cloud state before retrying.",
@@ -2864,27 +2826,35 @@ export const createSqliteStorage = async ({
     setUserMeta(database, userId, "last-snapshot-updated-at", updatedAt);
   };
 
-  const withMealTransaction = (userId, mutator, syncContext = undefined) => {
-    const resolvedUser = getResolvedUser(userId);
-
-    if (!resolvedUser) {
-      return null;
-    }
-
-    const normalizedSyncContext = assertNoStateConflict(userId, syncContext);
-    database.exec("BEGIN");
+  const withMealTransaction = (userId, mutator, syncContext = undefined, { command, draftOnly = false } = {}) => {
+    database.exec("BEGIN IMMEDIATE");
 
     try {
+      const resolvedUser = getResolvedUser(userId);
+      if (!resolvedUser) {
+        database.exec("ROLLBACK");
+        return null;
+      }
       const currentMealState = buildMealStateFromRows(database, userId);
-      const nextMealState = mutator(currentMealState, resolvedUser);
+      const currentMeta = getSnapshotMeta(userId);
+      const version = nextSnapshotVersion(userId);
+      const commandState = command ? applyMealEntryCommand(currentMealState, command, userId, version) : null;
+      if (commandState === currentMealState) {
+        database.exec("COMMIT");
+        return currentMealState;
+      }
+      const normalizedSyncContext = assertNoStateConflict(userId, syncContext);
+      const nextMealState = commandState ?? mutator(currentMealState, resolvedUser);
       const { normalizedMeal, snapshot, updatedAt } = commitMealState(
         userId,
         resolvedUser,
-        nextMealState
+        nextMealState,
+        version,
+        draftOnly
       );
       updateSnapshotMeta(userId, {
         updatedAt,
-        mealUpdatedAt: updatedAt,
+        mealUpdatedAt: draftOnly ? currentMeta.mealUpdatedAt : updatedAt,
         deviceId: normalizedSyncContext.deviceId,
       });
       database.exec("COMMIT");
@@ -2896,9 +2866,25 @@ export const createSqliteStorage = async ({
     }
   };
 
-  const nextProfileVersion = (userId) => {
+  const nextSnapshotVersion = (userId) => {
     const previous = Date.parse(getSnapshotMeta(userId).updatedAt ?? "");
     return new Date(Math.max(Date.now(), (Number.isFinite(previous) ? previous : 0) + 1)).toISOString();
+  };
+  const readSnapshotTransaction = (read) => {
+    let started = false;
+    try {
+      database.exec("SAVEPOINT snapshot_read");
+      started = true;
+      const result = read();
+      database.exec("RELEASE snapshot_read");
+      return result;
+    } catch (error) {
+      if (started) {
+        try { database.exec("ROLLBACK TO snapshot_read"); database.exec("RELEASE snapshot_read"); } catch { /* Read remains unconfirmed. */ }
+      }
+      if (error instanceof StateApiError) throw error;
+      throw new StateApiError("STATE_SYNC_UNAVAILABLE", "Cloud data could not be read consistently. Try again.");
+    }
   };
   const storage = {
     getEngineInfo: () => ({
@@ -3762,7 +3748,7 @@ export const createSqliteStorage = async ({
       return getResolvedUser(userId);
     },
 
-    getSnapshotByUserId: (userId, user = null) => {
+    getSnapshotByUserId: (userId, user = null) => readSnapshotTransaction(() => {
       const resolvedUser =
         user ??
         mapUserRow(database.prepare("SELECT * FROM users WHERE id = ? LIMIT 1").get(userId));
@@ -3787,7 +3773,7 @@ export const createSqliteStorage = async ({
         backupEnabled: meta.backupEnabled,
         lastWriterDeviceId: meta.lastWriterDeviceId,
       };
-    },
+    }),
 
     getSnapshotMetaByUserId: (userId) => getSnapshotMeta(userId),
 
@@ -3800,12 +3786,11 @@ export const createSqliteStorage = async ({
         return;
       }
 
-      const updatedAt = snapshot?.updatedAt ?? new Date().toISOString();
-      const normalizedSyncContext = assertNoStateConflict(userId, syncContext);
-
-      database.exec("BEGIN");
+      database.exec("BEGIN IMMEDIATE");
 
       try {
+        const normalizedSyncContext = assertNoStateConflict(userId, syncContext);
+        const updatedAt = nextSnapshotVersion(userId);
         const normalizedProfile = replaceProfileStateRows(
           database,
           userId,
@@ -3813,7 +3798,8 @@ export const createSqliteStorage = async ({
           resolvedUser,
           updatedAt
         );
-        const normalizedMeal = replaceMealStateRows(database, userId, snapshot?.meal);
+        const normalizedMeal = replaceMealStateRows(database, userId,
+          preserveMealDraftState(snapshot?.meal, buildMealStateFromRows(database, userId), userId));
         const normalizedSnapshot = {
             profile: normalizedProfile,
             meal: normalizedMeal,
@@ -3864,7 +3850,7 @@ export const createSqliteStorage = async ({
 
       try {
         const normalizedSyncContext = assertNoStateConflict(userId, syncContext);
-        const updatedAt = nextProfileVersion(userId);
+        const updatedAt = nextSnapshotVersion(userId);
         const normalizedProfile = replaceProfileStateRows(
           database,
           userId,
@@ -3902,7 +3888,7 @@ export const createSqliteStorage = async ({
       let snapshot, profile, updatedAt;
       try {
         const context = assertNoStateConflict(userId, syncContext);
-        updatedAt = nextProfileVersion(userId);
+        updatedAt = nextSnapshotVersion(userId);
         storage.updateUser(nextUser);
         const savedUser = getResolvedUser(userId);
         profile = replaceProfileStateRows(database, userId, profileState, savedUser, updatedAt);
@@ -3918,41 +3904,15 @@ export const createSqliteStorage = async ({
 
     getMealStateByUserId: (userId) => buildMealStateFromRows(database, userId),
 
-    upsertMealState: (userId, mealState, syncContext = undefined) => {
-      const resolvedUser = getResolvedUser(userId);
+    getMealStateReceiptByUserId: (userId) => readSnapshotTransaction(() => ({
+      meal: buildMealStateFromRows(database, userId), meta: getSnapshotMeta(userId),
+    })),
 
-      if (!resolvedUser) {
-        return null;
-      }
+    upsertMealState: (userId, mealState, syncContext = undefined) =>
+      withMealTransaction(userId, (current) => preserveMealDraftState(mealState, current, userId), syncContext),
 
-      const normalizedSyncContext = assertNoStateConflict(userId, syncContext);
-      database.exec("BEGIN");
-
-      try {
-        const normalizedMeal = replaceMealStateRows(database, userId, mealState);
-        const updatedAt = new Date().toISOString();
-        const snapshot = {
-          profile: buildProfileStateFromRows(database, userId, resolvedUser),
-          meal: normalizedMeal,
-          water: buildWaterStateFromRows(database, userId),
-          fridge: buildFridgeStateFromRows(database, userId),
-          community: buildCommunityStateFromRows(database, userId),
-          companion: buildCompanionStateFromRows(database, userId),
-        };
-        upsertSnapshotCache(database, userId, snapshot, updatedAt);
-        updateSnapshotMeta(userId, {
-          updatedAt,
-          mealUpdatedAt: updatedAt,
-          deviceId: normalizedSyncContext.deviceId,
-        });
-        database.exec("COMMIT");
-        writeBackupSnapshot(userId, snapshot, "meal-state", updatedAt);
-        return normalizedMeal;
-      } catch (error) {
-        database.exec("ROLLBACK");
-        throw error;
-      }
-    },
+    mutateMealEntry: (userId, command, syncContext) =>
+      withMealTransaction(userId, null, syncContext, { command, draftOnly: command.operation !== "apply" }),
 
     getWaterStateByUserId: (userId) => buildWaterStateFromRows(database, userId),
 
@@ -3963,12 +3923,12 @@ export const createSqliteStorage = async ({
         return null;
       }
 
-      const normalizedSyncContext = assertNoStateConflict(userId, syncContext);
-      database.exec("BEGIN");
+      database.exec("BEGIN IMMEDIATE");
 
       try {
+        const normalizedSyncContext = assertNoStateConflict(userId, syncContext);
         const normalizedWater = normalizeWaterState(waterState);
-        const updatedAt = new Date().toISOString();
+        const updatedAt = nextSnapshotVersion(userId);
         const snapshot = {
           profile: buildProfileStateFromRows(database, userId, resolvedUser),
           meal: buildMealStateFromRows(database, userId),
@@ -4001,12 +3961,12 @@ export const createSqliteStorage = async ({
         return null;
       }
 
-      const normalizedSyncContext = assertNoStateConflict(userId, syncContext);
-      database.exec("BEGIN");
+      database.exec("BEGIN IMMEDIATE");
 
       try {
+        const normalizedSyncContext = assertNoStateConflict(userId, syncContext);
         const normalizedFridge = normalizeFridgeState(fridgeState);
-        const updatedAt = new Date().toISOString();
+        const updatedAt = nextSnapshotVersion(userId);
         const snapshot = {
           profile: buildProfileStateFromRows(database, userId, resolvedUser),
           meal: buildMealStateFromRows(database, userId),

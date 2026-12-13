@@ -2,76 +2,71 @@ import { describe, expect, it } from "vitest";
 import { createInitialCompanionState } from "../progression/companionProgression";
 import {
   canPurchaseCompanionItem,
-  equipCompanionItem,
   getEquippedCompanionItems,
+  getOwnedCompanionItems,
   hasCompanionItem,
   isCompanionItemEquipped,
-  purchaseCompanionItem,
 } from "./companionInventory";
 
 const CREATED_AT = "2026-06-09T10:00:00.000Z";
-const UPDATED_AT = "2026-06-09T10:05:00.000Z";
 const DRAGON_ITEM_ID = "dragon-premium";
 const CAPYBARA_ITEM_ID = "capybara-season";
+const LEGACY_ITEM_ID = "legacy-item";
 
-describe("companionInventory", () => {
-  it("allows purchasing an available item when coins are sufficient", () => {
+describe("companionInventory read models", () => {
+  it.each([[300, true], [20, false], [-1, false], [Number.NaN, false]])(
+    "previews affordability with %s coins without changing inventory",
+    (coins, affordable) => {
+      const state = {
+        ...createInitialCompanionState(CREATED_AT),
+        coins,
+      };
+      const before = structuredClone(state);
+      expect(canPurchaseCompanionItem(state, DRAGON_ITEM_ID)).toBe(affordable);
+      expect(state).toEqual(before);
+    }
+  );
+
+  it("does not offer an already owned, unavailable or unknown item for purchase", () => {
     const state = {
       ...createInitialCompanionState(CREATED_AT),
-      coins: 300,
+      coins: 1000,
+      ownedItemIds: [DRAGON_ITEM_ID],
     };
-
-    expect(canPurchaseCompanionItem(state, DRAGON_ITEM_ID)).toBe(true);
-
-    const purchased = purchaseCompanionItem(state, DRAGON_ITEM_ID, UPDATED_AT);
-
-    expect(purchased.coins).toBe(40);
-    expect(hasCompanionItem(purchased, DRAGON_ITEM_ID)).toBe(true);
-    expect(purchased.updatedAt).toBe(UPDATED_AT);
-  });
-
-  it("fails safely when coins are insufficient", () => {
-    const state = {
-      ...createInitialCompanionState(CREATED_AT),
-      coins: 20,
-    };
-
     expect(canPurchaseCompanionItem(state, DRAGON_ITEM_ID)).toBe(false);
-    expect(purchaseCompanionItem(state, DRAGON_ITEM_ID)).toBe(state);
+    expect(canPurchaseCompanionItem(state, "water-bottle")).toBe(false);
+    expect(canPurchaseCompanionItem(state, "unknown-item")).toBe(false);
   });
 
-  it("keeps purchases idempotent", () => {
+  it("reads confirmed ownership and equipment without granting either", () => {
     const state = {
       ...createInitialCompanionState(CREATED_AT),
-      coins: 600,
+      coins: 40,
+      ownedItemIds: [DRAGON_ITEM_ID, CAPYBARA_ITEM_ID],
+      equippedItemIds: [CAPYBARA_ITEM_ID],
     };
-    const purchased = purchaseCompanionItem(state, DRAGON_ITEM_ID);
-    const purchasedAgain = purchaseCompanionItem(purchased, DRAGON_ITEM_ID);
-
-    expect(purchasedAgain).toBe(purchased);
-    expect(purchased.ownedItemIds.filter((id) => id === DRAGON_ITEM_ID)).toHaveLength(1);
-  });
-
-  it("requires ownership before equipping", () => {
-    const state = createInitialCompanionState(CREATED_AT);
-
-    expect(equipCompanionItem(state, DRAGON_ITEM_ID)).toBe(state);
-  });
-
-  it("equips owned items and replaces items in the same slot", () => {
-    const state = {
-      ...createInitialCompanionState(CREATED_AT),
-      coins: 600,
-    };
-    const withDragon = purchaseCompanionItem(state, DRAGON_ITEM_ID);
-    const withCapybara = purchaseCompanionItem(withDragon, CAPYBARA_ITEM_ID);
-    const dragonEquipped = equipCompanionItem(withCapybara, DRAGON_ITEM_ID);
-    const capybaraEquipped = equipCompanionItem(dragonEquipped, CAPYBARA_ITEM_ID);
-
-    expect(isCompanionItemEquipped(capybaraEquipped, CAPYBARA_ITEM_ID)).toBe(true);
-    expect(isCompanionItemEquipped(capybaraEquipped, DRAGON_ITEM_ID)).toBe(false);
-    expect(getEquippedCompanionItems(capybaraEquipped)).toEqual([
+    const before = structuredClone(state);
+    expect(hasCompanionItem(state, DRAGON_ITEM_ID)).toBe(true);
+    expect(isCompanionItemEquipped(state, CAPYBARA_ITEM_ID)).toBe(true);
+    expect(isCompanionItemEquipped(state, DRAGON_ITEM_ID)).toBe(false);
+    expect(getOwnedCompanionItems(state).map((item) => item.id)).toEqual(
+      expect.arrayContaining([DRAGON_ITEM_ID, CAPYBARA_ITEM_ID])
+    );
+    expect(getEquippedCompanionItems(state)).toEqual([
       expect.objectContaining({ id: CAPYBARA_ITEM_ID }),
     ]);
+    expect(state).toEqual(before);
+  });
+
+  it("ignores unknown catalog IDs in display results without deleting stored inventory", () => {
+    const state = {
+      ...createInitialCompanionState(CREATED_AT),
+      ownedItemIds: [LEGACY_ITEM_ID],
+      equippedItemIds: [LEGACY_ITEM_ID],
+    };
+    expect(getOwnedCompanionItems(state)).toEqual([]);
+    expect(getEquippedCompanionItems(state)).toEqual([]);
+    expect(state.ownedItemIds).toEqual([LEGACY_ITEM_ID]);
+    expect(state.equippedItemIds).toEqual([LEGACY_ITEM_ID]);
   });
 });

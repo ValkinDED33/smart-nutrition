@@ -4,6 +4,13 @@ import { readJsonBody, sendError, sendJson } from "../lib/http.mjs";
 
 const createDateKey = (date = new Date()) => date.toISOString().slice(0, 10);
 
+const assertStateRequestOwner = (auth, url, required = false) => {
+  const expectedUserId = url?.searchParams.get("expectedUserId");
+  if ((required || (expectedUserId !== undefined && expectedUserId !== null)) && expectedUserId !== auth.user.id) {
+    throw new AuthApiError("FORBIDDEN", "Account changed. Reopen this action.");
+  }
+};
+
 const normalizeWaterGoal = (waterState) =>
   Math.min(
     Math.max(
@@ -134,13 +141,29 @@ export const createStateController = ({
 
   const sendSavedMeal = async (response, user, statusCode = 200, payload = {}) => {
     await broadcastStateMeta(user);
+    const companion = await companionPayload(user);
+    const receipt = await stateService.getMealStateReceipt(user);
     sendJson(response, statusCode, {
       ok: true,
       ...payload,
-      ...(await companionPayload(user)),
-      meal: await stateService.getMealState(user),
-      meta: await stateService.getSnapshotMeta(user),
+      ...companion,
+      meal: receipt.meal,
+      meta: receipt.meta,
     });
+  };
+
+  const mutateMealEntry = async ({ request, response, auth, url, params }, method, isIntake) => {
+    assertStateRequestOwner(auth, url, true);
+    const body = await readJsonBody(request, bodyLimitBytes);
+    await stateService[method](auth.user, decodeURIComponent(params.entryId), body, getSyncContext(request));
+    if (isIntake) {
+      await sendSavedMeal(response, auth.user);
+      return;
+    }
+    await broadcastStateMeta(auth.user);
+    const receipt = await stateService.getMealStateReceipt(auth.user);
+    response.setHeader("Cache-Control", "no-store");
+    sendJson(response, 200, { ok: true, meal: receipt.meal, meta: receipt.meta });
   };
 
   const getStatsSummary = async (user) => {
@@ -308,7 +331,8 @@ export const createStateController = ({
       sendJson(response, 200, platformService.getAccessOverview(auth.user));
     },
 
-    getSnapshot: async ({ response, auth }) => {
+    getSnapshot: async ({ response, auth, url }) => {
+      assertStateRequestOwner(auth, url);
       sendJson(response, 200, await stateService.getSnapshot(auth.user));
     },
 
@@ -339,17 +363,19 @@ export const createStateController = ({
       sendJson(response, 200, await stateService.getMealState(auth.user));
     },
 
-    saveMealState: async ({ request, response, auth }) => {
+    saveMealState: async ({ request, response, auth, url }) => {
+      assertStateRequestOwner(auth, url);
       const body = await readJsonBody(request, bodyLimitBytes);
       await stateService.saveMealState(auth.user, body, getSyncContext(request));
-      await sendSavedMeta(response, auth.user);
+      await sendSavedMeal(response, auth.user);
     },
 
     getWaterState: async ({ response, auth }) => {
       sendJson(response, 200, await stateService.getWaterState(auth.user));
     },
 
-    saveWaterState: async ({ request, response, auth }) => {
+    saveWaterState: async ({ request, response, auth, url }) => {
+      assertStateRequestOwner(auth, url);
       const body = await readJsonBody(request, bodyLimitBytes);
       await stateService.saveWaterState(auth.user, body, getSyncContext(request));
       await sendSavedMeta(response, auth.user);
@@ -359,7 +385,8 @@ export const createStateController = ({
       sendJson(response, 200, await stateService.getFridgeState(auth.user));
     },
 
-    saveFridgeState: async ({ request, response, auth }) => {
+    saveFridgeState: async ({ request, response, auth, url }) => {
+      assertStateRequestOwner(auth, url);
       const body = await readJsonBody(request, bodyLimitBytes);
       await stateService.saveFridgeState(auth.user, body, getSyncContext(request));
       await sendSavedMeta(response, auth.user);
@@ -392,13 +419,19 @@ export const createStateController = ({
     reconcileCompanionProgress: (context) => sendCompanionProgress(context, false),
     selectCompanionItem: (context) => sendCompanionProgress(context, true),
 
-    addMealEntries: async ({ request, response, auth }) => {
+    addMealEntries: async ({ request, response, auth, url }) => {
+      assertStateRequestOwner(auth, url);
       const body = await readJsonBody(request, bodyLimitBytes);
       await stateService.addMealEntries(auth.user, body, getSyncContext(request));
       await sendSavedMeal(response, auth.user, 201);
     },
 
-    addProductIntake: async ({ request, response, auth }) => {
+    saveMealEntryDraft: (context) => mutateMealEntry(context, "saveMealEntryDraft", false),
+    discardMealEntryDraft: (context) => mutateMealEntry(context, "discardMealEntryDraft", false),
+    updateMealEntry: (context) => mutateMealEntry(context, "updateMealEntry", true),
+
+    addProductIntake: async ({ request, response, auth, url }) => {
+      assertStateRequestOwner(auth, url);
       const body = await readJsonBody(request, bodyLimitBytes);
       const result = await stateService.addProductIntake(
         auth.user,
@@ -431,15 +464,11 @@ export const createStateController = ({
         },
         getSyncContext(request)
       );
-      await broadcastStateMeta(auth.user);
-      sendJson(response, 201, {
-        ...result,
-        ...(await companionPayload(auth.user)),
-        meta: await stateService.getSnapshotMeta(auth.user),
-      });
+      await sendSavedMeal(response, auth.user, 201, result);
     },
 
-    deleteMealEntry: async ({ request, response, auth, params }) => {
+    deleteMealEntry: async ({ request, response, auth, params, url }) => {
+      assertStateRequestOwner(auth, url);
       await stateService.removeMealEntry(
         auth.user,
         decodeURIComponent(params.entryId),
@@ -448,13 +477,15 @@ export const createStateController = ({
       await sendSavedMeal(response, auth.user);
     },
 
-    addMealTemplate: async ({ request, response, auth }) => {
+    addMealTemplate: async ({ request, response, auth, url }) => {
+      assertStateRequestOwner(auth, url);
       const body = await readJsonBody(request, bodyLimitBytes);
       await stateService.addMealTemplate(auth.user, body, getSyncContext(request));
       await sendSavedMeal(response, auth.user, 201);
     },
 
-    deleteMealTemplate: async ({ request, response, auth, params }) => {
+    deleteMealTemplate: async ({ request, response, auth, params, url }) => {
+      assertStateRequestOwner(auth, url);
       await stateService.deleteMealTemplate(
         auth.user,
         decodeURIComponent(params.templateId),
@@ -463,7 +494,8 @@ export const createStateController = ({
       await sendSavedMeal(response, auth.user);
     },
 
-    upsertMealProduct: async ({ request, response, auth, params }) => {
+    upsertMealProduct: async ({ request, response, auth, params, url }) => {
+      assertStateRequestOwner(auth, url);
       const body = await readJsonBody(request, bodyLimitBytes);
       await stateService.upsertMealProduct(
         auth.user,
@@ -474,7 +506,8 @@ export const createStateController = ({
       await sendSavedMeal(response, auth.user);
     },
 
-    removeMealProduct: async ({ request, response, auth, params }) => {
+    removeMealProduct: async ({ request, response, auth, params, url }) => {
+      assertStateRequestOwner(auth, url);
       await stateService.removeMealProduct(
         auth.user,
         params.bucket,
@@ -484,7 +517,8 @@ export const createStateController = ({
       await sendSavedMeal(response, auth.user);
     },
 
-    analyzePhoto: async ({ request, response, auth }) => {
+    analyzePhoto: async ({ request, response, auth, url }) => {
+      assertStateRequestOwner(auth, url);
       const body = await readJsonBody(request, bodyLimitBytes);
       sendJson(
         response,

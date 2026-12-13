@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { assistantCompanionKinds } from "../../../../contracts/assistantCompanionKinds.mjs";
 import type { RootState } from "@app/store";
 import { calculateMacroTargets } from "@domain/profile/macroTargets";
 import type { User } from "@domain/user/types";
@@ -310,6 +311,13 @@ describe("profileSlice family lifecycle", () => {
 });
 
 describe("profileSlice assistant onboarding", () => {
+  it.each(assistantCompanionKinds)("normalizes supported appearance %s from either profile field", (kind) => {
+    expect(normalizeProfileState({ assistant: { companionKind: kind } }).assistant)
+      .toMatchObject({ companionKind: kind, assistantAvatar: kind });
+    expect(normalizeProfileState({ assistant: { assistantAvatar: kind } }).assistant)
+      .toMatchObject({ companionKind: kind, assistantAvatar: kind });
+  });
+
   it("keeps the free default assistant skin as the product robot", () => {
     const defaultState = normalizeProfileState({});
 

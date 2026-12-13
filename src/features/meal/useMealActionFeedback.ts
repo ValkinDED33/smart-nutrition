@@ -1,4 +1,5 @@
 import { useCallback, useMemo, useRef, useState } from "react";
+import { captureRemoteStateOwner } from "@shared/lib/remoteStateCache";
 import {
   createInitialMealActionFeedbackState,
   createMealActionConfirmedState,
@@ -33,7 +34,7 @@ const getFailedMealActionCopy = (
 
 export const useMealActionFeedback = (copy: MealActionFeedbackCopy) => {
   const [feedback, setFeedback] = useState(createInitialMealActionFeedbackState);
-  const retryActionRef = useRef<(() => Promise<unknown>) | null>(null);
+  const retryActionRef = useRef<{ run: () => Promise<unknown>; isCurrent: () => boolean } | null>(null);
   const pendingActionIdsRef = useRef(new Set<string>());
   const [pendingActionIds, setPendingActionIds] = useState<string[]>([]);
   const feedbackRevisionRef = useRef(0);
@@ -60,6 +61,7 @@ export const useMealActionFeedback = (copy: MealActionFeedbackCopy) => {
       action: () => Promise<unknown>;
     }) => {
       if (pendingActionIdsRef.current.has(actionId)) return false;
+      const owner = captureRemoteStateOwner();
       pendingActionIdsRef.current.add(actionId);
       setPendingActionIds([...pendingActionIdsRef.current]);
       const feedbackRevision = ++feedbackRevisionRef.current;
@@ -68,13 +70,21 @@ export const useMealActionFeedback = (copy: MealActionFeedbackCopy) => {
 
       try {
         await action();
+        if (!owner.isCurrent()) {
+          if (feedbackRevision === feedbackRevisionRef.current) clearFeedback();
+          return false;
+        }
         if (feedbackRevision === feedbackRevisionRef.current) {
           setFeedback(createMealActionConfirmedState(kind, actionId));
         }
         return true;
       } catch {
+        if (!owner.isCurrent()) {
+          if (feedbackRevision === feedbackRevisionRef.current) clearFeedback();
+          return false;
+        }
         if (feedbackRevision === feedbackRevisionRef.current) {
-          retryActionRef.current = action;
+          retryActionRef.current = { run: action, isCurrent: owner.isCurrent };
           setFeedback(
             createMealActionFailedState({
               kind,
@@ -89,7 +99,7 @@ export const useMealActionFeedback = (copy: MealActionFeedbackCopy) => {
         setPendingActionIds([...pendingActionIdsRef.current]);
       }
     },
-    [copy]
+    [clearFeedback, copy]
   );
 
   const retryMealAction = useCallback(async () => {
@@ -98,13 +108,17 @@ export const useMealActionFeedback = (copy: MealActionFeedbackCopy) => {
     if (!retryAction || feedback.status !== "failed") {
       return false;
     }
+    if (!retryAction.isCurrent()) {
+      clearFeedback();
+      return false;
+    }
 
     return runMealAction({
       actionId: feedback.actionId,
       kind: feedback.kind,
-      action: retryAction,
+      action: retryAction.run,
     });
-  }, [feedback, runMealAction]);
+  }, [clearFeedback, feedback, runMealAction]);
 
   const isSavingAction = useCallback(
     (actionId: string) => pendingActionIds.includes(actionId),

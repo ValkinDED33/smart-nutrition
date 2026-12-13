@@ -40,6 +40,9 @@ export const createStateRoutes = ({ stateController } = {}) =>
         { method: "POST", match: matchPath(/^\/api\/companion-progress\/(?<expectedUserId>[^/]+)$/), handler: stateController.reconcileCompanionProgress },
         { method: "POST", match: matchPath(/^\/api\/companion-progress\/(?<expectedUserId>[^/]+)\/appearance$/), handler: stateController.selectCompanionItem },
         { method: "POST", pathname: "/api/meal-entries", handler: stateController.addMealEntries },
+        { method: "PUT", match: matchPath(/^\/api\/meal-entry-drafts\/(?<entryId>[^/]+)$/), handler: stateController.saveMealEntryDraft },
+        { method: "DELETE", match: matchPath(/^\/api\/meal-entry-drafts\/(?<entryId>[^/]+)$/), handler: stateController.discardMealEntryDraft },
+        { method: "PATCH", match: matchPath(/^\/api\/meal-entries\/(?<entryId>[^/]+)$/), handler: stateController.updateMealEntry },
         { method: "POST", pathname: "/api/meal/product-intake", handler: stateController.addProductIntake },
         {
           method: "DELETE",

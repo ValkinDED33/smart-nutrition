@@ -10,13 +10,10 @@ import communityReducer from "@features/community/communitySlice";
 import fridgeReducer from "@features/fridge/fridgeSlice";
 import profileReducer from "@features/profile/profileSlice";
 import waterReducer from "@features/water/waterSlice";
-import mealReducer, { createInitialMealState, type MealState } from "./mealSlice";
+import mealReducer, { createInitialMealState, normalizeMealState, type MealState } from "./mealSlice";
 import {
   buildMealStateAfterAddEntries,
   buildMealStateAfterApplyTemplate,
-  buildMealStateAfterDeleteTemplate,
-  buildMealStateAfterRemoveEntry,
-  buildMealStateAfterSaveTemplate,
   buildMealStateAfterUpdateEntry,
   createTemplateEntries,
 } from "./mealSaveModel";
@@ -143,11 +140,7 @@ describe("meal restore contract", () => {
   });
 
   it("restores a confirmed meal delete after refresh or relogin", () => {
-    const original = buildMealStateAfterAddEntries(createInitialMealState(), [
-      createEntry("delete-me"),
-      createEntry("keep-me"),
-    ]);
-    const confirmedMeal = buildMealStateAfterRemoveEntry(original, "delete-me");
+    const confirmedMeal = normalizeMealState({ ...createInitialMealState(), items: [createEntry("keep-me")] });
 
     const restored = restoreMealFromCloudSnapshot(confirmedMeal);
 
@@ -156,10 +149,7 @@ describe("meal restore contract", () => {
 
   it("restores a confirmed template save after refresh or relogin", () => {
     const template = createTemplate("saved-template");
-    const confirmedMeal = buildMealStateAfterSaveTemplate(
-      createInitialMealState(),
-      template
-    );
+    const confirmedMeal = normalizeMealState({ ...createInitialMealState(), templates: [template] });
 
     const restored = restoreMealFromCloudSnapshot(confirmedMeal);
 
@@ -168,10 +158,7 @@ describe("meal restore contract", () => {
 
   it("restores a confirmed template application after refresh or relogin", () => {
     const template = createTemplate("apply-template");
-    const mealWithTemplate = buildMealStateAfterSaveTemplate(
-      createInitialMealState(),
-      template
-    );
+    const mealWithTemplate = normalizeMealState({ ...createInitialMealState(), templates: [template] });
     const entries = createTemplateEntries(
       template,
       LUNCH_AT
@@ -218,12 +205,10 @@ describe("meal restore contract", () => {
   });
 
   it("does not let an empty runtime meal state erase a valid cloud meal snapshot", () => {
-    const cloudMeal = buildMealStateAfterSaveTemplate(
-      buildMealStateAfterAddEntries(createInitialMealState(), [
-        createEntry("cloud-meal"),
-      ]),
-      createTemplate("cloud-template")
-    );
+    const cloudMeal = normalizeMealState({
+      ...buildMealStateAfterAddEntries(createInitialMealState(), [createEntry("cloud-meal")]),
+      templates: [createTemplate("cloud-template")],
+    });
 
     const restored = restoreMealFromCloudSnapshot(cloudMeal);
 
@@ -232,17 +217,7 @@ describe("meal restore contract", () => {
   });
 
   it("restores a confirmed template delete after refresh or relogin", () => {
-    const original = buildMealStateAfterSaveTemplate(
-      buildMealStateAfterSaveTemplate(
-        createInitialMealState(),
-        createTemplate("delete-template")
-      ),
-      createTemplate("keep-template")
-    );
-    const confirmedMeal = buildMealStateAfterDeleteTemplate(
-      original,
-      "delete-template"
-    );
+    const confirmedMeal = normalizeMealState({ ...createInitialMealState(), templates: [createTemplate("keep-template")] });
 
     const restored = restoreMealFromCloudSnapshot(confirmedMeal);
 

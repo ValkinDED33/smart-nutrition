@@ -60,7 +60,7 @@ const communityServiceSource = readSource("server/services/communityService.mjs"
 const platformServiceSource = readSource("server/services/platformService.mjs");
 const adminReportsPanelSource = readSource("src/features/platform/AdminReportsPanel.tsx");
 const communityConversationSource = readSource("src/features/community/CommunityConversation.tsx");
-readSource("server/controllers/state.controller.mjs");
+const stateControllerSource = readSource("server/controllers/state.controller.mjs");
 const stateServiceSource = readSource("server/services/stateService.mjs");
 const authServiceSource = readSource("server/services/authService.mjs");
 const authServiceTestSource = readSource("server/services/authService.test.mjs");
@@ -611,8 +611,9 @@ addCheck(
 
 addCheck(
   "photo assistant sends profile language to backend analysis",
-  /analyzeMealPhoto\(dataUrl,\s*mealType,\s*appLanguage\)/.test(photoAssistantSource),
-  "PhotoMealAssistant must pass appLanguage so recognition output follows the user's profile language."
+  /analyzeMealPhoto\(dataUrl,\s*mealType,\s*appLanguage,\s*scope\)/.test(photoAssistantSource) &&
+    photoAssistantSource.includes("createRemoteProfileSaveScope(owner.ownerUserId, controller.signal, owner.isCurrent)"),
+  "PhotoMealAssistant must pass appLanguage and the original cancellable owner scope so recognition follows the user's profile language without crossing sessions."
 );
 
 addCheck(
@@ -677,8 +678,11 @@ addCheck(
     mealCloudSyncSource.includes("requireConfirmedMealState") &&
     /const\s+requireConfirmedMealState[\s\S]*?if\s*\(!result\.meal\)[\s\S]*?throw new Error\(MISSING_CANONICAL_MEAL_ERROR\)/.test(
       mealCloudSyncSource
-    ),
-  "Granular meal mutations must reject backend ok responses that do not return canonical meal state."
+    ) &&
+    /const sendSavedMeal[\s\S]*?stateService\.getMealStateReceipt\(user\)[\s\S]*?meal: receipt\.meal,[\s\S]*?meta: receipt\.meta,/.test(stateControllerSource) &&
+    stateControllerSource.includes("await sendSavedMeal(response, auth.user, 201, result)") &&
+    stateServiceSource.includes("stateRepository.getMealStateReceiptByUserId?.(user.id)"),
+  "Granular meal mutations must reject backend ok responses without canonical meal state; all meal responses, including product intake, must read food and metadata as one storage receipt."
 );
 
 addCheck(
@@ -1488,7 +1492,7 @@ addCheck(
   mongoStorageSource.includes("const writeSnapshot = async (") &&
     mongoStorageSource.includes("const writeSnapshotDocuments = async (session = undefined)") &&
     mongoStorageSource.includes("await session.withTransaction(async () =>") &&
-    mongoStorageSource.includes("baseVersion ? { userId, updatedAt: baseVersion } : { userId }") &&
+    mongoStorageSource.includes("baseVersion ? { userId, updatedAt: baseVersion } : { userId, updatedAt: null }") &&
     mongoStorageSource.includes("if (baseVersion && stateUpdate.matchedCount === 0)") &&
     !/const writeSnapshotDocuments = async \(session = undefined\)[\s\S]*?Promise\.all[\s\S]*?const writeSnapshotDocumentsWithoutTransaction/.test(
       mongoStorageSource
@@ -1654,12 +1658,15 @@ addCheck(
 
 addCheck(
   "onboarding completion failures are retryable and preserve draft answers",
-  onboardingFinishSource.includes("writePreAuthOnboardingDraft") &&
+  !onboardingFinishSource.includes("writePreAuthOnboardingDraft") &&
+    onboardingFinishSource.includes("draftControl?.retry();") &&
+    onboardingFinishSource.includes("draftControl.prepareCompletion()") &&
+    onboardingFinishSource.includes("draftControl?.completionFailed();") &&
     onboardingFinishSource.includes("preserveDraft();") &&
     onboardingFinishSource.includes('data-onboarding-save-recovery="true"') &&
     onboardingFinishSource.includes('t("onboarding.retrySave")') &&
     onboardingFinishSource.includes('t("onboarding.backToAnswers")'),
-  "A failed final profile save must not discard onboarding answers; the UI needs an explicit retry and safe return path."
+  "A failed final profile save must preserve answers through the canonical cloud draft, reset completion state, and offer retry and safe return without a second pre-auth health draft."
 );
 
 addCheck(
@@ -1674,13 +1681,17 @@ addCheck(
       "saveProfileAndUserToCloudWithConflictRebase"
     ) &&
     profileCloudSyncSource.includes(
-      "recoverLatestCloudSnapshotAfterConflict(dispatch)"
+      'recoverLatestCloudSnapshotAfterConflict(dispatch, ownerScope, ["profile"])'
     ) &&
+    !profileCloudSyncSource.includes("clearSyncOutbox") &&
+    profileCloudSyncSource.includes("markCloudSliceSynced") &&
+    readSource("src/features/auth/cloudConflictRecovery.ts").includes("pullLatestCloudSnapshot({") &&
+    readSource("src/features/auth/cloudConflictRecovery.ts").includes("preserveLocalChanges: true") &&
     profileCloudSyncSource.includes("const rebasedProfile = rebaseProfile(freshProfile)") &&
     profileCloudSyncSource.includes(
       "await syncRemoteProfileWithUser(user, rebasedProfile)"
     ),
-  "Quick weight check-ins must preserve backend-confirmed success while automatically replaying the same user intent on top of the latest cloud snapshot after a STATE_CONFLICT."
+  "Quick weight check-ins must rebase the same intent on a protected owner-bound profile snapshot after STATE_CONFLICT, without discarding unrelated pending food or claiming unconfirmed success."
 );
 
 addCheck(
@@ -2542,8 +2553,13 @@ addCheck(
     barcodeScannerSource.includes("BARCODE_SCANNER_PREVIEW_MOBILE_HEIGHT_CSS") &&
     barcodeScannerSource.includes("BARCODE_SCAN_NO_RESULT_TIMEOUT_MS") &&
     barcodeScannerSource.includes("scanTimedOut") &&
-    /setFoundProduct\(product\);[\s\S]*?stopScanner\(\);/.test(barcodeScannerSource),
-  "Mobile barcode scanning must use a stable preview shell, show recovery after no result, and stop the camera after a confirmed product."
+    /setFoundProduct\(product\);[\s\S]*?stopScanner\(\);/.test(barcodeScannerSource) &&
+    barcodeScannerSource.includes("navigator.mediaDevices.getUserMedia") &&
+    barcodeScannerSource.includes("codeReader.decodeFromStream(stream, videoElement") &&
+    barcodeScannerSource.includes("acquired.getTracks().forEach((track) => track.stop())") &&
+    barcodeScannerSource.includes('document.addEventListener("visibilitychange", handleVisibility)') &&
+    barcodeScannerSource.includes('window.addEventListener("pagehide", suspendScanner)'),
+  "Mobile barcode scanning must keep its stable preview and no-result recovery, stop confirmed/hidden cameras and release permission arriving after cancellation through the existing ZXing decoder."
 );
 
 addCheck(
@@ -3214,27 +3230,32 @@ addCheck(
 );
 
 addCheck(
-  "quality gate documentation matches local clean-repository contract",
+  "quality gate documentation matches canonical scripts and accepted tracked workflow",
   qualityGateDocSource.includes("full local gate") &&
     qualityGateDocSource.includes("bundle audit") &&
     qualityGateDocSource.includes("SEO audit") &&
     qualityGateDocSource.includes("security audit") &&
     qualityGateDocSource.includes("Smart Nutrition contract audit") &&
     qualityGateDocSource.includes("production configuration validation") &&
-    qualityGateDocSource.includes("`.github/` remains ignored") &&
+    qualityGateDocSource.includes("`.github/workflows/quality.yml`") &&
+    qualityGateDocSource.includes("`npm run quality`") &&
+    qualityGateDocSource.includes("server/**/*.mjs") &&
+    !qualityGateDocSource.includes("`.github/` remains ignored") &&
     (projectRulesSource === null || (
       projectRulesSource.includes("Local quality and release gates must stay canonical") &&
       projectRulesSource.includes(".github") &&
       projectRulesSource.includes("ignored") &&
+      projectRulesSource.includes("unless the owner explicitly re-accepts it as source") &&
       !projectRulesSource.includes("GitHub quality gate must stay aligned")
     )) &&
     (projectDecisionsSource === null || (
       projectDecisionsSource.includes("ADR-036: Local Quality Gate Is Canonical, GitHub Automation Is Not Source") &&
       projectDecisionsSource.includes("`.github/` workflow automation is ignored") &&
+      projectDecisionsSource.includes("unless the owner explicitly re-accepts it as project source") &&
       !projectDecisionsSource.includes("GitHub Quality Gate Mirrors Local Stabilization") &&
       !projectDecisionsSource.includes("GitHub workflow must run")
     )),
-  "Quality docs, project rules, and ADRs must agree that local npm scripts are canonical while tracked GitHub workflow automation stays out of the clean repository."
+  "Quality docs must describe canonical local gates, server lint coverage, and the tracked workflow accepted by the owner under the existing rules/ADR exception."
 );
 
 addCheck(

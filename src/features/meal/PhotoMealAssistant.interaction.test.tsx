@@ -8,6 +8,7 @@ import type { MealEntry } from "@domain/meal/types";
 import type { PhotoMealAnalysis } from "@shared/types/photo";
 import mealReducer, { createInitialMealState } from "./mealSlice";
 import { PhotoMealAssistant } from "./PhotoMealAssistant";
+import { setCachedRemoteStateOwner } from "@shared/lib/remoteStateCache";
 
 const SAVE_LABEL = "Confirm and add";
 const REMOVE_LABEL = "Remove photo";
@@ -18,6 +19,10 @@ const SECOND_DISH = "Salad dish";
 const REVIEW_SELECTOR = "[data-photo-review-status]";
 const FILE_INPUT_SELECTOR = 'input[type="file"]';
 const SECOND_FILE = "second.png";
+const PHOTO_OWNER = "photo-meal-owner";
+const OTHER_PHOTO_OWNER = "photo-other";
+const ACCOUNT_SWITCH = "other-account";
+const OWNER_TRANSITIONS = [ACCOUNT_SWITCH, "same-account-relogin"];
 const PARTIAL_NOTICE = "Some ingredients were not found in the online catalog, so your reviewed values were saved.";
 const fixture = vi.hoisted(() => ({ analyze: vi.fn(), compress: vi.fn(), lookup: vi.fn(), save: vi.fn() }));
 vi.mock("browser-image-compression", () => ({ default: fixture.compress }));
@@ -46,6 +51,7 @@ const analysis = (dishName = FIRST_DISH): PhotoMealAnalysis => ({
 const createStore = () => configureStore({ reducer: { meal: mealReducer } });
 let store: ReturnType<typeof createStore>, container: HTMLDivElement, root: Root;
 beforeEach(() => {
+  setCachedRemoteStateOwner(PHOTO_OWNER);
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   fixture.compress.mockImplementation(async (file: File) => file);
   fixture.lookup.mockResolvedValue([]);
@@ -54,6 +60,7 @@ beforeEach(() => {
 });
 afterEach(async () => {
   await act(async () => root.unmount()); container.remove(); vi.resetAllMocks(); vi.unstubAllGlobals();
+  setCachedRemoteStateOwner(null);
 });
 const render = async () => act(async () => root.render(<Provider store={store}><PhotoMealAssistant mealType="dinner" /></Provider>));
 const button = (label: string) => {
@@ -73,6 +80,36 @@ const upload = async (name = "first.png", expectedCalls = 1) => {
 const click = async (label: string) => act(async () => button(label).click());
 
 describe("photo entry uses only the current photo and backend-confirmed diary", () => {
+  it.each(OWNER_TRANSITIONS)("does not start an old photo analysis after compression during %s", async (transition) => {
+    const pending = deferred<File>(); fixture.compress.mockReturnValueOnce(pending.promise);
+    await render(); await chooseFile("first.png");
+    setCachedRemoteStateOwner(null); setCachedRemoteStateOwner(transition === ACCOUNT_SWITCH ? OTHER_PHOTO_OWNER : PHOTO_OWNER);
+    await act(async () => pending.resolve(new File(["first"], "first.png", { type: "image/png" })));
+    expect(fixture.analyze).not.toHaveBeenCalled(); expect(fixture.save).not.toHaveBeenCalled();
+  });
+  it.each(OWNER_TRANSITIONS)("does not save a prepared draft or pending catalog lookup after %s", async (transition) => {
+    fixture.analyze.mockResolvedValue(analysis()); const pending = deferred<[]>(); fixture.lookup.mockReturnValueOnce(pending.promise);
+    await render(); await upload(); await click(SAVE_LABEL);
+    setCachedRemoteStateOwner(null); setCachedRemoteStateOwner(transition === ACCOUNT_SWITCH ? OTHER_PHOTO_OWNER : PHOTO_OWNER);
+    await act(async () => pending.resolve([]));
+    expect(fixture.save).not.toHaveBeenCalled(); expect(store.getState().meal.items).toEqual([]);
+  });
+  it("refuses an already displayed old-account draft before starting catalog lookup", async () => {
+    fixture.analyze.mockResolvedValue(analysis()); await render(); await upload();
+    setCachedRemoteStateOwner(OTHER_PHOTO_OWNER); await click(SAVE_LABEL);
+    expect(fixture.lookup).not.toHaveBeenCalled(); expect(fixture.save).not.toHaveBeenCalled();
+  });
+  it("aborts the prior analysis on replace, remove and unmount", async () => {
+    fixture.analyze.mockReturnValue(new Promise(() => {}));
+    await render(); await upload();
+    const firstScope = fixture.analyze.mock.calls[0]![3] as { signal: AbortSignal };
+    await upload(SECOND_FILE, 2); expect(firstScope.signal.aborted).toBe(true);
+    const secondScope = fixture.analyze.mock.calls[1]![3] as { signal: AbortSignal };
+    await click(REMOVE_LABEL); expect(secondScope.signal.aborted).toBe(true);
+    await upload("third.png", 3);
+    const thirdScope = fixture.analyze.mock.calls[2]![3] as { signal: AbortSignal };
+    await act(async () => root.render(null)); expect(thirdScope.signal.aborted).toBe(true);
+  });
   it.each(["success", "failure"])("does not restore a removed photo after a late analysis %s", async (outcome) => {
     const pending = deferred<PhotoMealAnalysis>(); fixture.analyze.mockReturnValue(pending.promise);
     await render(); await upload(); await click(REMOVE_LABEL);
@@ -179,7 +216,7 @@ describe("photo entry uses only the current photo and backend-confirmed diary", 
     expect(container.textContent).not.toContain(SAVED_NOTICE);
     const canonical = { ...createInitialMealState(), items: entries };
     await act(async () => confirmation.resolve({ ok: true, meal: canonical, meta: null }));
-    expect(fixture.save).toHaveBeenLastCalledWith(entries);
+    expect(fixture.save).toHaveBeenLastCalledWith(entries, expect.objectContaining({ expectedUserId: PHOTO_OWNER }));
     expect(store.getState().meal.items).toHaveLength(1);
     expect(container.textContent).toContain(SAVED_NOTICE);
   });

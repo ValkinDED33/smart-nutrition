@@ -7,6 +7,8 @@ import { syncRemoteFridgeState } from "@shared/api/auth";
 import { resolveCloudSyncFailureMessage } from "@shared/lib/cloudSyncErrors";
 import type { Product } from "@domain/products/types";
 import { replaceFridgeState, type FridgeState } from "./fridgeSlice";
+import { captureRemoteStateOwner } from "@shared/lib/remoteStateCache";
+import { createRemoteProfileSaveScope, type RemoteProfileSaveScope } from "@shared/api/authRemote";
 import {
   buildFridgeStateAfterConsumeItems,
   buildFridgeStateAfterRemoveItem,
@@ -28,13 +30,13 @@ const getFridgeSyncErrorMessage = (result: RemoteResult) =>
     fallbackMessage: FRIDGE_SYNC_FAILED_MESSAGE,
   });
 
-const assertCloudSaved = async (dispatch: AppDispatch, result: RemoteResult) => {
+const assertCloudSaved = async (dispatch: AppDispatch, result: RemoteResult, scope: RemoteProfileSaveScope) => {
   if (result.ok) {
     return;
   }
 
   if (isCloudStateConflict(result)) {
-    await recoverLatestCloudSnapshotAfterConflict(dispatch);
+    await recoverLatestCloudSnapshotAfterConflict(dispatch, scope, ["fridge"]);
     throw new Error(FRIDGE_SYNC_CONFLICT_MESSAGE);
   }
 
@@ -45,8 +47,11 @@ const saveFridgeStateToCloud = async (
   dispatch: AppDispatch,
   nextFridge: FridgeState
 ) => {
-  const result = await syncRemoteFridgeState(nextFridge);
-  await assertCloudSaved(dispatch, result);
+  const scope = createRemoteProfileSaveScope(captureRemoteStateOwner().ownerUserId ?? "");
+  scope.assertCurrent();
+  const result = await syncRemoteFridgeState(nextFridge, scope);
+  scope.assertCurrent();
+  await assertCloudSaved(dispatch, result, scope);
   dispatch(replaceFridgeState(nextFridge));
   return nextFridge;
 };

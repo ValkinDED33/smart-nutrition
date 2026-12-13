@@ -15,21 +15,22 @@ This project uses local automated quality checks to keep async, architecture, se
 - `npm run audit:architecture` runs dependency-cruiser with `.dependency-cruiser.cjs`.
 - `npm run audit:contracts` verifies Smart Nutrition product, architecture, source-of-truth, repository cleanliness, and UX contracts.
 
-GitHub workflow automation is intentionally not part of the tracked repository. Release readiness must stay available through the local npm scripts above; `.github/` remains ignored unless the owner explicitly re-accepts it as project source.
-GitHub Actions quality workflow added on 2026-12-10. First clean CI execution pending verification.
+The tracked `.github/workflows/quality.yml` runs `npm ci` and the existing `npm run quality` gate on Node.js 22 for pushes and pull requests to `master`. The local npm scripts above remain the canonical checks; CI does not replace live release acceptance.
+
+GitHub Actions quality workflow added on 2026-12-10. The owner confirmed a green CI run for commit `b75a66c` on 2026-12-12; this records owner-provided evidence, not an independently inspected Actions run.
 
 ## ESLint Layer
 
-ESLint keeps the existing TypeScript and React Hooks checks and adds warning-level rules for:
+ESLint keeps the existing TypeScript and React Hooks checks. These custom rules are now errors in the TypeScript/TSX scope:
 
-- unused imports
-- promise chains without catch/return
-- nested or callback-based promises
-- common security smells
-- duplicate strings and identical functions
-- import cycles
+- `unused-imports/no-unused-imports`
+- `promise/catch-or-return`, `promise/no-return-wrap`, `promise/no-nesting`, `promise/no-promise-in-callback`
+- `security/detect-object-injection`
+- `sonarjs/no-collapsible-if`, `sonarjs/no-duplicate-string`, `sonarjs/no-identical-functions`
 
-These start as warnings so the gate can land without a broad refactor. Promote specific rules to errors after the warning count is under control.
+Reviewed bounded production lookups have local reasoned suppressions. The object-injection override is limited to the nine reviewed test files listed in `eslint.config.js`; it does not disable the rule for all tests.
+
+`server/**/*.mjs` is covered by JavaScript recommended rules with Node globals, ECMAScript 2025 (including import attributes), and ESM. The ineffective ESLint `import/no-cycle` rule was removed; dependency-cruiser blocks cycles across both `src` and `server`. Madge remains an additional audit, not a substitute for that coverage.
 
 ## Architecture Rules
 
@@ -51,12 +52,12 @@ No broad dead-code or architecture baseline should be added silently. If Knip or
 
 Current baseline:
 
-- ESLint has warning-level security/sonar findings enabled. The first run reported object-indexing and duplicate-string warnings across existing code. They are intentionally warnings so the gate can land without a broad refactor.
+- The last delivered local ESLint run had 0 warnings and 0 errors, including server coverage. The earlier 65-warning baseline was cleaned up; it is not an accepted warning allowance.
 - Knip no longer carries a legacy unused-file list. `knip.json` keeps only `vite-env.d.ts` in `ignoreFiles` because Vite ambient declarations are not imported directly.
 - Knip ignores unused export/type/duplicate-export reports for `src/**/*.ts`, `src/**/*.tsx`, and `server/**/*.mjs`. Existing public API barrels and shared domain exports need a separate cleanup pass before this can become an error-level dead-export gate.
 - Knip has no dependency ignore baseline. Unused dependencies should be removed instead of hidden.
 
 Next cleanup targets:
 
-- Reduce ESLint warning count by validating real `security/detect-object-injection` risks and suppressing safe indexed lookups locally.
 - Narrow Knip `ignoreIssues` from broad layer globs to exact files, then eventually remove it.
+- Validate the separate Madge CLI extension-coverage follow-up without weakening the dependency-cruiser cycle gate.

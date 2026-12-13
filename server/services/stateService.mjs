@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import { normalizeOnboardingDraft } from "../../contracts/onboardingDraft.mjs";
 import { createEmptyNutrients, StateApiError } from "../lib/domain.mjs";
+import { requireMealEntryCommand } from "../lib/mealEntryDrafts.mjs";
 
 const isRecord = (value) => Boolean(value) && typeof value === "object" && !Array.isArray(value);
 
@@ -200,6 +201,11 @@ const requireSavedState = (value) =>
   requireRecord(value, "STATE_SYNC_UNAVAILABLE", "Cloud write did not return confirmed state.");
 
 export const createStateService = ({ stateRepository }) => {
+  const mutateMealEntry = async (user, operation, entryId, body, syncContext) => {
+    const command = requireMealEntryCommand(operation, entryId, body, syncContext);
+    if (typeof stateRepository.mutateMealEntry !== "function") throw new StateApiError("STATE_SYNC_UNAVAILABLE", "Meal entry drafts are not supported by this storage adapter.");
+    return requireSavedState(await stateRepository.mutateMealEntry(user.id, command, syncContext));
+  };
   const prepareProfile = async (user, value) => {
     const profile = requireProfileState(value);
     if (!profile.onboardingDraft) return profile;
@@ -235,6 +241,25 @@ export const createStateService = ({ stateRepository }) => {
     )),
 
   getMealState: async (user) => stateRepository.getMealStateByUserId(user.id),
+
+  saveMealEntryDraft: (user, entryId, body, syncContext) => mutateMealEntry(user, "save", entryId, body, syncContext),
+  discardMealEntryDraft: (user, entryId, body, syncContext) => mutateMealEntry(user, "discard", entryId, body, syncContext),
+  updateMealEntry: (user, entryId, body, syncContext) => mutateMealEntry(user, "apply", entryId, body, syncContext),
+
+  getMealStateReceipt: async (user) => {
+    try {
+      const receipt = await stateRepository.getMealStateReceiptByUserId?.(user.id);
+      if (!isRecord(receipt?.meal) || !Array.isArray(receipt.meal.items) ||
+        !Number.isFinite(Date.parse(receipt?.meta?.updatedAt ?? "")) ||
+        !Number.isFinite(Date.parse(receipt?.meta?.mealUpdatedAt ?? ""))) {
+        throw new Error("Unconfirmed meal receipt");
+      }
+      return receipt;
+    } catch (error) {
+      if (error instanceof StateApiError) throw error;
+      throw new StateApiError("STATE_SYNC_UNAVAILABLE", "The saved diary could not be confirmed. Refresh before retrying.");
+    }
+  },
 
   saveMealState: async (user, mealState, syncContext = undefined) =>
     requireSavedState(await stateRepository.upsertMealState(user.id, requireMealState(mealState), syncContext)),

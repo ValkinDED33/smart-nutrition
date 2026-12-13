@@ -15,6 +15,16 @@ const snapshot = (friction, count = 4) => ({
 const report = (friction, count) => createAgentTools({ stateService: { getSnapshot: async () => snapshot(friction, count) }, now: () => date }).generateReport(user);
 
 describe("canonical personalized assistant reports", () => {
+  it("does not count unfinished meal edits or expose them as assistant/report intake", async () => {
+    const base = snapshot("unknown", 2);
+    const privateDraft = { entryId: "draft", quantityInput: "9999", product: { name: "Private unfinished food", nutrients: { calories: 99999 } } };
+    const tools = (state) => createAgentTools({ stateService: { getSnapshot: async () => state }, now: () => date });
+    const expected = await tools(base).generateReport(user);
+    const actual = await tools({ ...base, meal: { ...base.meal, entryDrafts: [privateDraft], entryDraftReceipts: [{ requestId: "private-retry" }] } }).generateReport(user);
+    expect(actual).toEqual(expected);
+    expect(JSON.stringify(actual)).not.toContain("Private unfinished food");
+    expect(JSON.stringify(actual)).not.toContain("private-retry");
+  });
   it("averages recorded days, exposes coverage, and does not invent a one-point weight trend", async () => {
     const result = await report("unknown", 2);
     expect(result).toMatchObject({ days: 7, loggedMealDays: 2, averageCalories: 1800, water: { daysLogged: 2, averageConsumedMl: 2000 }, weight: { entries: 1, deltaKg: null } });

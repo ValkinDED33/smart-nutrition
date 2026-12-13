@@ -125,4 +125,14 @@ describe("protected refresh through the canonical snapshot thunk", () => {
     expect(store.getState().water.consumedMl).toBe(1250);
     expect(readCachedRemoteSnapshot()?.water).toMatchObject({ consumedMl: 1250 });
   });
+
+  it("does not apply an older request even when it finishes before its successor", async () => {
+    const old = deferred<AppSnapshot>(), fresh = deferred<AppSnapshot>();
+    api.pull.mockReturnValueOnce(old.promise).mockReturnValueOnce(fresh.promise);
+    const oldRead = refresh(), newRead = refresh();
+    old.resolve(snapshot(250)); await oldRead;
+    expect(store.getState().water.consumedMl).toBe(0);
+    fresh.resolve(snapshot(1250)); await newRead;
+    expect(store.getState().water.consumedMl).toBe(1250);
+  });
 });

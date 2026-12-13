@@ -1,171 +1,636 @@
-# Smart Nutrition Best-in-Class Roadmap
+# Smart Nutrition Execution Roadmap
 
-This document translates the product vision into an implementation plan for the current codebase.
+Updated: 2026-12-13. Baseline: master `b75a66c`.
 
-## Product promise
+This consolidated plan incorporates the owner's full plan dated 2026-12-12.
+It extends the earlier goals; it does not cancel unfinished work. Historical
+audits are evidence to recheck against current code, not defects to fix twice.
 
-Smart Nutrition should:
+## Product Goal
 
-- track food intake with high practical accuracy
-- reduce manual input as much as possible
-- provide actionable recommendations, not generic advice
-- help users cut, maintain, or gain weight with minimal friction
-- feel faster and simpler than competing nutrition trackers
+Build an advertising-ready AI-first wellness product with a living assistant,
+clear daily navigation, reliable food logging, and a substantial character
+collection. Users must understand what to do now, what benefit their saved data
+provides, and why returning tomorrow is useful.
 
-## Current baseline
+Existing capabilities must participate in the main user journey. Memory,
+onboarding, recommendations, reports, learning, community, women-health, family,
+and Telegram must not remain disconnected cards or code-only features.
 
-The current project already has a strong production-oriented foundation:
+## Evidence And Current Baseline
 
-- backend-first auth, session restore, cloud profile/meal state, and environment-gated storage providers
-- adaptive calorie targets, target-weight progress, and body progress tracking
-- meal logging, templates, recipes, barcode scanning, saved/recent products, and backend catalog lookup
-- calorie, macro, micronutrient, additive, allergen, vitamin, and mineral display
-- weekly insights, meal history, and recommendation cards
-- photo meal analysis as a review-first flow rather than an auto-save guess
-- assistant runtime with backend provider fallback, cloud memory, Telegram integration, and local degradation
-- custom companion/avatar surfaces with lazy 3D loading
+- The latest local verification of the delivered package passed 2276 tests in
+  281 files, lint 0/0, production build, and the offline dependency, cycle,
+  architecture, bundle, SEO, dead-code, and contract audits. Contracts: 180/180.
+  These are recorded results, not a new verification run.
+- The owner confirmed green CI for `b75a66c`. Preserve the existing quality gate;
+  do not reopen CI setup or weaken checks as part of feature work.
+- The delivered package includes guarded return refresh for chat, reminders,
+  Home, and WaterTracker, owner-scoped reminder operations, and safer water retries.
+- Food editor, scanner, and photo return continuity remains open. Protect drafts
+  and camera lifecycle before enabling automatic snapshot refresh there.
+- F1 onboarding continuity, F2 supplement safety, and F7 assistant studio already
+  have delivered implementation work. Preserve it and validate specific gaps.
+- The owner reports a generated pack of 53 characters. This does not prove that
+  all assets, states, labels, entitlements, or product placements are integrated.
+- Local checks and owner-confirmed CI do not certify live Telegram delivery,
+  real-device WebView/PWA behavior, payments, or production readiness.
+- Advertising remains NO-GO until the release conditions below are demonstrated.
 
-Main blockers that still prevent a "best possible" product:
+## Non-Negotiable Contracts
 
-- cloud mode still needs more observability, smoke automation, and release hardening
-- fuzzy search exists, but product intelligence still needs broader restaurant/home-dish knowledge
-- photo logging still needs stronger vision accuracy, confidence handling, and bad-photo recovery
-- reminders and habit nudges exist, but orchestration can become more contextual around real user events
-- assistant runtime now supports remote AI and memory, but proactive coaching and cloud hardening are still missing
-- external integrations such as Google Fit / Apple Health are still missing
+- Backend/cloud is the source of truth. No parallel AI, reminder, food, family,
+  payment entitlement, or character-ownership system.
+- Confirmation, pending state, failure, and recovery must be truthful. AI cannot
+  claim a saved action without the canonical backend receipt.
+- Stable ownership uses userId, never an editable name or avatar label. Late
+  responses and retries cannot cross accounts or overwrite newer records.
+- Preserve unfinished onboarding, user-created reminders, food history,
+  assistant memory, owned cosmetics, and integrations during migration.
+- Character personality cannot change medical safety, encourage unsafe behavior,
+  shame food/weight, or bypass support preferences. No diagnosis or prescriptions;
+  nutrition and photo estimates remain editable and explicitly uncertain.
+- Keep mobile navigation compact, controls accessible, both themes readable,
+  and UK/PL/EN coherent across the whole product.
+- Confirmed data-loss, auth, or privacy blockers take priority over cosmetics.
 
-## Requirement matrix
+## Immediate Batch: Stage 1 Quick Wins
 
-| Area | Current state | Gap to target | Priority |
-| --- | --- | --- | --- |
-| User profile | Profile, target weight, adaptive calories, preferences, women-health context | Simplify the user-facing edit/read mode and deepen dynamic preference logic | P1 |
-| Adaptive planning | Cloud-confirmed adaptive goal card and target-weight tracking | Needs more automatic trend explanation and coaching | P1 |
-| Core food logging | Unified meal builder, command center, scanner, photo, search, saved/recent foods | Fewer taps, restaurant and homemade dish shortcuts, stronger photo confidence | P1 |
-| Calories and macros | Good | Needs stronger validation and easier correction UX | P1 |
-| Micronutrients | Daily micronutrient summary and nutrition facts details | Needs richer weekly reporting and deficiency flags | P1 |
-| Product search | Good MVP | Expand restaurant coverage, home dish taxonomy, and richer ranking logic | P1 |
-| Barcode scanning | Good MVP | Offline cache, better EU coverage, source confidence, faster retry UX | P1 |
-| Recipes and meal plans | Partial | Real goal-based plans, recipe import, plan recommendations | P2 |
-| Analytics | Partial | Month view, deviation analysis, cleaner charts, progress dashboards | P1 |
-| Recommendations | Basic rules-based | Goal-aware scoring engine with specific corrective suggestions | P1 |
-| Photo logging | Review-first backend photo analysis flow | Production-grade recognition, confidence score, editable estimate, portion correction | P2 |
-| Notifications | Basic reminders and nudges | Rich orchestration, better preference logic, and smarter timing | P2 |
-| Security and account data | Production baseline | Hardening, stronger auth paths, audit-safe storage, observability | P0 |
-| Sync | Cloud sync MVP | Real-time consistency hardening, better conflict handling, stronger resilience | P0 |
-| Assistant runtime | Local runtime plus remote AI fallback and persisted cloud memory | Stronger proactive coaching, richer nudges, and production telemetry | P0 |
-| Integrations | Missing | Apple Health, Google Fit, wearable activity import, API connectors | P2 |
-| Scalability | Missing | API-first backend, observability, queue jobs, caching, rate limiting | P0 |
+1. Verify and correct onboarding/profile labels for robot_luna, robot_orion,
+   robot_nova, robot_iris, robot_cosmos, robot_crystal, robot_cyber, robot_flame,
+   robot_hologram, shiba, and baby_dragon. Validate actual IDs before editing.
+2. Show existing catalog description/tagLabel in shop previews with UK/PL/EN copy.
+3. Trace N1: the finish-step `writePreAuthOnboardingDraft` call and actual storage
+   policy. Remove only proven obsolete writes without breaking F1. A helper name
+   alone does not prove health data reaches localStorage. One-time deletion of
+   legacy browser data needs an explicit owner decision.
+4. Synchronize `docs/QUALITY_GATE.md` with owner-confirmed CI at `b75a66c`, strict
+   lint, and ES2025 server coverage. Do not invent a run result or redesign the gate.
+5. Remove proven dead client-side purchase calculations, preserving reads,
+   server-owned purchase validation, inventory, and owned appearances.
+6. Resolve dog support: real catalog entry or deliberate contract retirement
+   with legacy selection handling, never an orphaned kind.
 
-## Delivery phases
+Acceptance: no wrong fallback labels or dead purchase controls; lint 0/0, tests,
+contracts, and existing CI pass. No personal data is silently deleted.
 
-## Phase 0: Production foundation
+### Local Checkpoint: 2026-12-12
 
-Goal: move from prototype-style architecture to a real product base.
+- Items 1-2: onboarding uses catalog titles/tags without a second incomplete kind
+  dictionary. Profile/studio labels use the same catalog; focused shop previews
+  display their existing translated description and tag.
+- Item 3: removed the unreachable pre-auth write from the authenticated finish
+  screen. The helper used memory-only storage, not localStorage. Canonical cloud
+  draft preparation/retry and completion-failure recovery remain covered; existing
+  browser cleanup policy was not changed and no new deletion was introduced.
+- Item 4: quality documentation now records the tracked workflow, owner-confirmed
+  CI, strict custom lint rules, and ES2025 server coverage. The audit checks the
+  accepted workflow contract instead of requiring obsolete ignored-workflow copy.
+- Item 5: removed unused client purchase/equip mutators and Redux actions. Read-only
+  affordability/inventory views and canonical server-confirmed selection remain.
+- Item 6: retain dog as a legacy-only appearance, not a new sale or a replacement
+  with corgi. Tests prove migration/reread preserves it without charging or minting
+  items, new selection cannot grant it, and previewing another look does not change
+  the saved identity. The Stage 2 kind contract must represent this compatibility.
+- Local checks passed: lint 0 warnings/0 errors, 2341 tests in 281 files, build,
+  contracts 180/180, architecture, dependency, cycle, dead-code, SEO, and bundle
+  audits. Build retains the two existing Zod annotation warnings. Initial bundle:
+  1112.31 KiB, 3 initial assets, 160 JavaScript chunks.
+- Browser visual acceptance remains pending: no connected browser was available.
+  Temporary visual-fixture files were removed. No production API/DB, provider key,
+  external security audit, production config certification, or live device test
+  was used for this checkpoint. There is no new CI run before an authorized push.
+- Implementation is local and uncommitted. Do not equate this checkpoint with a
+  deployed release or advertising readiness; earlier continuity goals stay open.
 
-Deliver:
+## Required Continuity Workstream: Earlier Goals Remain Open
 
-- backend API with JWT or OAuth auth
-- database for users, meals, products, recipes, weight logs, preferences
-- account deletion and data export/delete flow
-- cloud sync and session restore across devices
-- product service layer for Open Food Facts and future external providers
-- secure image upload/storage pipeline for avatars and future meal photos
+1. Food diary: preserve grams, meal type, product selection, and open drafts on
+   return; protect save/edit/delete/repeat across concurrent writes, account
+   changes, failed requests, and refresh/relogin restore.
+2. Barcode/photo: verify camera stop/resume/cleanup, replaced-file and late
+   recognition responses, editable estimates, partial failures, and confirmed
+   intake without duplicates. Reuse existing canonical product/meal guards.
+3. Women-health/partner sharing: verify saved context, visible entrypoints,
+   permissions, onboarding continuity, and refresh/relogin restore. Keep lifecycle
+   context in the canonical profile and scoped partner contracts.
+4. Assistant value: trace saved goals, motivation, frictions, preferences, and
+   support style into chat, recommendations, notifications, reports, and Telegram.
+   Check memory recall, update, conflict handling, and forgetting.
+5. Existing learning/community/analytics/extra modules: demonstrate a discoverable
+   entrypoint, real data/action path, and useful result. Integrate existing
+   capabilities before expanding the feature inventory.
+6. Prove real web/Telegram continuity and phone/PWA/WebView behavior after deploy.
+   Browser emulation and unit tests do not replace camera or delivery evidence.
 
-Success criteria:
+This workstream is not canceled by characters or monetization. Keep coherent
+local batches alongside Stages 1-2; safety blockers take priority.
 
-- user can sign in from multiple devices and see the same data
-- no critical product data depends on browser browser storage only
-- test account path is gone from production UX
+### Continuity Checkpoint: Food Mutation Safety
 
-## Phase 1: Best-in-class tracking core
+- Removed the dangerous whole-diary fallback after failed entry deletion,
+  template create/delete, and saved/recent product commands. A refusal now stays
+  a refusal; it cannot overwrite newer records using the caller's old snapshot.
+- All meal cloud mutations require backend-returned meal state before Redux
+  confirmation. Whole-diary edit/template application no longer treats a local
+  candidate as confirmation; the existing PUT endpoint now returns canonical meal
+  state, just like granular endpoints. Frontend and backend must deploy together.
+- The eight canonical meal HTTP mutations capture/pass the existing owner scope,
+  bind expectedUserId in the query, and are checked by the server before body
+  processing or mutation. Late responses cannot update the next account's cache
+  or diary, and 401 refresh cannot replay an old command for a replacement owner.
+- Meal feedback retains the original owner epoch for retries. Account switching
+  or logout/relogin removes the ability to replay the old operation or display its
+  late success/failure as the new account's result. Existing duplicate-action locks
+  and stable photo/repeat entry IDs remain covered.
+- Conflict recovery reuses the existing protected pullLatestCloudSnapshot action
+  with preserveLocalChanges and required meal data, rather than clearing unrelated
+  outbox changes. UI claims a loaded cloud version only when that read succeeded.
+- Retired six unused fallback-state builders. Restore tests use canonical payload
+  fixtures; positive/negative command tests verify exact server state and refusal
+  without a second write. No food, template, or product feature was removed.
+- Local checks passed on 2026-12-12: lint 0/0, 2635 tests in 284 files, build,
+  contracts 180/180, architecture (838 modules, 3353 dependencies), dependency,
+  cycle, dead-code, SEO, and bundle audits. Initial payload: 1112.16 KiB, 3 initial
+  assets, 160 JS chunks. The two existing Zod annotation warnings remain.
+- This does not close food return continuity. Same-owner response ordering and
+  stale full-diary candidates are covered by the next checkpoint below. Open editor
+  inputs, camera stop/resume, and photo/search preparation across account/view
+  changes before the first mutation remain open. Automatic snapshot refresh is not
+  enabled for the food editor, scanner, or photo draft in this batch.
+- No production mutations, native Mongo/Postgres acceptance, browser/camera/PWA
+  device smoke, live Telegram delivery, external security audit, or new CI run was
+  performed. Changes remain local and uncommitted; no push or deploy occurred.
 
-Goal: make daily food logging dramatically faster and smarter.
+### Continuity Checkpoint: Meal Version And Stale-Candidate Guards
 
-Deliver:
+- The existing requestRemote transport captures X-State-Version before its first
+  await, keeping it unchanged during backend discovery and same-owner 401 refresh.
+  A stale command can no longer silently borrow the refreshed session's version.
+  Whole-diary PUT refuses to run without a known cloud version.
+- Meal responses are checked against both cached snapshot and metadata versions
+  before either cache is written. Responses older than an accepted global or meal
+  version, or missing a required version, use the existing STATE_CONFLICT recovery;
+  no automatic mutation replay or second sync queue was added. This intentionally
+  also rejects late receipts after a newer water/profile write rather than rolling
+  their metadata backward. Accepted meal data and metadata are cached together.
+- The meal cloud helper rechecks response versions before Redux/companion hydration.
+  Whole-diary edit/template application also checks the caller's base against the
+  current Redux slice and normalized cached meal before transport. Stale candidates
+  cannot overwrite an accepted diary or claim success.
+- Added 26 regression cases, including eight mutation routes through same-owner
+  refresh and late replies, two concurrent replies arriving in reverse order,
+  unversioned receipts, a cache-to-Redux handoff race, and stale edit/template bases.
+- Local checks passed on 2026-12-12: lint 0/0, 2661 tests in 284 files, build,
+  contracts 180/180, architecture (838 modules, 3353 dependencies), dependency,
+  cycle, dead-code, SEO, and bundle audits. Initial payload: 1112.67 KiB with the
+  same 3 initial assets and 160 JS chunks; the two Zod annotation warnings remain.
+- At this checkpoint, server receipt consistency and original-entry validation
+  remained open; the next checkpoint below addresses them. Client version checks
+  are still not proof of serializable writes. Equal-timestamp writes and legacy
+  sync-listener/outbox receipt handling need separate verification.
+- No production calls, native Mongo/Postgres acceptance, browser/device smoke,
+  external security audit, commit, push, deployment, or new CI run was performed.
 
-- fuzzy search with typo tolerance and synonyms
-- favorite foods and one-tap repeat everywhere
-- editable meal entries in place
-- daily, weekly, and monthly analytics with clean charts
-- deviation cards for calories, macros, and micronutrients
-- preferences and restrictions: allergies, diets, excluded ingredients
-- offline-first barcode cache for recent and user-confirmed products
+### Continuity Checkpoint: Consistent Meal Receipts And Editor Drafts
 
-Success criteria:
+- All eight meal mutation responses, including product intake, now use the same
+  getMealStateReceipt service/repository path. Food and metadata are read together:
+  SQLite uses a read savepoint, PostgreSQL reads one snapshot row in one SELECT,
+  and MongoDB reads both documents in one snapshot transaction. Optional companion
+  reconciliation finishes before this receipt is read. Intake catalog/outcome data
+  remains intact, but an older service meal payload cannot override the receipt.
+- Missing, incomplete, unversioned, or failed receipts become recoverable
+  STATE_SYNC_UNAVAILABLE failures; no separate-read fallback fabricates success.
+  The repository advertises this capability only when storage implements it.
+  MongoDB requires transaction support (replica set/sharded cluster); unsupported
+  transactions fail closed rather than returning a potentially torn response.
+- Both existing food editors pass their original entry to the shared cloud edit
+  helper. Changed/deleted originals are rejected before transport. Unrelated new
+  records remain in the candidate; no second editor store or meal endpoint exists.
+- The detailed editor retains grams, meal type, selected product, and input after
+  failed writes or a detected stale original. Its UK/PL/EN conflict message explains
+  reopening the current entry. A synchronous lock prevents double-save/delete;
+  controls stay disabled until settlement. Old-account commands and late closed/
+  unmounted-view notifications/search results are guarded. Delete failures are now
+  visible even when the editor is closed. Drafts remain component state, not
+  browser-persisted private data.
+- Added 41 tests: every mutation response, service/repository failure contracts,
+  isolated SQLite restore and independent-connection reads, PostgreSQL/Mongo driver
+  contracts, stale original fields, draft retention, deliberate retry, duplicate
+  clicks, owner-epoch changes, dismissed responses, and visible control states.
+  Strengthened the existing canonical-meal audit without removing any check.
+- Local checks passed on 2026-12-12: lint 0/0, 2702 tests in 286 files, build,
+  contracts 180/180, architecture (840 modules, 3372 dependencies), dependency,
+  cycle, dead-code, SEO, and bundle audits. Initial assets remain 3 with 160 JS
+  chunks and 1112.67 KiB payload. Two existing Zod annotation warnings remain.
+- At this checkpoint, atomic/monotonic writes remained open; the next checkpoint
+  below addresses the existing write paths. Full-snapshot recovery consistency,
+  legacy outbox receipts, draft retention across navigation/remount/refresh,
+  scanner/photo lifecycle, and quick-editor pre-mutation account continuity remain.
+  This checkpoint does not certify native Mongo/PostgreSQL behavior, phone/PWA/
+  Telegram WebView layout/camera, live Telegram, production configuration, or CI.
+- Changes remain local and uncommitted. No production calls, commit, push, or
+  deployment. Frontend and backend must be released together after acceptance.
 
-- adding a common food takes 3 taps or less
-- search feels instant for local data and fast for remote data
-- users can correct wrong estimates without friction
+### Continuity Checkpoint: Atomic Versioned Meal Writes
 
-## Phase 2: Intelligence layer
+- SQLite now acquires BEGIN IMMEDIATE before meal-source reads and expected-version
+  validation. Whole-diary PUT reuses the existing meal transaction instead of its
+  duplicate write path. Shared full-snapshot/water/fridge writes also validate under
+  their write lock, so they cannot restore an obsolete meal snapshot by racing it.
+- PostgreSQL captures the source version even when no client header was supplied.
+  Both snapshot upserts use an atomic ON CONFLICT version predicate and RETURNING;
+  a zero-row result is STATE_CONFLICT, not successful persistence. Combined user/
+  profile saves roll the user change back when that snapshot predicate fails.
+  Snapshot reads now take content and metadata from the same row.
+- Mongo granular meal commands run their existing mutator only after capturing the
+  source version in upsertMealStateInternal. All existing snapshot writes compare
+  that version in the database, including an explicit null-version predicate for
+  first creation. Duplicate initial state creation is a conflict. Meal mutations
+  require a transaction and never replay outside one; the prior profile fallback
+  remains unchanged in scope and keeps its guarded write ordering.
+- All three adapters generate a strictly newer snapshot version from the stored
+  version and server clock. Shared profile/water/fridge/snapshot writes and companion
+  reconciliation use this rule too; equal milliseconds or clock rollback cannot
+  silently restore the old version. Reward amounts, rules and prices are unchanged.
+- Added 27 regression cases: real independent SQLite workers (two unversioned
+  commands survive; one of two same-version commands conflicts), rollback/unlocking,
+  same-millisecond/backward-clock writes, all seven meal storage commands, atomic
+  SQL refusal and profile rollback, Mongo transaction/no-fallback/initial-state
+  races, and progress metadata. Updated the existing source contract to require
+  the stricter null-version guard; no assertion or quality step was removed.
+- Prepared native QA coverage for two independent Mongo/Postgres connections,
+  conflicting meal commands, consistent receipts, explicit retry, and duplicate-ID
+  replay. Temporary draft/meal test users are not reused as community test users
+  after deletion. Existing dedicated-target and production-refusal guards remain.
+  This acceptance script was NOT run: no isolated native database was supplied.
+- Local checks passed on 2026-12-13: lint 0/0, 2729 tests in 286 files, build,
+  contracts 180/180, architecture (840 modules, 3375 dependencies), dependency,
+  cycle, dead-code, SEO, and bundle audits. Initial payload remains 1112.67 KiB,
+  3 assets and 160 JS chunks; the two existing Zod annotation warnings remain.
+- Limits: PostgreSQL/Mongo behavior is covered by driver contracts, not actual
+  native concurrency acceptance. Unversioned concurrent commands may be refused
+  with STATE_CONFLICT and need an explicit retry; no automatic replay queue was
+  added. Legacy transactionless Mongo profile compatibility is not an atomic
+  multi-document guarantee. At this checkpoint, full-snapshot recovery consistency
+  and outbox owner/receipt handling remained next; the checkpoint below addresses
+  those paths. Navigation drafts and scanner/photo continuity remain open.
+- No production calls, native DB run, external security/config certification,
+  phone/PWA/Telegram smoke, commit, push, deployment, or new CI run occurred.
 
-Goal: add real value beyond logging.
+### Continuity Checkpoint: Snapshot Recovery And Owner-Bound Sync Queue
 
-Deliver:
+- Public full-snapshot reads now use one consistent database view: SQLite savepoint,
+  Mongo snapshot transaction, and PostgreSQL repeatable-read read-only transaction.
+  User/profile/meal/state/companion reads share the same session or connection;
+  metadata is projected from the same state document/row as its contents. Acquisition
+  or read failures produce recoverable STATE_SYNC_UNAVAILABLE, not a mixed receipt.
+- Mongo full-snapshot recovery now requires transaction support (replica set or
+  sharded cluster), as meal receipts already do. There is deliberately no unsafe
+  transactionless read fallback. The existing profile-write compatibility path is
+  not broadened or claimed to be atomic. Native deployment acceptance remains open.
+- Snapshot HTTP reads and queued profile/food/water/fridge writes retain the
+  original owner epoch. Snapshot reads and scoped water/fridge writes also bind
+  expectedUserId for the server to check before reading or mutating state. Late
+  responses, 401 refresh and same-user relogin cannot apply an old session's result.
+  Reads, including uncached reads, reject versions below the accepted watermark.
+- The existing Redux queue no longer converts a failed granular food command into
+  whole-diary PUT. Queued entries/templates keep their own original IDs rather than
+  looking up the newest optimistic item later. Intermediate meal receipts wait for
+  the last queued food operation before hydration, preserving queued edit, clear
+  and template-application intent. One successful autosave cannot clear unrelated
+  failures or cache the whole unconfirmed UI state as a backend snapshot.
+- Manual retry keeps its existing four sequential profile/meal/water/fridge saves,
+  binds them to one owner/request/baseline, checks version progress between steps,
+  then requires a canonical full reread before cache, outbox clearing and success.
+  New edits, changed outbox, superseded requests, account transitions or incomplete
+  reads preserve recovery instead of claiming success. Automatic edits during a
+  manual retry stay pending rather than starting a competing write chain.
+- Both protected refresh and explicit discard/pull reject newer local changes and
+  superseded reads. Discard applies only to its unchanged starting state. A newer
+  edit without a queued successor leaves a recoverable error, not endless syncing.
+  Owner transitions reset only the existing memory-only aggregate outbox metadata;
+  no canonical food/profile data or browser-persisted private draft is deleted.
+- Canonical companion hydration now types its minimal required Redux state instead
+  of importing the assembled app store. The existing helper is reused; no second
+  hydrator, sync queue, persistent operation store or retry runtime was introduced.
+- Added 61 regression cases for consistent storage reads/failures, owner-bound HTTP,
+  stale/superseded reads, manual recovery, queue overlap and individual queued food
+  intent. Native QA now also compares full snapshots with canonical meal receipts;
+  the guarded QA script was NOT run because no isolated native DB was supplied.
+- Local checks passed on 2026-12-13: lint 0/0, 2790 tests in 287 files, build,
+  contracts 180/180, architecture (841 modules, 3393 dependencies), dependency,
+  cycle, dead-code, SEO and bundle audits. Initial payload: 1115.04 KiB, 3 assets,
+  160 JS chunks; the two existing Zod annotation warnings remain. No audit weakened.
+- Limits: the four manual saves are not one atomic multi-slice transaction; a
+  partial failure stays pending. The existing outbox is aggregate metadata, not a
+  durable command log. At this checkpoint, navigation/remount/refresh drafts,
+  scanner/photo lifecycle and quick-editor pre-mutation account continuity remained
+  open; the next checkpoint addresses capture and quick-editor session boundaries.
+  Real Mongo/Postgres,
+  authenticated browser/phone/PWA/WebView, live Telegram, production configuration
+  and external security acceptance were not certified by these local tests.
+- This is a joint frontend/backend batch, not a deployed release. No production
+  call, new dependency, commit, push, deployment or new CI run occurred. All earlier
+  personalization, women-health/partner, community and character goals are retained.
 
-- recommendation engine with concrete corrective actions
-- goal-aware meal suggestions
-- confidence-based photo logging pipeline
-- user-controlled correction flow after AI estimate
-- smarter product ranking based on history and intent
+### Continuity Checkpoint: Capture Lifecycle And Draft Session Boundaries
 
-Success criteria:
+- Photo preparation, recognition and catalog matching retain the original owner
+  epoch, including same-account relogin. Old compression/analysis/lookup responses
+  cannot populate the next session or start its food write. Replacing/removing the
+  photo or leaving the tool aborts the existing analysis HTTP request; this does
+  not claim to undo work already accepted by the server/provider.
+- The existing photo HTTP adapter accepts the existing optional cancellable owner
+  scope and creates one for callers without it. It binds expectedUserId for the
+  existing state controller to check before body/profile/meal access. Late replies
+  and 401 refresh cannot return or replay another session's analysis. Language,
+  review/correction, provider order and canonical confirmed-entry contracts remain.
+- Scanner lookup and package-file reads check owner, mounted view and current
+  request. Changed codes, hidden/closed views, replacement files and account changes
+  invalidate older work. Manual and auto-intake share a synchronous write lock;
+  duplicate clicks/decoded frames cannot start overlapping intake requests. Success
+  still requires the existing backend outcome, not a local product candidate.
+- Camera permission is acquired explicitly, then the stream is passed to the
+  existing ZXing decodeFromStream engine. Stop, visibilitychange, pagehide and view
+  cleanup release tracks; permission arriving after cancellation is released before
+  decoder startup. Pending startup cannot overlap another start in the same view.
+  Resuming visibility does not reopen the camera without an explicit user action.
+- No-result timing starts after permission/decoder readiness, not during the
+  permission prompt. Removed the delayed torch-probe callback; a stopped/replaced
+  track cannot apply a late torch result. Stable preview sizing and language/theme
+  styling remain unchanged. Canonical meal updates do not restart the decoder.
+- The quick diary editor binds open/edit/delete/repeat/share actions to its owner
+  epoch. A late save/delete cannot close a newer editor. Its original-entry stale
+  guard and failed-save quantity/retry retention remain intact. Manual scanner
+  fields also retain grams/nutrition when their existing form is hidden/reopened.
+- Added 48 cases: 31 scanner interactions, photo owner/cancellation, photo HTTP
+  transport and controller refusal, and quick-editor view/owner/retry continuity.
+  Strengthened the existing language and mobile-scanner contract checks; no audit
+  assertion or quality step was removed or relaxed.
+- Local checks passed on 2026-12-13: 2838 tests in 289 files, lint 0/0, build,
+  contracts 180/180, architecture (843 modules, 3418 dependencies), dependency,
+  cycle, dead-code, SEO and bundle audits. Initial assets remain 3 with 160 JS
+  chunks and 1115.11 KiB payload. Two existing Zod annotation warnings remain.
+- Limits: camera behavior is simulated in jsdom, not certified on a real phone,
+  PWA or Telegram WebView. Navigation/remount/refresh/relogin draft restoration is
+  still OPEN: there is no canonical food-draft persistence contract yet. This batch
+  adds no localStorage private-data store, parallel draft system, automatic food
+  refresh, AI runtime or dependency. Writes already sent are not canceled/undone.
+- No production/provider request, native Mongo/Postgres run, authenticated browser
+  acceptance, external security/config audit, live Telegram, commit, push, deploy
+  or new CI run occurred. Frontend and backend owner guards should ship together;
+  earlier product goals and release/advertising restrictions remain in force.
 
-- recommendations explain what to do next, not just what is wrong
-- photo logging never hides uncertainty
-- users can approve or correct AI output in seconds
+### Continuity Checkpoint: Shared Profile Recovery Preserves Pending Food
 
-## Phase 3: Habits and ecosystem
+- Inspection before adding durable food drafts found another existing loss path:
+  profile-only, combined profile/user and water successes cleared the entire
+  aggregate outbox. Their existing confirmation paths now share markCloudSliceSynced
+  in the existing conflict-recovery module. A confirmed slice keeps unrelated
+  pending changes and error status instead of claiming the entire account is synced.
+- Legacy conflict recovery no longer fetches/applies a whole snapshot and clears
+  the outbox itself. It calls the existing protected pullLatestCloudSnapshot engine,
+  retaining owner/epoch, unchanged-source, version and superseded-read guards.
+  Required profile/water/fridge records must be present; missing records cannot
+  silently hydrate defaults. The existing reader now also validates fridge records
+  and refuses a competing read during the existing manual retry chain.
+- Profile conflict rebase still replays the original typed edit on fresh confirmed
+  profile state when safe. Pending food or edits arriving during recovery refuse
+  that automatic read/replay; they require existing explicit sync recovery. No
+  second fallback engine, polling loop, replay queue or storage layer was added.
+- Existing profile helpers retain a default owner epoch even without an explicit
+  caller scope. The shared UI hook also binds ordinary action/profile/combined
+  saves to its originating session, checks scope before work and application, and
+  cannot publish an old session's late error to another account. Water/fridge
+  helper completions retain their original scope too. Public call shapes remain
+  compatible; the profile-action helper only gains an optional scope argument.
+- Both existing profile HTTP write paths require a profile object, valid returned
+  version and matching draft owner before either cache is touched. Combined saves
+  also require the expected user. Default requests bind expectedUserId; older or
+  foreign-session receipts and cross-account 401 replay fail closed. Only the
+  server-returned profile enters the cache, never the submitted candidate.
+- Added 89 tests: 45 real-store shared recovery/outbox cases, 27 profile HTTP cases,
+  and 17 shared profile-hook interactions. Existing conflict tests now exercise
+  actual authenticated Redux recovery instead of a dispatch-only spy. Onboarding
+  fixtures supply real remote-cloud mode/versioned snapshots; all prior assertions
+  about completed onboarding and preserved women-health answers remain covered.
+  The quick-weight contract now requires protected owner-bound rebase and retained
+  pending work; no quality step or contract assertion was removed or relaxed.
+- Local checks passed on 2026-12-13: 2927 tests in 292 files, lint 0/0, build,
+  contracts 180/180, architecture (846 modules, 3467 dependencies), dependency,
+  cycle, dead-code, SEO and bundle audits. Initial payload: 1116.16 KiB, 3 assets,
+  160 JS chunks. The two existing Zod annotation warnings remain.
+- Durable food drafts remain OPEN. This checkpoint fixes a shared prerequisite,
+  not draft persistence or route/refresh restoration. No new cloud draft schema,
+  private browser store, photo upload store, DB table, provider or dependency was
+  introduced. The owner was asked separately whether photo-draft restore needs the
+  actual image or only reviewed ingredients/grams; no image-retention policy is
+  assumed approved. Atomic save/clear, stable intake IDs and explicit discard must
+  be addressed when the canonical food-draft contract is implemented.
+- No production/API-provider call, native Mongo/Postgres run, authenticated browser
+  or real-device/PWA/WebView acceptance, live Telegram, external security/config
+  certification, commit, push, deployment or new CI run occurred. Earlier food,
+  personalization, women-health/partner, community and character goals are retained.
 
-Goal: make the app part of daily life, not a standalone tracker.
+### Next Contract: Meal Entry Drafts D1
 
-Deliver:
+- Inspection is complete; implementation is not started. The proposed scope and
+  acceptance gates are in `docs/MEAL_ENTRY_DRAFTS_PLAN_2026-12-13.md`, awaiting owner
+  approval before new API/storage contracts are introduced.
+- D1 saves/restores an explicit confirmed draft of an existing entry and finishes
+  edit plus draft removal atomically inside the existing canonical meal writer.
+  It does not claim automatic persistence of unsent inputs or photo/scanner/new-
+  intake continuity. No raw image retention policy is introduced.
+- The plan preserves ordinary writers, owner/revision guards, intake/AI/reward
+  separation, all three adapters and the unchanged quality gate. Earlier goals,
+  uncommitted changes and pending native/device acceptance remain intact.
 
-- reminders and habit controls
-- workout/activity logging
-- Apple Health / Google Fit / wearable integrations
-- data import/export tools
-- optional community / challenge layer if the product direction still supports it
+## Retained Product Depth And Ecosystem Backlog
 
-Success criteria:
+The earlier roadmap also retains the following targets. Recheck current coverage
+before scheduling gaps; this list is not a claim that existing features are absent
+or a reason to expand scope before core journeys are reliable.
 
-- reminders feel helpful, not spammy
-- activity data can inform calorie adaptation
-- ecosystem features do not slow the core logging UX
+- Goal-based adaptive calories, target-weight/body progress, activity-informed
+  adjustments, and understandable trend explanations for loss/maintenance/gain.
+- Fast typo-tolerant search, synonyms, restaurant/home-dish coverage, favorites,
+  repeat meals, editable entries, and recipes/goal-based plans with import.
+- Barcode coverage and source confidence, fast retry, and safe caching of recent
+  confirmed product data; cached reads must not imply a confirmed cloud save.
+- Daily/weekly/monthly calorie, macro, and micronutrient reporting, allergen and
+  ingredient restrictions, editable estimates, and concrete goal-aware next steps.
+  Do not present intake gaps or photo guesses as diagnosed deficiencies.
+- Contextual habit support and proactive coaching with user-controlled timing,
+  preferences, and workload; optional community/challenges must help core use.
+- Workout/activity logging, Apple Health / Google Fit / wearable integrations,
+  and data import/export remain longer-term targets, not promised integrations.
+- Account deletion/export, secure image handling, cross-device restore/conflicts,
+  API/service boundaries, and measured background-job/caching/rate-limit needs.
+- Observability for cloud failures, search latency, scan success, and recommendation
+  quality, with no unnecessary sensitive-data collection or duplicate services.
+- Frequent actions should take 1-2 taps and common food entry at most 3 where
+  practical. Avoid blocking routine forms; show progress, uncertainty, and recovery.
 
-## Architecture target
+## Stage 2: Characters And Studio
 
-The long-term target should be:
+1. Consolidate supported kinds through one canonical shared contract consumed by
+   types, validators, onboarding, and server catalog; add a consistency guard.
+   Inspect existing contracts before adding a generator or registry.
+2. Define category, one-line personality in UK/PL/EN, glow color, asset, and
+   availability: free, coins, premium, achievement. Keep character and skin
+   distinct, migrating existing selections and purchases without loss.
+3. Inventory the 53-character asset pack, map images by canonical ID, prepare
+   full-body framing and greeting/thinking/happy/water/sleep states, and retain
+   a lightweight working avatar fallback. Generate missing assets only as needed.
+4. Expand the catalog; balance prices against real server-controlled coin income.
+   Add translated achievements/rewards, never client-authoritative grants.
+5. Complete categories, search, ownership/access filters, sorting, stable preview,
+   and mobile/desktop full-body tiles without nested-scroll or layout jumps.
+6. Reuse the same assistant identity/render contract across shop, chat, Home,
+   onboarding, landing, and the supported Telegram surface. Do not promise web
+   animation capabilities inside Telegram without platform support.
+7. Connect personality to safe, user-appropriate tone and optional humor.
+   Preserve goals, memory, support style, tools, and reminder truth across skins.
+8. Present the collection during onboarding with honest locks and availability.
+9. Implement voice/greetings/animations/themes through working paths, or remove
+   unsupported promises and controls.
 
-- modular frontend
-- API-first backend
-- product-service abstraction layer
-- image-processing pipeline
-- recommendation service
-- background jobs for sync, reminders, and analytics
-- observability for search latency, scan success rate, and recommendation accuracy
+Acceptance: selected character/skin survives refresh/relogin, appears on the
+relevant surfaces, and has consistent accessible phone/desktop previews.
 
-## UX rules that should never be broken
+### Stage 2.1 Local Checkpoint: Shared Kind Contract
 
-- key actions in 1 to 2 taps whenever possible
-- food add flow under 3 interactions for common cases
-- every AI guess must be editable
-- graphs must stay simple and fast
-- no blocking forms for routine logging
-- every slow/uncertain action must surface progress or confidence
+- `contracts/assistantCompanionKinds.json` is the canonical kind registry: 40
+  catalog kinds and the legacy-only dog kind. Runtime allowlists and TypeScript
+  unions derive from its keys, without a generator or second handwritten union.
+- Profile/catalog types, frontend profile normalization, both onboarding readers,
+  SQLite normalization, server catalog validation, and companion API receipt
+  validation consume this contract. The old compatibility reader no longer drops
+  the 11 supported kinds missing from its private list.
+- Catalog kinds are not ownership grants. Startup rejects unknown/legacy kinds
+  in new catalog offers; response validation rejects arbitrary identifier strings
+  instead of accepting any value matching a naming regex. Legacy reads remain valid.
+- Guard tests compare frontend/server catalogs against the registry, reject
+  prototype-like/unknown values, cover every kind in profile/onboarding/API reads,
+  and restore every existing kind through a real isolated SQLite restart without
+  changing the saved balance. Existing renderer tables stay exhaustively typed.
+- Fixed runtime Docker packaging: copy `contracts` alongside `server`. The server
+  already depended on shared onboarding code, so omitting the directory could break
+  container startup. Tests check the final COPY stage and run shared modules from
+  an isolated folder without frontend source or development dependencies.
+- Checks passed: lint 0/0, 2574 tests in 283 files, build, contracts 180/180,
+  architecture (837 modules, 3331 dependencies), dependency, cycle, dead-code, SEO,
+  and bundle audits. Initial payload: 1111.87 KiB, 3 initial assets, 160 JS chunks.
+  The two pre-existing Zod build annotation warnings remain.
+- Docker CLI was unavailable: no image build/container boot was certified. No
+  native MongoDB/Postgres acceptance, production API, new CI run, deploy, browser,
+  real-device/camera, or live Telegram delivery check was performed for this batch.
+  The Stage 1 visual acceptance and earlier continuity workstream remain open.
+- No changes to prices, rewards, entitlements, AI providers, or visual design in
+  this batch. Character/skin metadata, assets, personalities, and studio expansion
+  remain later Stage 2 work; do not mark the whole stage complete.
+- The reported 53-character pack was not present among raster assets in `src` or
+  `public`; its location was requested from the owner for the asset-integration batch.
+  Changes remain local and uncommitted; keep private attachments out of commits.
 
-## Immediate next build order
+## Stage 3: Commercial And Public Experience
 
-1. Observability and cloud hardening
-2. Production photo recognition pipeline
-3. Stronger product intelligence and restaurant/home-dish coverage
-4. Richer reminders, nudges, and proactive coaching
-5. Google Fit / Apple Health integrations
+1. Add truthful free/premium pricing in UAH after approval of prices and exact
+   entitlement scope. No placeholder purchase promises.
+2. Add 8-12 useful FAQ entries, contacts, support/social links, and footer.
+3. Prepare privacy, terms, public offer, and refund pages for qualified legal
+   review using the owner's actual business details.
+4. Implement registration consent and applicable cookie/measurement controls,
+   plus clear wellness/medical limitations. Do not default-enable tracking.
+5. Verify crawlable public content, social previews, prerender needs, skip link,
+   and light/dark contrast without regressing current startup performance.
 
-## Definition of done for the "best possible" target
+Acceptance: users understand the offer, price, support, and data/payment
+conditions. Implementation cannot invent legal or business decisions.
 
-- users save meaningful time every day
-- the app helps users reach goals, not just record data
-- accuracy is transparent and editable
-- the product is fast on mobile and desktop
-- the system is secure, synced, and extensible
+## Stage 4: Security And Privacy
+
+1. Implement the owner-approved age policy, 16+ or 18+, consistently.
+2. Audit/remove the 10-character password ceiling; align client/server validation,
+   copy, existing-account compatibility, and tests.
+3. Audit first-registration owner bootstrap; replace unsafe automatic OWNER
+   assignment without locking out the legitimate existing owner.
+4. Enforce real admin 2FA with recovery and failed-auth behavior, rather than
+   treating a twoFactorRequired flag as completed protection.
+5. Verify health-backup encryption and restore, explicit marketing consent,
+   minimal family data, and honest unknown profile values instead of fake defaults.
+6. Carry forward and validate the P0 findings referenced by the owner's
+   2026-12-09 audit; never silently mark unverified findings closed.
+
+Acceptance: auth and sensitive-data flows are verified, not merely configured.
+Confirmed P0 findings are handled before lower-priority polish.
+
+## Stage 5: Payments And Premium
+
+1. Integrate the owner-selected payment provider through the existing backend.
+2. Verify checkout, signed webhooks, idempotency, and server-side entitlements.
+   Apply agreed premium access without corrupting coin-based ownership.
+3. Remove or clearly mark existing $7.99/$14.99 offers while payment is not live.
+4. Implement coin sales only if chosen by the owner; otherwise keep earned coins.
+5. Support failed/pending payments, cancellation, renewal/expiry, and refunds with
+   correct access revocation and no loss of separately owned items.
+
+Acceptance: test payments and lifecycle events produce the right access exactly
+once; UI reflects backend entitlement truth and working cancellation.
+
+## Stage 6: Analytics And Advertising
+
+1. Choose Meta Pixel/CAPI or GTM/GA4, preserve UTM attribution, verify domain setup,
+   and confirm existing PostHog delivery without leaking health/personal fields.
+2. Measure landing -> registration -> onboarding -> purchase with consent-aware,
+   minimal payloads. Validate network requests, not only installed snippets.
+3. Change CSP only for verified necessary destinations after analysis; no blind
+   CSP/CORS loosening or HSTS preload shortcut.
+4. Shorten the funnel and remove claims unsupported by actual functionality.
+5. Start a small-budget campaign only after channel/budget approval and the
+   advertising acceptance conditions pass.
+
+Advertising GO requires verified core journeys, a truthful offer, approved legal
+and age decisions, working payment/cancellation where sold, consent-aware funnel
+measurement, and no open confirmed release-blocking safety/privacy defects.
+
+## Stage 7: Continuous Quality And Live Acceptance
+
+- Preserve current performance; use bundle/mobile measurements to justify changes,
+  not aggressive rewrites for a cosmetic Lighthouse score.
+- Keep dead-code/library cleanup scoped. Validate Madge server coverage without
+  weakening the existing dependency-cruiser cycle gate.
+- Make the PWA/Capacitor product decision explicitly, preserving recovery paths.
+- Verify landing promises against authenticated behavior, login/cloud restore,
+  and the dedicated test-account journey. Keep credentials out of tracked files.
+- Run the requested IA-CARS authenticated audit as a separate evidence-based pass.
+- Use local lint/tests/build and relevant audits per batch, green CI after push,
+  and live smoke after deploy. Report unperformed external security/config/device
+  checks separately; local success is not a production verdict.
+
+## Owner Decisions Still Required
+
+1. UAH prices, exact free/premium entitlements, and payment provider
+   (LiqPay, Fondy, or WayForPay).
+2. Age policy: 16+ or 18+.
+3. Legal/accounting review and actual FOP/TOV business details.
+4. First advertising channel and approved test budget.
+5. Whether coins can be purchased or only earned.
+6. Whether narrowly scoped one-time legacy browser-key cleanup is authorized.
+7. Whether PWA/Capacitor remains part of the supported product scope.
+
+Unresolved decisions are not permission to charge money, change access, delete
+user data, enable marketing sync/pixels, or publish unreviewed legal claims.
+
+## Delivery Rules
+
+- Stage 1 starts first; Stage 2 can proceed while owner decisions are prepared.
+  Keep the continuity workstream active. Stages 3-5 delivery depends on relevant
+  decisions; Stage 6 must pass before advertising; Stage 7 runs throughout.
+- Work locally in substantial, independently verified logical batches. Do not
+  commit/push each small fix or combine unrelated stages just to publish.
+- Announce meaningful checkpoints. Commit/push/deploy only after the owner's
+  explicit command; commit messages must be exactly `smart-nutrition`.
+- Keep secrets, private attachments, and local Codex runtime artifacts out of commits.

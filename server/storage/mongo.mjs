@@ -1,5 +1,7 @@
 import { MongoClient } from "mongodb";
 import { normalizeOnboardingDraft } from "../../contracts/onboardingDraft.mjs";
+import { normalizeMealDraftState } from "../../contracts/mealEntryDraft.mjs";
+import { applyMealEntryCommand, preserveMealDraftState } from "../lib/mealEntryDrafts.mjs";
 import { createMongoCommunityRepository } from "./communityMongo.mjs";
 import { createMongoSupportRepository } from "./supportMongo.mjs";
 import { createMongoAssistantMemoryStorage } from "./assistantMemoryMongo.mjs";
@@ -475,7 +477,7 @@ const normalizeProductCollection = (value, prefix) =>
     ? value.map((item, index) => normalizeProduct(item, `${prefix}-${index}`))
     : [];
 
-const normalizeMealState = (value) => {
+const normalizeMealState = (value, ownerUserId) => {
   const fallback = createInitialMealState();
   const record = isRecord(value) ? value : {};
   const items = normalizeMealEntries(record.items);
@@ -489,6 +491,7 @@ const normalizeMealState = (value) => {
     savedProducts: normalizeProductCollection(record.savedProducts, "saved"),
     recentProducts: normalizeProductCollection(record.recentProducts, "recent"),
     personalBarcodeProducts: normalizeProductCollection(record.personalBarcodeProducts, "barcode"),
+    ...normalizeMealDraftState(record, ownerUserId),
   };
 };
 
@@ -539,7 +542,7 @@ const normalizeCommunityState = (value) => ({
 
 const normalizeSnapshotForUser = (snapshot, user) => ({
   profile: normalizeProfileState(snapshot?.profile, user),
-  meal: normalizeMealState(snapshot?.meal),
+  meal: normalizeMealState(snapshot?.meal, user.id),
   water: normalizeWaterState(snapshot?.water),
   fridge: normalizeFridgeState(snapshot?.fridge),
   community: normalizeCommunityState(snapshot?.community),
@@ -708,7 +711,10 @@ export const createMongoStorage = async (config) => {
         profile: normalizeProfileState(profileDoc?.state, user), meal: normalizeMealState(mealDoc?.state),
         water: normalizeWaterState(stateDoc?.water), companion: stateDoc?.companion ?? null,
       }, sessions: await collections.sessions.find({ userId }, { session, projection: { createdAt: 1 } }).toArray() };
-    }, onChanged: (userId, now, session) => collections.states.updateOne({ userId }, { $set: { updatedAt: now } }, { session }) });
+    }, onChanged: async (userId, _now, session) => {
+      const stateDoc = await collections.states.findOne({ userId }, { session });
+      await collections.states.updateOne({ userId }, { $set: { updatedAt: nextSnapshotVersion(stateDoc?.updatedAt) } }, { session });
+    } });
 
     const userRoleBackfillOps = (await collections.users.find({}).toArray())
       .map((doc) => {
@@ -856,32 +862,25 @@ export const createMongoStorage = async (config) => {
     };
   };
 
-  const getResolvedUser = async (userId) =>
-    mapUserDoc(await collections.users.findOne({ id: userId }));
+  const getResolvedUser = async (userId, session = undefined) =>
+    mapUserDoc(await collections.users.findOne({ id: userId }, session ? { session } : undefined));
 
-  const getSnapshotMeta = async (userId) => {
-    const stateDoc = await collections.states.findOne({ userId });
-
-    return {
-      updatedAt: stateDoc?.updatedAt ?? null,
-      profileUpdatedAt: stateDoc?.profileUpdatedAt ?? stateDoc?.updatedAt ?? null,
-      mealUpdatedAt: stateDoc?.mealUpdatedAt ?? stateDoc?.updatedAt ?? null,
-      waterUpdatedAt: stateDoc?.waterUpdatedAt ?? stateDoc?.updatedAt ?? null,
-      backupEnabled: stateDoc?.backupEnabled !== false,
-      lastWriterDeviceId: stateDoc?.lastWriterDeviceId ?? null,
-    };
-  };
+  const snapshotMetaFromDoc = (stateDoc) => ({
+    updatedAt: stateDoc?.updatedAt ?? null,
+    profileUpdatedAt: stateDoc?.profileUpdatedAt ?? stateDoc?.updatedAt ?? null,
+    mealUpdatedAt: stateDoc?.mealUpdatedAt ?? stateDoc?.updatedAt ?? null,
+    waterUpdatedAt: stateDoc?.waterUpdatedAt ?? stateDoc?.updatedAt ?? null,
+    backupEnabled: stateDoc?.backupEnabled !== false,
+    lastWriterDeviceId: stateDoc?.lastWriterDeviceId ?? null,
+  });
+  const getSnapshotMeta = async (userId, session = undefined) =>
+    snapshotMetaFromDoc(await collections.states.findOne({ userId }, session ? { session } : undefined));
 
   const assertNoStateConflict = async (userId, syncContext = undefined) => {
     const normalizedSyncContext = normalizeSyncContext(syncContext);
-
-    if (!normalizedSyncContext.baseVersion) {
-      return normalizedSyncContext;
-    }
-
     const meta = await getSnapshotMeta(userId);
 
-    if (meta.updatedAt && meta.updatedAt !== normalizedSyncContext.baseVersion) {
+    if (normalizedSyncContext.baseVersion && meta.updatedAt !== normalizedSyncContext.baseVersion) {
       throw new StateApiError(
         "STATE_CONFLICT",
         "Cloud data changed on another device. Pull the latest cloud state before retrying.",
@@ -889,27 +888,39 @@ export const createMongoStorage = async (config) => {
       );
     }
 
-    return normalizedSyncContext;
+    return { ...normalizedSyncContext, baseVersion: meta.updatedAt ?? null };
   };
 
-  const buildSnapshot = async (userId, user = null) => {
-    const resolvedUser = user ?? (await getResolvedUser(userId));
+  const nextSnapshotVersion = (baseVersion) => {
+    const previous = Date.parse(baseVersion ?? "");
+    return new Date(Math.max(Date.now(), (Number.isFinite(previous) ? previous : 0) + 1)).toISOString();
+  };
+
+  const buildSnapshot = async (userId, user = null, session = undefined) => {
+    const resolvedUser = user ?? (await getResolvedUser(userId, session));
 
     if (!resolvedUser) {
       return null;
     }
 
-    const [profileDoc, mealDoc, stateDoc, meta] = await Promise.all([
-      collections.profiles.findOne({ userId }),
-      collections.meals.findOne({ userId }),
-      collections.states.findOne({ userId }),
-      getSnapshotMeta(userId),
-    ]);
-    const progress = await companionProgress.find(userId);
+    let profileDoc, mealDoc, stateDoc;
+    if (session) {
+      profileDoc = await collections.profiles.findOne({ userId }, { session });
+      mealDoc = await collections.meals.findOne({ userId }, { session });
+      stateDoc = await collections.states.findOne({ userId }, { session });
+    } else {
+      [profileDoc, mealDoc, stateDoc] = await Promise.all([
+        collections.profiles.findOne({ userId }),
+        collections.meals.findOne({ userId }),
+        collections.states.findOne({ userId }),
+      ]);
+    }
+    const meta = snapshotMetaFromDoc(stateDoc);
+    const progress = await companionProgress.find(userId, session);
 
     return {
       profile: projectCompanionAppearance(normalizeProfileState(profileDoc?.state, resolvedUser), progress),
-      meal: normalizeMealState(mealDoc?.state),
+      meal: normalizeMealState(mealDoc?.state, userId),
       water: normalizeWaterState(stateDoc?.water),
       fridge: normalizeFridgeState(stateDoc?.fridge),
       community: normalizeCommunityState(stateDoc?.community),
@@ -923,6 +934,17 @@ export const createMongoStorage = async (config) => {
     };
   };
 
+  const readSnapshotTransaction = async (read) => {
+    let session;
+    try {
+      session = client.startSession();
+      return await session.withTransaction(() => read(session), { readConcern: { level: "snapshot" } });
+    } catch (error) {
+      if (error instanceof StateApiError) throw error;
+      throw new StateApiError("STATE_SYNC_UNAVAILABLE", "Cloud data could not be read consistently. Try again.");
+    } finally { await session?.endSession(); }
+  };
+
   const writeSnapshot = async (
     userId,
     snapshot,
@@ -933,6 +955,7 @@ export const createMongoStorage = async (config) => {
       waterUpdatedAt = undefined,
       deviceId = undefined,
       baseVersion = null,
+      requireTransaction = false,
     } = {}
   ) => {
     const now = updatedAt ?? new Date().toISOString();
@@ -950,7 +973,7 @@ export const createMongoStorage = async (config) => {
         );
 
         const stateUpdate = await collections.states.updateOne(
-          baseVersion ? { userId, updatedAt: baseVersion } : { userId },
+          baseVersion ? { userId, updatedAt: baseVersion } : { userId, updatedAt: null },
           {
             $set: stripUndefined({
               userId,
@@ -978,7 +1001,7 @@ export const createMongoStorage = async (config) => {
     };
     const writeSnapshotDocumentsWithoutTransaction = async () => {
       const stateUpdate = await collections.states.updateOne(
-        baseVersion ? { userId, updatedAt: baseVersion } : { userId },
+        baseVersion ? { userId, updatedAt: baseVersion } : { userId, updatedAt: null },
         {
           $set: stripUndefined({
             userId,
@@ -1019,7 +1042,10 @@ export const createMongoStorage = async (config) => {
     try {
       await writeSnapshotDocuments(session);
     } catch (error) {
-      if (!isMongoTransactionUnsupportedError(error)) {
+      if (error?.code === 11000) {
+        throw new StateApiError("STATE_CONFLICT", "Cloud state was created by another request.");
+      }
+      if (requireTransaction || !isMongoTransactionUnsupportedError(error)) {
         throw error;
       }
 
@@ -1121,12 +1147,19 @@ export const createMongoStorage = async (config) => {
     userId,
     resolvedUser,
     mealState,
-    syncContext = undefined
+    syncContext = undefined,
+    { command, draftOnly = false } = {}
   ) => {
+    if (command) {
+      const currentMeal = await readSnapshotTransaction(async (session) => normalizeMealState((await collections.meals.findOne({ userId }, { session }))?.state, userId));
+      if (applyMealEntryCommand(currentMeal, command, userId, new Date().toISOString()) === currentMeal) return currentMeal;
+    }
     const normalizedSyncContext = await assertNoStateConflict(userId, syncContext);
-    const normalizedMeal = normalizeMealState(mealState);
-    const updatedAt = new Date().toISOString();
+    const updatedAt = nextSnapshotVersion(normalizedSyncContext.baseVersion);
     const currentSnapshot = await buildSnapshot(userId, resolvedUser);
+    const candidate = command ? applyMealEntryCommand(currentSnapshot.meal, command, userId, updatedAt)
+      : typeof mealState === "function" ? mealState(currentSnapshot.meal) : preserveMealDraftState(mealState, currentSnapshot.meal, userId);
+    const normalizedMeal = normalizeMealState(candidate, userId);
     const nextSnapshot = {
       ...currentSnapshot,
       meal: normalizedMeal,
@@ -1134,9 +1167,10 @@ export const createMongoStorage = async (config) => {
 
     await writeSnapshot(userId, nextSnapshot, {
       updatedAt,
-      mealUpdatedAt: updatedAt,
+      mealUpdatedAt: draftOnly ? currentSnapshot.mealUpdatedAt : updatedAt,
       deviceId: normalizedSyncContext.deviceId,
       baseVersion: normalizedSyncContext.baseVersion,
+      requireTransaction: true,
     });
     writeBackupSnapshot(userId, nextSnapshot, "meal-state", updatedAt);
     return normalizedMeal;
@@ -1286,7 +1320,7 @@ export const createMongoStorage = async (config) => {
           }
         : {};
       const normalizedProfile = normalizeProfileState(profileState, nextUser);
-      const updatedAt = new Date().toISOString();
+      const updatedAt = nextSnapshotVersion(normalizedSyncContext.baseVersion);
       const currentSnapshot = await buildSnapshot(userId, nextUser);
       const nextSnapshot = {
         ...currentSnapshot,
@@ -1309,7 +1343,7 @@ export const createMongoStorage = async (config) => {
           const stateUpdate = await collections.states.updateOne(
             normalizedSyncContext.baseVersion
               ? { userId, updatedAt: normalizedSyncContext.baseVersion }
-              : { userId },
+              : { userId, updatedAt: null },
             {
               $set: stripUndefined({
                 userId,
@@ -1345,7 +1379,7 @@ export const createMongoStorage = async (config) => {
         const stateUpdate = await collections.states.updateOne(
           normalizedSyncContext.baseVersion
             ? { userId, updatedAt: normalizedSyncContext.baseVersion }
-            : { userId },
+            : { userId, updatedAt: null },
           {
             $set: stripUndefined({
               userId,
@@ -1830,7 +1864,8 @@ export const createMongoStorage = async (config) => {
       return getResolvedUser(userId);
     },
 
-    getSnapshotByUserId: (userId, user = null) => buildSnapshot(userId, user),
+    getSnapshotByUserId: (userId, user = null) =>
+      readSnapshotTransaction((session) => buildSnapshot(userId, user, session)),
 
     getSnapshotMetaByUserId: (userId) => getSnapshotMeta(userId),
 
@@ -1841,11 +1876,13 @@ export const createMongoStorage = async (config) => {
         return null;
       }
 
-      const updatedAt = snapshot?.updatedAt ?? new Date().toISOString();
       const normalizedSyncContext = await assertNoStateConflict(userId, syncContext);
+      const updatedAt = nextSnapshotVersion(normalizedSyncContext.baseVersion);
       const normalizedSnapshot = normalizeSnapshotForUser(snapshot, resolvedUser);
 
-      normalizedSnapshot.community = (await buildSnapshot(userId, resolvedUser)).community;
+      const currentSnapshot = await buildSnapshot(userId, resolvedUser);
+      normalizedSnapshot.community = currentSnapshot.community;
+      normalizedSnapshot.meal = preserveMealDraftState(normalizedSnapshot.meal, currentSnapshot.meal, userId);
 
       await writeSnapshot(userId, normalizedSnapshot, {
         updatedAt,
@@ -1881,7 +1918,7 @@ export const createMongoStorage = async (config) => {
 
       const normalizedSyncContext = await assertNoStateConflict(userId, syncContext);
       const normalizedProfile = normalizeProfileState(profileState, resolvedUser);
-      const updatedAt = new Date().toISOString();
+      const updatedAt = nextSnapshotVersion(normalizedSyncContext.baseVersion);
       const currentSnapshot = await buildSnapshot(userId, resolvedUser);
       const nextSnapshot = {
         ...currentSnapshot,
@@ -1899,7 +1936,13 @@ export const createMongoStorage = async (config) => {
     },
 
     getMealStateByUserId: async (userId) =>
-      normalizeMealState((await collections.meals.findOne({ userId }))?.state),
+      normalizeMealState((await collections.meals.findOne({ userId }))?.state, userId),
+
+    getMealStateReceiptByUserId: (userId) => readSnapshotTransaction(async (session) => {
+      const mealDoc = await collections.meals.findOne({ userId }, { session });
+      const meta = await getSnapshotMeta(userId, session);
+      return { meal: normalizeMealState(mealDoc?.state, userId), meta };
+    }),
 
     upsertMealState: async (userId, mealState, syncContext = undefined) => {
       const resolvedUser = await getResolvedUser(userId);
@@ -1909,6 +1952,11 @@ export const createMongoStorage = async (config) => {
       }
 
       return upsertMealStateInternal(userId, resolvedUser, mealState, syncContext);
+    },
+
+    mutateMealEntry: async (userId, command, syncContext) => {
+      const user = await getResolvedUser(userId);
+      return user ? upsertMealStateInternal(userId, user, null, syncContext, { command, draftOnly: command.operation !== "apply" }) : null;
     },
 
     getWaterStateByUserId: async (userId) =>
@@ -1923,7 +1971,7 @@ export const createMongoStorage = async (config) => {
 
       const normalizedSyncContext = await assertNoStateConflict(userId, syncContext);
       const normalizedWater = normalizeWaterState(waterState);
-      const updatedAt = new Date().toISOString();
+      const updatedAt = nextSnapshotVersion(normalizedSyncContext.baseVersion);
       const currentSnapshot = await buildSnapshot(userId, resolvedUser);
       const nextSnapshot = {
         ...currentSnapshot,
@@ -1952,7 +2000,7 @@ export const createMongoStorage = async (config) => {
 
       const normalizedSyncContext = await assertNoStateConflict(userId, syncContext);
       const normalizedFridge = normalizeFridgeState(fridgeState);
-      const updatedAt = new Date().toISOString();
+      const updatedAt = nextSnapshotVersion(normalizedSyncContext.baseVersion);
       const currentSnapshot = await buildSnapshot(userId, resolvedUser);
       const nextSnapshot = {
         ...currentSnapshot,
@@ -1989,40 +2037,39 @@ export const createMongoStorage = async (config) => {
         return null;
       }
 
-      const currentMealState = normalizeMealState(
-        (await collections.meals.findOne({ userId }))?.state
-      );
-      const normalizedEntries = normalizeMealEntries(entries);
-      const existingEntryIds = new Set(currentMealState.items.map((item) => item.id));
-      const entriesToAdd = normalizedEntries.filter(
-        (entry) => !existingEntryIds.has(entry.id)
-      );
-      const nextMealState = {
-        ...currentMealState,
-        items: [...entriesToAdd, ...currentMealState.items],
-      };
+      return upsertMealStateInternal(userId, resolvedUser, (currentMealState) => {
+        const normalizedEntries = normalizeMealEntries(entries);
+        const existingEntryIds = new Set(currentMealState.items.map((item) => item.id));
+        const entriesToAdd = normalizedEntries.filter(
+          (entry) => !existingEntryIds.has(entry.id)
+        );
+        const nextMealState = {
+          ...currentMealState,
+          items: [...entriesToAdd, ...currentMealState.items],
+        };
 
-      entriesToAdd.forEach((entry) => {
-        nextMealState.recentProducts = [
-          entry.product,
-          ...nextMealState.recentProducts.filter(
-            (item) => createProductKey(item) !== createProductKey(entry.product)
-          ),
-        ].slice(0, 16);
-
-        if (entry.product.barcode?.replace(/\D/g, "")) {
-          nextMealState.personalBarcodeProducts = [
+        entriesToAdd.forEach((entry) => {
+          nextMealState.recentProducts = [
             entry.product,
-            ...nextMealState.personalBarcodeProducts.filter(
-              (item) =>
-                item.barcode?.replace(/\D/g, "") !== entry.product.barcode?.replace(/\D/g, "")
+            ...nextMealState.recentProducts.filter(
+              (item) => createProductKey(item) !== createProductKey(entry.product)
             ),
-          ].slice(0, 240);
-        }
-      });
+          ].slice(0, 16);
 
-      nextMealState.totalNutrients = calculateMealTotalNutrients(nextMealState.items);
-      return upsertMealStateInternal(userId, resolvedUser, nextMealState, syncContext);
+          if (entry.product.barcode?.replace(/\D/g, "")) {
+            nextMealState.personalBarcodeProducts = [
+              entry.product,
+              ...nextMealState.personalBarcodeProducts.filter(
+                (item) =>
+                  item.barcode?.replace(/\D/g, "") !== entry.product.barcode?.replace(/\D/g, "")
+              ),
+            ].slice(0, 240);
+          }
+        });
+
+        nextMealState.totalNutrients = calculateMealTotalNutrients(nextMealState.items);
+        return nextMealState;
+      }, syncContext);
     },
 
     removeMealEntry: async (userId, entryId, syncContext = undefined) => {
@@ -2032,14 +2079,15 @@ export const createMongoStorage = async (config) => {
         return null;
       }
 
-      const mealState = normalizeMealState((await collections.meals.findOne({ userId }))?.state);
-      const nextMealState = {
-        ...mealState,
-        items: mealState.items.filter((item) => item.id !== entryId),
-      };
+      return upsertMealStateInternal(userId, resolvedUser, (mealState) => {
+        const nextMealState = {
+          ...mealState,
+          items: mealState.items.filter((item) => item.id !== entryId),
+        };
 
-      nextMealState.totalNutrients = calculateMealTotalNutrients(nextMealState.items);
-      return upsertMealStateInternal(userId, resolvedUser, nextMealState, syncContext);
+        nextMealState.totalNutrients = calculateMealTotalNutrients(nextMealState.items);
+        return nextMealState;
+      }, syncContext);
     },
 
     addMealTemplate: async (userId, template, syncContext = undefined) => {
@@ -2049,17 +2097,18 @@ export const createMongoStorage = async (config) => {
         return null;
       }
 
-      const mealState = normalizeMealState((await collections.meals.findOne({ userId }))?.state);
-      const normalizedTemplate = normalizeMealTemplates([template])[0];
-      const nextMealState = {
-        ...mealState,
-        templates: [
-          normalizedTemplate,
-          ...mealState.templates.filter((item) => item.id !== normalizedTemplate.id),
-        ],
-      };
+      return upsertMealStateInternal(userId, resolvedUser, (mealState) => {
+        const normalizedTemplate = normalizeMealTemplates([template])[0];
+        const nextMealState = {
+          ...mealState,
+          templates: [
+            normalizedTemplate,
+            ...mealState.templates.filter((item) => item.id !== normalizedTemplate.id),
+          ],
+        };
 
-      return upsertMealStateInternal(userId, resolvedUser, nextMealState, syncContext);
+        return nextMealState;
+      }, syncContext);
     },
 
     deleteMealTemplate: async (userId, templateId, syncContext = undefined) => {
@@ -2069,13 +2118,14 @@ export const createMongoStorage = async (config) => {
         return null;
       }
 
-      const mealState = normalizeMealState((await collections.meals.findOne({ userId }))?.state);
-      const nextMealState = {
-        ...mealState,
-        templates: mealState.templates.filter((item) => item.id !== templateId),
-      };
+      return upsertMealStateInternal(userId, resolvedUser, (mealState) => {
+        const nextMealState = {
+          ...mealState,
+          templates: mealState.templates.filter((item) => item.id !== templateId),
+        };
 
-      return upsertMealStateInternal(userId, resolvedUser, nextMealState, syncContext);
+        return nextMealState;
+      }, syncContext);
     },
 
     upsertMealProduct: async (userId, bucketType, product, syncContext = undefined) => {
@@ -2085,37 +2135,38 @@ export const createMongoStorage = async (config) => {
         return null;
       }
 
-      const mealState = normalizeMealState((await collections.meals.findOne({ userId }))?.state);
-      const normalizedProduct = normalizeProduct(product, `bucket-${bucketType}`);
-      const nextMealState = { ...mealState };
+      return upsertMealStateInternal(userId, resolvedUser, (mealState) => {
+        const normalizedProduct = normalizeProduct(product, `bucket-${bucketType}`);
+        const nextMealState = { ...mealState };
 
-      if (bucketType === "saved") {
-        nextMealState.savedProducts = [
-          normalizedProduct,
-          ...mealState.savedProducts.filter(
-            (item) => createProductKey(item) !== createProductKey(normalizedProduct)
-          ),
-        ].slice(0, 24);
-      } else {
-        nextMealState.recentProducts = [
-          normalizedProduct,
-          ...mealState.recentProducts.filter(
-            (item) => createProductKey(item) !== createProductKey(normalizedProduct)
-          ),
-        ].slice(0, 16);
-      }
+        if (bucketType === "saved") {
+          nextMealState.savedProducts = [
+            normalizedProduct,
+            ...mealState.savedProducts.filter(
+              (item) => createProductKey(item) !== createProductKey(normalizedProduct)
+            ),
+          ].slice(0, 24);
+        } else {
+          nextMealState.recentProducts = [
+            normalizedProduct,
+            ...mealState.recentProducts.filter(
+              (item) => createProductKey(item) !== createProductKey(normalizedProduct)
+            ),
+          ].slice(0, 16);
+        }
 
-      if (normalizedProduct.barcode?.replace(/\D/g, "")) {
-        nextMealState.personalBarcodeProducts = [
-          normalizedProduct,
-          ...mealState.personalBarcodeProducts.filter(
-            (item) =>
-              item.barcode?.replace(/\D/g, "") !== normalizedProduct.barcode?.replace(/\D/g, "")
-          ),
-        ].slice(0, 240);
-      }
+        if (normalizedProduct.barcode?.replace(/\D/g, "")) {
+          nextMealState.personalBarcodeProducts = [
+            normalizedProduct,
+            ...mealState.personalBarcodeProducts.filter(
+              (item) =>
+                item.barcode?.replace(/\D/g, "") !== normalizedProduct.barcode?.replace(/\D/g, "")
+            ),
+          ].slice(0, 240);
+        }
 
-      return upsertMealStateInternal(userId, resolvedUser, nextMealState, syncContext);
+        return nextMealState;
+      }, syncContext);
     },
 
     removeMealProduct: async (userId, bucketType, productKey, syncContext = undefined) => {
@@ -2125,20 +2176,21 @@ export const createMongoStorage = async (config) => {
         return null;
       }
 
-      const mealState = normalizeMealState((await collections.meals.findOne({ userId }))?.state);
-      const nextMealState = { ...mealState };
+      return upsertMealStateInternal(userId, resolvedUser, (mealState) => {
+        const nextMealState = { ...mealState };
 
-      if (bucketType === "saved") {
-        nextMealState.savedProducts = mealState.savedProducts.filter(
-          (item) => createProductKey(item) !== productKey
-        );
-      } else {
-        nextMealState.recentProducts = mealState.recentProducts.filter(
-          (item) => createProductKey(item) !== productKey
-        );
-      }
+        if (bucketType === "saved") {
+          nextMealState.savedProducts = mealState.savedProducts.filter(
+            (item) => createProductKey(item) !== productKey
+          );
+        } else {
+          nextMealState.recentProducts = mealState.recentProducts.filter(
+            (item) => createProductKey(item) !== productKey
+          );
+        }
 
-      return upsertMealStateInternal(userId, resolvedUser, nextMealState, syncContext);
+        return nextMealState;
+      }, syncContext);
     },
 
     listAssistantMessagesByUserId: async (userId, limit = 16) =>

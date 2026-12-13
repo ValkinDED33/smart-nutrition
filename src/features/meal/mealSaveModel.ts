@@ -101,15 +101,6 @@ export const buildMealStateAfterAddEntries = (
   return normalizeMealState(nextMeal);
 };
 
-export const buildMealStateAfterRemoveEntry = (
-  meal: MealState,
-  entryId: string
-): MealState =>
-  normalizeMealState({
-    ...meal,
-    items: meal.items.filter((item) => item.id !== entryId),
-  });
-
 export const buildMealStateAfterUpdateEntry = (
   meal: MealState,
   update: {
@@ -139,27 +130,6 @@ export const buildMealStateAfterUpdateEntry = (
     ),
   });
 
-export const buildMealStateAfterSaveTemplate = (
-  meal: MealState,
-  template: MealState["templates"][number]
-): MealState =>
-  normalizeMealState({
-    ...meal,
-    templates: [
-      template,
-      ...meal.templates.filter((item) => item.id !== template.id),
-    ],
-  });
-
-export const buildMealStateAfterDeleteTemplate = (
-  meal: MealState,
-  templateId: string
-): MealState =>
-  normalizeMealState({
-    ...meal,
-    templates: meal.templates.filter((template) => template.id !== templateId),
-  });
-
 export const buildMealStateAfterApplyTemplate = (
   meal: MealState,
   templateId: string,
@@ -173,42 +143,3 @@ export const buildMealStateAfterApplyTemplate = (
 
   return buildMealStateAfterAddEntries(meal, entries);
 };
-
-export const buildMealStateAfterSaveProduct = (
-  meal: MealState,
-  product: Product
-): MealState =>
-  normalizeMealState({
-    ...meal,
-    savedProducts: rememberProduct(meal.savedProducts, product, 24),
-    personalBarcodeProducts: rememberBarcodeProduct(
-      meal.personalBarcodeProducts,
-      product,
-      240
-    ),
-  });
-
-export const buildMealStateAfterRemoveSavedProduct = (
-  meal: MealState,
-  productKey: string
-): MealState =>
-  normalizeMealState({
-    ...meal,
-    savedProducts: meal.savedProducts.filter(
-      (product) => createProductKey(product) !== productKey
-    ),
-  });
-
-export const buildMealStateAfterRememberRecentProduct = (
-  meal: MealState,
-  product: Product
-): MealState =>
-  normalizeMealState({
-    ...meal,
-    recentProducts: rememberProduct(meal.recentProducts, product, 16),
-    personalBarcodeProducts: rememberBarcodeProduct(
-      meal.personalBarcodeProducts,
-      product,
-      240
-    ),
-  });

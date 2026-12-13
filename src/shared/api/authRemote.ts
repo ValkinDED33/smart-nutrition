@@ -7,10 +7,12 @@ import type { AppSnapshot, AppSnapshotMeta } from "../types/appSnapshot";
 import type { MealEntry, MealTemplate } from "@domain/meal/types";
 import type { PhotoMealAnalysis } from "../types/photo";
 import type { Product } from "@domain/products/types";
+import { normalizeMealDraftState, type MealEntryDraftCommandBody } from "../../../contracts/mealEntryDraft.mjs";
 import { getRemoteDeviceId } from "../lib/remoteDevice";
 import {
   clearCachedRemoteState,
   captureRemoteStateOwner,
+  isCurrentRemoteStateMeta,
   readCachedRemoteMeta,
   readCachedRemoteSnapshot,
   setCachedRemoteStateOwner,
@@ -57,6 +59,7 @@ export interface RemoteSyncResult {
 
 export interface RemoteProfileSaveScope {
   expectedUserId: string;
+  baseVersion?: string;
   signal?: AbortSignal;
   assertCurrent: () => void;
 }
@@ -866,6 +869,8 @@ export const requestRemote = async <T>(
   } = {}
 ): Promise<{ data: T; baseUrl: string }> => {
   scope?.assertCurrent();
+  // Keep the command's original version across discovery and token refresh.
+  const baseVersion = withSyncContext ? scope?.baseVersion ?? getCurrentRemoteStateVersion() : null;
   const upstreamSignal = init.signal ?? null;
   const baseUrl =
     getPreferredRemoteBaseUrl() ??
@@ -901,7 +906,6 @@ export const requestRemote = async <T>(
 
     if (withSyncContext) {
       const deviceId = getRemoteDeviceId();
-      const baseVersion = getCurrentRemoteStateVersion();
 
       if (deviceId) {
         nextHeaders.set("X-Device-Id", deviceId);
@@ -991,6 +995,11 @@ export const fetchRemoteAppState = async ({
     return null;
   }
 
+  const ownerId = captureRemoteStateOwner().ownerUserId;
+  const readScope = scope ?? (ownerId ? createRemoteProfileSaveScope(ownerId) : undefined);
+  if (!readScope) return null;
+  try { readScope.assertCurrent(); } catch { return null; }
+
   if (preferCache && !force) {
     const cachedSnapshot = readCachedRemoteSnapshot();
 
@@ -1001,10 +1010,12 @@ export const fetchRemoteAppState = async ({
 
   try {
     const { data } = await requestRemote<AppSnapshot>(
-      "/state",
-      { method: "GET", ...(scope ? { signal: scope.signal } : {}) },
-      { requireAuth: true, scope }
+      getOwnerBoundMutationPath("/state", readScope),
+      { method: "GET", signal: readScope.signal },
+      { requireAuth: true, scope: readScope }
     );
+    readScope.assertCurrent();
+    if (!isCurrentRemoteStateMeta(data)) return null;
     const nextData = cacheResult ? preserveCachedCompanionState(data) : data;
 
     if (nextData && cacheResult) {
@@ -1012,6 +1023,7 @@ export const fetchRemoteAppState = async ({
     }
     return nextData;
   } catch {
+    try { readScope.assertCurrent(); } catch { return null; }
     return preferCache ? readCachedRemoteSnapshot() : null;
   }
 };
@@ -1076,10 +1088,55 @@ export const pushRemoteAppSnapshot = async (
   return result;
 };
 
+export const isCurrentMealMutationResult = (result: RemoteSyncResult) => {
+  const meta = readCachedRemoteMeta({ allowStale: true });
+  const snapshot = readCachedRemoteSnapshot();
+  const notOlder = (incoming: string | null | undefined, current: string | null | undefined) =>
+    !current || (Number.isFinite(Date.parse(incoming ?? "")) && Date.parse(incoming!) >= Date.parse(current));
+  return notOlder(result.meta?.updatedAt, meta?.updatedAt) &&
+    notOlder(result.meta?.updatedAt, snapshot?.updatedAt) &&
+    notOlder(result.meta?.mealUpdatedAt, meta?.mealUpdatedAt) &&
+    notOlder(result.meta?.mealUpdatedAt, snapshot?.mealUpdatedAt);
+};
+
+const cacheMealMutationResult = (result: RemoteSyncResult) => {
+  if (!isCurrentMealMutationResult(result)) {
+    throw new RemoteRequestError({ code: "STATE_CONFLICT", status: 409,
+      message: "A newer cloud state has already been received. Refresh the diary." });
+  }
+  const snapshot = readCachedRemoteSnapshot();
+  if (result.meal && snapshot) {
+    writeCachedRemoteSnapshot({ ...snapshot, ...result.meta, meal: result.meal });
+  } else if (result.meta) {
+    writeCachedRemoteMeta(result.meta);
+  }
+};
+
+const assertProfileMutationReceipt = (data: RemoteMutationResponse, scope: RemoteProfileSaveScope) => {
+  scope.assertCurrent();
+  if (!data.profile || typeof data.profile !== "object" || Array.isArray(data.profile) ||
+    !Number.isFinite(Date.parse(data.meta?.updatedAt ?? ""))) {
+    throw new RemoteRequestError({ code: "STATE_SYNC_UNAVAILABLE", status: 503,
+      message: "Cloud profile save did not return confirmed data." });
+  }
+  const draft = (data.profile as { onboardingDraft?: { ownerUserId?: string } }).onboardingDraft;
+  if (draft && draft.ownerUserId !== scope.expectedUserId) {
+    throw new RemoteRequestError({ code: "STATE_SYNC_UNAVAILABLE", status: 503,
+      message: "Cloud profile save did not return confirmed data." });
+  }
+  if (!isCurrentRemoteStateMeta(data.meta)) {
+    throw new RemoteRequestError({ code: "STATE_CONFLICT", status: 409,
+      message: "A newer cloud state has already been received. Refresh before retrying." });
+  }
+};
+
 const getRemoteMutationResult = async (
   path: string,
   init: RequestInit,
-  scope?: RemoteProfileSaveScope
+  scope?: RemoteProfileSaveScope,
+  mealMutation = false,
+  profileMutation = false,
+  validateReceipt?: (data: RemoteMutationResponse) => void
 ): Promise<RemoteSyncResult> => {
   try {
     const { data } = await requestRemote<RemoteMutationResponse>(path, init, {
@@ -1087,13 +1144,27 @@ const getRemoteMutationResult = async (
       withSyncContext: true,
       scope,
     });
+    scope?.assertCurrent();
+    validateReceipt?.(data);
+    if (profileMutation && scope) assertProfileMutationReceipt(data, scope);
     if (scope && data.profile && (data.profile as { onboardingDraft?: { ownerUserId?: string } }).onboardingDraft && (data.profile as { onboardingDraft: { ownerUserId?: string } }).onboardingDraft.ownerUserId !== scope.expectedUserId) throw new Error("Draft response account changed.");
+    if (data.meta && !isCurrentRemoteStateMeta(data.meta)) {
+      throw new RemoteRequestError({ code: "STATE_CONFLICT", status: 409,
+        message: "A newer cloud state has already been received. Refresh before retrying." });
+    }
 
-    if (data.meta) {
+    if (mealMutation) {
+      cacheMealMutationResult(data);
+    } else if (data.meta) {
       writeCachedRemoteMeta(data.meta);
     }
 
-    if (data.meal) {
+    if (profileMutation && data.profile) {
+      const cachedSnapshot = readCachedRemoteSnapshot();
+      if (cachedSnapshot) writeCachedRemoteSnapshot({ ...cachedSnapshot, ...data.meta, profile: data.profile });
+    }
+
+    if (data.meal && !mealMutation) {
       const cachedSnapshot = readCachedRemoteSnapshot();
 
       if (cachedSnapshot) {
@@ -1136,7 +1207,7 @@ const getRemoteMutationResult = async (
 
 export const pushRemoteProfileState = async (
   profile: unknown,
-  scope?: RemoteProfileSaveScope
+  scope = createRemoteProfileSaveScope(captureRemoteStateOwner().ownerUserId ?? "")
 ): Promise<RemoteSyncResult> => {
   if (!isRemoteAuthMode()) {
     return {
@@ -1151,7 +1222,7 @@ export const pushRemoteProfileState = async (
     method: "PUT",
     body: JSON.stringify(scope ? { ...(profile as object), expectedUserId: scope.expectedUserId } : profile),
     ...(scope ? { signal: scope.signal } : {}),
-  }, scope);
+  }, scope, false, true);
 };
 
 export const updateRemoteAccountName = async (name: string, expectedUserId: string, signal?: AbortSignal): Promise<User> => {
@@ -1169,7 +1240,7 @@ export const updateRemoteAccountName = async (name: string, expectedUserId: stri
 export const updateRemoteProfileWithState = async (
   user: User,
   profile: unknown,
-  scope?: RemoteProfileSaveScope
+  scope = createRemoteProfileSaveScope(user.id)
 ): Promise<RemoteSyncResult & { user?: User }> => {
   if (!isRemoteAuthMode()) {
     return {
@@ -1190,7 +1261,8 @@ export const updateRemoteProfileWithState = async (
       },
       { requireAuth: true, withSyncContext: true, scope }
     );
-    if (scope && data.user?.id !== scope.expectedUserId) throw new Error("Profile response account changed.");
+    assertProfileMutationReceipt(data, scope);
+    if (data.user?.id !== scope.expectedUserId) throw new Error("Profile response account changed.");
 
     if (data.meta) {
       writeCachedRemoteMeta(data.meta);
@@ -1223,8 +1295,52 @@ export const updateRemoteProfileWithState = async (
   }
 };
 
+const getOwnerBoundMutationPath = (path: string, scope: RemoteProfileSaveScope) =>
+  path + "?" + new URLSearchParams({ expectedUserId: scope.expectedUserId });
+
+export const mutateRemoteMealEntry = (
+  operation: "save" | "discard" | "apply",
+  entryId: string,
+  body: MealEntryDraftCommandBody,
+  baseVersion: string,
+  scope: RemoteProfileSaveScope
+): Promise<RemoteSyncResult> => {
+  if (!Number.isFinite(Date.parse(baseVersion))) return Promise.resolve({ ok: false, code: "STATE_CONFLICT", message: "Refresh the diary before saving a draft." });
+  const commandScope = { ...scope, baseVersion };
+  const path = operation === "apply" ? `/meal-entries/${encodeURIComponent(entryId)}` : `/meal-entry-drafts/${encodeURIComponent(entryId)}`;
+  return getRemoteMutationResult(getOwnerBoundMutationPath(path, commandScope), {
+    method: operation === "apply" ? "PATCH" : operation === "discard" ? "DELETE" : "PUT",
+    body: JSON.stringify(body), signal: scope.signal,
+  }, commandScope, true, false, (data) => {
+    const raw = data.meal as { entryDrafts?: unknown[]; entryDraftReceipts?: unknown[] } | undefined;
+    const state = normalizeMealDraftState(raw, scope.expectedUserId);
+    if (!Array.isArray(raw?.entryDrafts) || !Array.isArray(raw?.entryDraftReceipts) ||
+      raw.entryDrafts.length !== state.entryDrafts.length || raw.entryDraftReceipts.length !== state.entryDraftReceipts.length ||
+      !state.entryDraftReceipts.some((receipt) => receipt.requestId === body.requestId)) {
+      throw new RemoteRequestError({ code: "STATE_SYNC_UNAVAILABLE", status: 503, message: "The draft command was not confirmed by the backend." });
+    }
+    const draft = state.entryDrafts.find((item) => item.entryId === entryId);
+    if ((operation === "save" && draft?.requestId !== body.requestId) || (operation !== "save" && draft)) {
+      throw new RemoteRequestError({ code: "STATE_CONFLICT", status: 409, message: "The saved draft has already changed. Refresh before retrying." });
+    }
+  });
+};
+
+const getRemoteMealMutationResult = (
+  path: string,
+  init: RequestInit,
+  scope = createRemoteProfileSaveScope(captureRemoteStateOwner().ownerUserId ?? "")
+) => {
+  if (path === "/meal-state" && !getCurrentRemoteStateVersion()) {
+    return Promise.resolve<RemoteSyncResult>({ ok: false, code: "STATE_CONFLICT",
+      message: "Refresh the diary before replacing cloud meal data." });
+  }
+  return getRemoteMutationResult(getOwnerBoundMutationPath(path, scope), { ...init, signal: scope.signal }, scope, true);
+};
+
 export const pushRemoteMealState = async (
-  meal: unknown
+  meal: unknown,
+  scope?: RemoteProfileSaveScope
 ): Promise<RemoteSyncResult> => {
   if (!isRemoteAuthMode()) {
     return {
@@ -1235,10 +1351,10 @@ export const pushRemoteMealState = async (
     };
   }
 
-  return getRemoteMutationResult("/meal-state", {
+  return getRemoteMealMutationResult("/meal-state", {
     method: "PUT",
     body: JSON.stringify(meal),
-  });
+  }, scope);
 };
 
 export const pushRemoteWaterState = async (
@@ -1254,7 +1370,7 @@ export const pushRemoteWaterState = async (
     };
   }
 
-  return getRemoteMutationResult("/water-state", {
+  return getRemoteMutationResult(scope ? getOwnerBoundMutationPath("/water-state", scope) : "/water-state", {
     method: "PUT",
     body: JSON.stringify(water),
     ...(scope ? { signal: scope.signal } : {}),
@@ -1262,7 +1378,8 @@ export const pushRemoteWaterState = async (
 };
 
 export const pushRemoteFridgeState = async (
-  fridge: unknown
+  fridge: unknown,
+  scope?: RemoteProfileSaveScope
 ): Promise<RemoteSyncResult> => {
   if (!isRemoteAuthMode()) {
     return {
@@ -1273,10 +1390,11 @@ export const pushRemoteFridgeState = async (
     };
   }
 
-  return getRemoteMutationResult("/fridge-state", {
+  return getRemoteMutationResult(scope ? getOwnerBoundMutationPath("/fridge-state", scope) : "/fridge-state", {
     method: "PUT",
     body: JSON.stringify(fridge),
-  });
+    ...(scope ? { signal: scope.signal } : {}),
+  }, scope);
 };
 
 export const pushRemoteCommunityState = async (
@@ -1298,7 +1416,8 @@ export const pushRemoteCommunityState = async (
 };
 
 export const addRemoteMealEntries = async (
-  entries: MealEntry[]
+  entries: MealEntry[],
+  scope?: RemoteProfileSaveScope
 ): Promise<RemoteSyncResult> => {
   if (!isRemoteAuthMode() || entries.length === 0) {
     return {
@@ -1309,14 +1428,15 @@ export const addRemoteMealEntries = async (
     };
   }
 
-  return getRemoteMutationResult("/meal-entries", {
+  return getRemoteMealMutationResult("/meal-entries", {
     method: "POST",
     body: JSON.stringify({ entries }),
-  });
+  }, scope);
 };
 
 export const addRemoteProductIntake = async (
-  payload: ProductIntakePayload
+  payload: ProductIntakePayload,
+  scope?: RemoteProfileSaveScope
 ): Promise<ProductIntakeResult> => {
   if (!isRemoteAuthMode()) {
     return {
@@ -1327,35 +1447,24 @@ export const addRemoteProductIntake = async (
     };
   }
 
+  const mutationScope = scope ?? createRemoteProfileSaveScope(captureRemoteStateOwner().ownerUserId ?? "");
   try {
     const { data } = await requestRemote<ProductIntakeResult>(
-      "/meal/product-intake",
+      getOwnerBoundMutationPath("/meal/product-intake", mutationScope),
       {
         method: "POST",
         body: JSON.stringify(payload),
+        signal: mutationScope.signal,
       },
       {
         requireAuth: true,
         withSyncContext: true,
+        scope: mutationScope,
       }
     );
 
-    if (data.meta) {
-      writeCachedRemoteMeta(data.meta);
-    }
-
-    if (data.meal) {
-      const cachedSnapshot = readCachedRemoteSnapshot();
-
-      if (cachedSnapshot) {
-        writeCachedRemoteSnapshot({
-          ...cachedSnapshot,
-          meal: data.meal,
-          mealUpdatedAt: data.meta?.mealUpdatedAt ?? cachedSnapshot.mealUpdatedAt,
-          updatedAt: data.meta?.updatedAt ?? cachedSnapshot.updatedAt,
-        });
-      }
-    }
+    mutationScope.assertCurrent();
+    cacheMealMutationResult(data);
 
     return data;
   } catch (error) {
@@ -1364,7 +1473,8 @@ export const addRemoteProductIntake = async (
 };
 
 export const removeRemoteMealEntry = async (
-  entryId: string
+  entryId: string,
+  scope?: RemoteProfileSaveScope
 ): Promise<RemoteSyncResult> => {
   if (!isRemoteAuthMode() || !entryId) {
     return {
@@ -1375,16 +1485,18 @@ export const removeRemoteMealEntry = async (
     };
   }
 
-  return getRemoteMutationResult(
+  return getRemoteMealMutationResult(
     `/meal-entries/${encodeURIComponent(entryId)}`,
     {
       method: "DELETE",
-    }
+    },
+    scope
   );
 };
 
 export const addRemoteMealTemplate = async (
-  template: MealTemplate
+  template: MealTemplate,
+  scope?: RemoteProfileSaveScope
 ): Promise<RemoteSyncResult> => {
   if (!isRemoteAuthMode()) {
     return {
@@ -1395,14 +1507,15 @@ export const addRemoteMealTemplate = async (
     };
   }
 
-  return getRemoteMutationResult("/meal-templates", {
+  return getRemoteMealMutationResult("/meal-templates", {
     method: "POST",
     body: JSON.stringify(template),
-  });
+  }, scope);
 };
 
 export const removeRemoteMealTemplate = async (
-  templateId: string
+  templateId: string,
+  scope?: RemoteProfileSaveScope
 ): Promise<RemoteSyncResult> => {
   if (!isRemoteAuthMode() || !templateId) {
     return {
@@ -1413,17 +1526,19 @@ export const removeRemoteMealTemplate = async (
     };
   }
 
-  return getRemoteMutationResult(
+  return getRemoteMealMutationResult(
     `/meal-templates/${encodeURIComponent(templateId)}`,
     {
       method: "DELETE",
-    }
+    },
+    scope
   );
 };
 
 export const upsertRemoteMealProduct = async (
   bucket: "saved" | "recent",
-  product: Product
+  product: Product,
+  scope?: RemoteProfileSaveScope
 ): Promise<RemoteSyncResult> => {
   if (!isRemoteAuthMode()) {
     return {
@@ -1434,15 +1549,16 @@ export const upsertRemoteMealProduct = async (
     };
   }
 
-  return getRemoteMutationResult(`/meal-products/${bucket}`, {
+  return getRemoteMealMutationResult(`/meal-products/${bucket}`, {
     method: "POST",
     body: JSON.stringify(product),
-  });
+  }, scope);
 };
 
 export const removeRemoteMealProduct = async (
   bucket: "saved" | "recent",
-  productKey: string
+  productKey: string,
+  scope?: RemoteProfileSaveScope
 ): Promise<RemoteSyncResult> => {
   if (!isRemoteAuthMode() || !productKey) {
     return {
@@ -1453,16 +1569,18 @@ export const removeRemoteMealProduct = async (
     };
   }
 
-  return getRemoteMutationResult(
+  return getRemoteMealMutationResult(
     `/meal-products/${bucket}/${encodeURIComponent(productKey)}`,
-    { method: "DELETE" }
+    { method: "DELETE" },
+    scope
   );
 };
 
 export const analyzeRemoteMealPhoto = async (
   imageDataUrl: string,
   mealType: string,
-  language?: string
+  language?: string,
+  scope = createRemoteProfileSaveScope(captureRemoteStateOwner().ownerUserId ?? "")
 ): Promise<PhotoMealAnalysis | null> => {
   if (!isRemoteAuthMode()) {
     return null;
@@ -1470,18 +1588,20 @@ export const analyzeRemoteMealPhoto = async (
 
   try {
     const { data } = await requestRemote<PhotoMealAnalysis>(
-      "/photo-analysis",
+      getOwnerBoundMutationPath("/photo-analysis", scope),
       {
         method: "POST",
+        signal: scope.signal,
         body: JSON.stringify({
           imageDataUrl,
           mealType,
           language,
         }),
       },
-      { requireAuth: true, timeoutMs: REMOTE_LONG_REQUEST_TIMEOUT_MS }
+      { requireAuth: true, timeoutMs: REMOTE_LONG_REQUEST_TIMEOUT_MS, scope }
     );
 
+    scope.assertCurrent();
     return data;
   } catch {
     return null;

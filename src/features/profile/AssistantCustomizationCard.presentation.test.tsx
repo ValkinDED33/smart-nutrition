@@ -7,6 +7,7 @@ import type { RootState } from "@app/store";
 import { normalizeProfileState } from "./model/store";
 import { AppThemeProvider } from "@shared/theme/AppThemeProvider";
 import AssistantCustomizationCard from "./AssistantCustomizationCard";
+import { companionShopCatalog } from "../../companion";
 
 const fixture = vi.hoisted(() => ({ language: "uk", profile: {} as RootState["profile"], save: vi.fn(), error: false }));
 vi.mock("react-redux", () => ({ useSelector: (selector: (state: RootState) => unknown) => selector({ profile: fixture.profile } as RootState) }));
@@ -32,6 +33,25 @@ const expand = async (label: string) => act(async () => {
 });
 
 describe("assistant settings presentation", () => {
+  it.each([
+    "robot_luna", "robot_orion", "robot_nova", "robot_iris", "robot_cosmos",
+    "robot_crystal", "robot_cyber", "robot_flame", "robot_hologram", "shiba", "baby_dragon",
+  ])("shows the catalog identity for %s instead of the cat fallback", async (kind) => {
+    const item = companionShopCatalog.find((entry) => entry.companionKind === kind)!;
+    for (const [language, appearance, title] of [
+      ["uk", "Образ помічника", item.title.uk],
+      ["pl", "Wygląd asystenta", item.title.pl],
+      ["en", "Assistant appearance", item.title.en],
+    ] as const) {
+      fixture.language = language;
+      fixture.profile = normalizeProfileState({ assistant: { companionKind: kind } });
+      await render();
+      await expand(appearance);
+      expect(container.textContent).toContain(`${title} · `);
+      expect(fixture.save).not.toHaveBeenCalled();
+    }
+  });
+
   it.each([
     ["uk", "Пам'ять і стиль підтримки", "Образ помічника", "Вибрати всі"],
     ["pl", "Pamięć i styl wsparcia", "Wygląd asystenta", "Wybierz wszystkie"],

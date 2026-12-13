@@ -1,3 +1,4 @@
+import { isAssistantCompanionKind as isAvatar } from "../../../../contracts/assistantCompanionKinds.mjs";
 import type { AppLanguage } from "@shared/types/i18n";
 import type {
   AssistantCompanionKind,
@@ -93,38 +94,6 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
 
 const isLanguage = (value: unknown): value is AppLanguage =>
   value === "uk" || value === "pl" || value === "en";
-
-const isAvatar = (value: unknown): value is AssistantCompanionKind =>
-  value === "robot" ||
-  value === "robot_minimal" ||
-  value === "robot_neon" ||
-  value === "robot_nature" ||
-  value === "robot_solar" ||
-  value === "cat" ||
-  value === "dog" ||
-  value === "fox" ||
-  value === "panda" ||
-  value === "owl" ||
-  value === "human" ||
-  value === "capybara" ||
-  value === "dragon" ||
-  value === "raccoon" ||
-  value === "corgi" ||
-  value === "wolf" ||
-  value === "tiger" ||
-  value === "bear" ||
-  value === "rabbit" ||
-  value === "chameleon" ||
-  value === "lion" ||
-  value === "otter" ||
-  value === "hedgehog" ||
-  value === "koala" ||
-  value === "deer" ||
-  value === "turtle" ||
-  value === "axolotl" ||
-  value === "phoenix" ||
-  value === "forest_spirit" ||
-  value === "cosmic_beast";
 
 const isTone = (value: unknown): value is AssistantTone =>
   value === "gentle" ||

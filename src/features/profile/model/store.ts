@@ -1,3 +1,4 @@
+import { isAssistantCompanionKind } from "../../../../contracts/assistantCompanionKinds.mjs";
 import { createSlice, type PayloadAction } from "@reduxjs/toolkit";
 import { normalizeOnboardingDraft } from "../../../../contracts/onboardingDraft.mjs";
 import type { Goal } from "@domain/user/types";
@@ -21,7 +22,6 @@ import {
 import type {
   AdaptiveMode,
   AssistantCustomization,
-  AssistantCompanionKind,
   AssistantCompanionRenderMode,
   AssistantMemoryProfile,
   AssistantMood,
@@ -160,48 +160,6 @@ const isAssistantMood = (value: unknown): value is AssistantMood =>
   value === "concerned" ||
   value === "sleepy" ||
   value === "celebrate";
-const isAssistantCompanionKind = (value: unknown): value is AssistantCompanionKind =>
-  value === "robot" ||
-  value === "robot_minimal" ||
-  value === "robot_neon" ||
-  value === "robot_nature" ||
-  value === "robot_solar" ||
-  value === "robot_luna" ||
-  value === "robot_orion" ||
-  value === "robot_nova" ||
-  value === "robot_iris" ||
-  value === "robot_cosmos" ||
-  value === "robot_crystal" ||
-  value === "robot_cyber" ||
-  value === "robot_flame" ||
-  value === "robot_hologram" ||
-  value === "cat" ||
-  value === "dog" ||
-  value === "shiba" ||
-  value === "fox" ||
-  value === "panda" ||
-  value === "owl" ||
-  value === "human" ||
-  value === "capybara" ||
-  value === "dragon" ||
-  value === "baby_dragon" ||
-  value === "raccoon" ||
-  value === "corgi" ||
-  value === "wolf" ||
-  value === "tiger" ||
-  value === "bear" ||
-  value === "rabbit" ||
-  value === "chameleon" ||
-  value === "lion" ||
-  value === "otter" ||
-  value === "hedgehog" ||
-  value === "koala" ||
-  value === "deer" ||
-  value === "turtle" ||
-  value === "axolotl" ||
-  value === "phoenix" ||
-  value === "forest_spirit" ||
-  value === "cosmic_beast";
 const isAssistantCompanionRenderMode = (
   value: unknown
 ): value is AssistantCompanionRenderMode => value === "2d" || value === "3d";

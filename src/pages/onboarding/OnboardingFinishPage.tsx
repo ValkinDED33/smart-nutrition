@@ -29,10 +29,7 @@ import {
 } from "@features/companion";
 import { companionShopCatalog } from "../../companion";
 import { applyCompanionRewardInCloud, applyCompanionShopSelectionInCloud } from "@features/companion/companionCloudSync";
-import {
-  clearPreAuthOnboardingDraft,
-  writePreAuthOnboardingDraft,
-} from "../../features/onboarding/model/onboardingDraft";
+import { clearPreAuthOnboardingDraft } from "../../features/onboarding/model/onboardingDraft";
 import { enqueueSyncOutbox } from "../../shared/lib/syncOutbox";
 import {
   cardSx,
@@ -58,71 +55,7 @@ export const OnboardingFinishPage = ({ state, draftControl }: OnboardingStepProp
     : stepPaths.goal;
 
   const preserveDraft = () => {
-    if (user) { draftControl?.retry(); return; }
-    writePreAuthOnboardingDraft({
-      language: appLanguage,
-      assistantName: state.assistantName.trim(),
-      assistantAvatar: state.assistantAvatar,
-      assistantPersonality:
-        state.personality === "strict"
-          ? "focused"
-          : state.personality === "energetic"
-            ? "playful"
-            : state.personality === "supportive"
-              ? "gentle"
-              : state.personality,
-      userName: state.name.trim(),
-      age: state.age,
-      gender: state.gender,
-      womenHealthMode: state.gender === "female" ? state.womenHealthMode : "none",
-      pregnancyWeek:
-        state.gender === "female" && state.womenHealthMode === "pregnant"
-          ? state.pregnancyWeek
-          : null,
-      pregnancyDay:
-        state.gender === "female" &&
-        state.womenHealthMode === "pregnant" &&
-        state.pregnancyWeek !== null
-          ? state.pregnancyDay ?? 0
-          : null,
-      dueDate:
-        state.gender === "female" && state.womenHealthMode === "pregnant"
-          ? state.dueDate
-          : "",
-      lastPeriodStartDate:
-        state.gender === "female" &&
-        (state.womenHealthMode === "pregnant" ||
-          state.womenHealthMode === "trying_to_conceive")
-          ? state.lastPeriodStartDate
-          : "",
-      doctorConfirmed:
-        state.gender === "female" &&
-        (state.womenHealthMode === "pregnant" ||
-          state.womenHealthMode === "trying_to_conceive")
-          ? state.doctorConfirmed
-          : false,
-      womenHealthNotes: state.gender === "female" ? state.womenHealthNotes : "",
-      motherEyeColor: state.gender === "female" ? state.motherEyeColor : "unknown",
-      partnerEyeColor:
-        state.gender === "female" ? state.partnerEyeColor : "unknown",
-      motherZodiac: state.gender === "female" ? state.motherZodiac : "unknown",
-      fatherZodiac: state.gender === "female" ? state.fatherZodiac : "unknown",
-      motherChineseZodiac:
-        state.gender === "female" ? state.motherChineseZodiac : "unknown",
-      fatherChineseZodiac:
-        state.gender === "female" ? state.fatherChineseZodiac : "unknown",
-      height: state.height,
-      weight: state.weight,
-      goal: state.goal,
-      selectedGoals: state.selectedGoals,
-      primaryGoalNote: state.primaryGoalNote,
-      mainFriction: state.mainFriction,
-      mainFrictions: state.mainFrictions,
-      motivationStyle: state.motivationStyle,
-      motivationStyles: state.motivationStyles,
-      supportNote: state.supportNote,
-      personalizationCompleted: state.personalizationCompleted,
-    });
+    draftControl?.retry();
   };
 
   const continuePersonalization = () => {

@@ -1,7 +1,11 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { configureStore } from "@reduxjs/toolkit";
 import { createEmptyNutrients } from "@domain/meal/nutrients";
 import type { Product } from "@domain/products/types";
-import { normalizeFridgeState } from "./fridgeSlice";
+import fridgeReducer, { normalizeFridgeState } from "./fridgeSlice";
+import authReducer, { setCredentials } from "@features/auth/authSlice";
+import { clearCachedRemoteState, setCachedRemoteStateOwner } from "@shared/lib/remoteStateCache";
+import { clearSyncOutbox } from "@shared/lib/syncOutbox";
 import {
   consumeFridgeItemsInCloud,
   upsertFridgeItemInCloud,
@@ -11,6 +15,12 @@ const replaceFridgeStateAction = "fridge/replaceFridgeState";
 const FRIDGE_SYNC_FAILED_MESSAGE =
   "Cloud sync could not save the latest fridge data.";
 const RAW_FRIDGE_SYNC_ERROR = "Provider stack trace: fridge write failed";
+const OWNER = "fridge-recovery-owner";
+const conflictDispatch = () => {
+  const store = configureStore({ reducer: { auth: authReducer, fridge: fridgeReducer } });
+  store.dispatch(setCredentials({ user: { id: OWNER, name: "QA", email: "fridge@example.test", role: "USER", age: 30, weight: 70, height: 175, gender: "male", goal: "maintain", activity: "moderate" }, syncMode: "remote-cloud", syncOutbox: clearSyncOutbox() }));
+  return { store, dispatch: vi.fn(store.dispatch) };
+};
 
 const authApiMock = vi.hoisted(() => ({
   syncRemoteFridgeState: vi.fn(),
@@ -28,6 +38,8 @@ const createProduct = (id: string): Product => ({
 });
 
 describe("fridgeCloudSync", () => {
+  beforeEach(() => { vi.resetAllMocks(); clearCachedRemoteState(); clearSyncOutbox(); setCachedRemoteStateOwner(OWNER); });
+  afterEach(() => { setCachedRemoteStateOwner(null); clearCachedRemoteState(); clearSyncOutbox(); });
   it("updates local fridge only after the cloud save succeeds", async () => {
     const dispatch = vi.fn();
     authApiMock.syncRemoteFridgeState.mockResolvedValueOnce({
@@ -48,7 +60,7 @@ describe("fridgeCloudSync", () => {
   });
 
   it("pulls the latest cloud snapshot instead of applying stale fridge state on conflict", async () => {
-    const dispatch = vi.fn();
+    const { dispatch, store } = conflictDispatch();
     authApiMock.syncRemoteFridgeState.mockResolvedValueOnce({
       ok: false,
       code: "STATE_CONFLICT",
@@ -76,15 +88,13 @@ describe("fridgeCloudSync", () => {
       )
     ).rejects.toThrow("latest cloud version has been loaded");
 
-    expect(authApiMock.pullRemoteAppSnapshot).toHaveBeenCalledWith({ force: true });
+    expect(authApiMock.pullRemoteAppSnapshot).toHaveBeenCalledWith({ force: true, cacheResult: false,
+      scope: expect.objectContaining({ expectedUserId: OWNER }) });
     expect(dispatch.mock.calls.map(([action]) => action.type)).toEqual([
-      "auth/markSyncStarted",
-      replaceFridgeStateAction,
-      "companion/hydrateCompanionState",
-      "auth/hydrateSyncOutbox",
-      "auth/setCloudMeta",
-      "auth/markSyncSuccess",
+      "auth/markSyncError",
+      undefined,
     ]);
+    expect(store.getState().fridge).toEqual(normalizeFridgeState({}));
   });
 
   it("persists consumed fridge ingredients only after cloud save succeeds", async () => {
@@ -116,7 +126,7 @@ describe("fridgeCloudSync", () => {
           quantity: 150,
         },
       ],
-    });
+    }, expect.objectContaining({ expectedUserId: OWNER }));
     expect(next.items[0]?.quantity).toBe(150);
     expect(dispatch.mock.calls.map(([action]) => action.type)).toEqual([
       replaceFridgeStateAction,

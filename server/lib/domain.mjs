@@ -749,6 +749,8 @@ export const createInitialProfileState = (userInput) => {
 
 export const createInitialMealState = () => ({
   items: [],
+  entryDrafts: [],
+  entryDraftReceipts: [],
   templates: [],
   totalNutrients: createEmptyNutrients(),
   savedProducts: [],

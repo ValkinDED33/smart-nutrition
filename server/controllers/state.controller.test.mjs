@@ -1,6 +1,7 @@
 import { Readable } from "node:stream";
 import { describe, expect, it, vi } from "vitest";
 import { createStateController } from "./state.controller.mjs";
+import { createStateRoutes } from "../routes/state.routes.mjs";
 
 class MemoryResponse {
   statusCode = 200;
@@ -56,6 +57,11 @@ const createStateService = (mealState, communityState = createCommunityState()) 
   upsertMealProduct: vi.fn(async () => undefined),
   saveCommunityState: vi.fn(async () => communityState),
   getMealState: vi.fn(async () => mealState),
+  getMealStateReceipt: vi.fn(async () => ({ meal: mealState, meta: {
+    updatedAt: "2026-07-10T10:00:00.000Z",
+    mealUpdatedAt: "2026-07-10T10:00:00.000Z",
+    communityUpdatedAt: "2026-07-10T10:00:00.000Z",
+  } })),
   getSnapshotMeta: vi.fn(async () => ({
     updatedAt: "2026-07-10T10:00:00.000Z",
     mealUpdatedAt: "2026-07-10T10:00:00.000Z",
@@ -74,6 +80,90 @@ const createController = (stateService) =>
   });
 
 describe("state controller meal mutation contracts", () => {
+  it.each(["saveMealEntryDraft", "discardMealEntryDraft", "updateMealEntry"])("%s requires a matching owner before reading the body", async (method) => {
+    const stateService = createStateService(createMealState());
+    stateService[method] = vi.fn();
+    const read = vi.fn(() => { throw new Error("Body must not be read"); });
+    const request = { [Symbol.asyncIterator]: read };
+    for (const expected of ["B", ""]) {
+      await expect(createController(stateService)[method]({ request, response: new MemoryResponse(), auth: { user: { id: "A" } },
+        url: new URL(`http://local/api/meal-entry-drafts/entry${expected ? `?expectedUserId=${expected}` : ""}`), params: { entryId: "entry" } })).rejects.toMatchObject({ code: "FORBIDDEN" });
+    }
+    expect(read).not.toHaveBeenCalled(); expect(stateService[method]).not.toHaveBeenCalled();
+  });
+  it.each(["saveMealEntryDraft", "discardMealEntryDraft", "updateMealEntry"])("%s uses one canonical receipt, with no draft-only reward reconciliation", async (method) => {
+    const stateService = createStateService(createMealState());
+    stateService[method] = vi.fn(); stateService.getCompanionState = vi.fn();
+    const response = new MemoryResponse(); const request = { requestId: "draft-request" };
+    await createController(stateService)[method]({ request: createJsonRequest(request), response, auth: { user: { id: "A" } },
+      url: new URL("http://local/api/meal-entry-drafts/entry?expectedUserId=A"), params: { entryId: "entry" } });
+    expect(stateService[method]).toHaveBeenCalledWith({ id: "A" }, "entry", request, { source: "test" });
+    expect(JSON.parse(response.body)).toMatchObject({ ok: true, meal: createMealState() });
+    expect(stateService.getMealStateReceipt).toHaveBeenCalledOnce();
+    expect(stateService.getMealState).not.toHaveBeenCalled(); expect(stateService.getSnapshotMeta).not.toHaveBeenCalled();
+    expect(stateService.getCompanionState).toHaveBeenCalledTimes(method === "updateMealEntry" ? 1 : 0);
+  });
+  it("registers the three extensions on the existing meal domain router", () => {
+    const controller = createController(createStateService(createMealState()));
+    const routes = createStateRoutes({ stateController: controller });
+    for (const [method, pathname, handler] of [["PUT", "/api/meal-entry-drafts/entry", "saveMealEntryDraft"],
+      ["DELETE", "/api/meal-entry-drafts/entry", "discardMealEntryDraft"], ["PATCH", "/api/meal-entries/entry", "updateMealEntry"]]) {
+      expect(routes.find((route) => route.method === method && route.match?.(pathname))?.handler).toBe(controller[handler]);
+    }
+  });
+  it.each(["saveMealState", "addMealEntries", "addProductIntake", "deleteMealEntry", "addMealTemplate", "deleteMealTemplate", "upsertMealProduct", "removeMealProduct"])(
+    "returns one consistent receipt for %s without separate meal/meta reads", async (method) => {
+      const stateService = createStateService(createMealState());
+      stateService[method] = vi.fn(async () => ({ ok: true, meal: { items: [] }, catalog: { accepted: true } }));
+      if (method === "deleteMealEntry") stateService.removeMealEntry = stateService[method];
+      stateService.getMealState.mockRejectedValue(new Error("Separate reads are forbidden"));
+      stateService.getSnapshotMeta.mockRejectedValue(new Error("Separate reads are forbidden"));
+      const response = new MemoryResponse();
+      await createController(stateService)[method]({ request: createJsonRequest({}), response,
+        auth: { user: { id: "A" } }, params: { entryId: "entry", templateId: "template", bucket: "saved", productKey: "product" } });
+      expect(JSON.parse(response.body)).toMatchObject({ ok: true, meal: createMealState(),
+        meta: { updatedAt: "2026-07-10T10:00:00.000Z", mealUpdatedAt: "2026-07-10T10:00:00.000Z" } });
+      if (method === "addProductIntake") expect(JSON.parse(response.body).catalog).toEqual({ accepted: true });
+      expect(stateService.getMealStateReceipt).toHaveBeenCalledWith({ id: "A" });
+      expect(stateService.getMealState).not.toHaveBeenCalled();
+      expect(stateService.getSnapshotMeta).not.toHaveBeenCalled();
+    }
+  );
+
+  it("does not send successful JSON when the committed diary cannot be confirmed", async () => {
+    const stateService = createStateService(createMealState());
+    stateService.getMealStateReceipt.mockRejectedValue(new Error("Receipt unavailable"));
+    const response = new MemoryResponse();
+    await expect(createController(stateService).addMealEntries({ request: createJsonRequest({}), response,
+      auth: { user: { id: "A" } } })).rejects.toThrow("Receipt unavailable");
+    expect(response.body).toBe("");
+  });
+
+  it.each(["getSnapshot", "analyzePhoto", "saveMealState", "saveWaterState", "saveFridgeState", "addMealEntries", "addProductIntake", "deleteMealEntry", "addMealTemplate", "deleteMealTemplate", "upsertMealProduct", "removeMealProduct"])(
+    "rejects %s before reading or writing when the cookie-session owner changed", async (method) => {
+      const stateService = { [method]: vi.fn() };
+      const request = createJsonRequest({});
+      await expect(createController(stateService)[method]({
+        auth: { user: { id: "B" } }, url: new URL("https://example.test/api/meal-state?expectedUserId=A"),
+        request, response: new MemoryResponse(), params: {},
+      })).rejects.toMatchObject({ code: "FORBIDDEN" });
+      expect(stateService[method]).not.toHaveBeenCalled();
+      expect(request.readableDidRead).toBe(false);
+    }
+  );
+
+  it("returns canonical meal state for a successful whole-diary save instead of just metadata", async () => {
+    const mealState = createMealState();
+    const stateService = { ...createStateService(mealState), saveMealState: vi.fn() };
+    const response = new MemoryResponse();
+    await createController(stateService).saveMealState({
+      auth: { user: { id: "A" } }, url: new URL("https://example.test/api/meal-state?expectedUserId=A"),
+      request: createJsonRequest(mealState), response,
+    });
+    expect(stateService.saveMealState).toHaveBeenCalledWith({ id: "A" }, mealState, { source: "test" });
+    expect(JSON.parse(response.body)).toMatchObject({ ok: true, meal: mealState });
+  });
+
   it("rejects a draft save from a changed account and strips the expected owner from profile data", async () => {
     const profile = { onboardingDraft: null };
     const stateService = { saveProfileState: vi.fn(), getProfileState: vi.fn(async () => profile), getSnapshotMeta: vi.fn(async () => null) };

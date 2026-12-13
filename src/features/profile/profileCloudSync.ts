@@ -11,16 +11,18 @@ import {
 import {
   isCloudStateConflict,
   recoverLatestCloudSnapshotAfterConflict,
+  markCloudSliceSynced,
 } from "@features/auth/cloudConflictRecovery";
 import {
   syncRemoteProfileState,
   syncRemoteProfileWithUser,
   type RemoteProfileSaveScope,
 } from "@shared/api/auth";
-import { clearSyncOutbox } from "@shared/lib/syncOutbox";
 import { resolveCloudSyncFailureMessage } from "@shared/lib/cloudSyncErrors";
 import type { User } from "@domain/user/types";
 import type { PartnerConnectionResult } from "@shared/api/authRemote";
+import { createRemoteProfileSaveScope } from "@shared/api/authRemote";
+import { captureRemoteStateOwner } from "@shared/lib/remoteStateCache";
 import profileReducer, {
   normalizeProfileState,
   replaceProfileState,
@@ -158,12 +160,15 @@ export const saveProfileStateToCloud = async (
   profile: ProfileState,
   confirmedAt = new Date().toISOString()
 ) => {
+  const ownerScope = createRemoteProfileSaveScope(captureRemoteStateOwner().ownerUserId ?? "");
+  dispatch = scopedDispatch(dispatch, ownerScope);
   dispatch(markSyncStarted());
   const result = await syncRemoteProfileState(profile);
+  ownerScope.assertCurrent();
 
   if (!result.ok) {
     if (isCloudStateConflict(result)) {
-      await recoverLatestCloudSnapshotAfterConflict(dispatch);
+      await recoverLatestCloudSnapshotAfterConflict(dispatch, ownerScope, ["profile"]);
       throw new Error(PROFILE_CONFLICT_RETRY_MESSAGE);
     }
 
@@ -172,9 +177,7 @@ export const saveProfileStateToCloud = async (
     throw new Error(message);
   }
 
-  dispatch(hydrateSyncOutbox(clearSyncOutbox()));
-  dispatch(setCloudMeta(result.meta ?? null));
-  dispatch(markSyncSuccess(result.meta?.updatedAt ?? confirmedAt));
+  markCloudSliceSynced(dispatch, result.meta, confirmedAt);
   if (result.companion) hydrateCanonicalCompanion(dispatch as AppDispatch, result.companion);
 
   return result;
@@ -189,10 +192,11 @@ export const saveProfileStateToCloudWithConflictRebase = async (
   confirmedAt = new Date().toISOString(),
   scope?: RemoteProfileSaveScope
 ) => {
-  dispatch = scopedDispatch(dispatch, scope);
+  const ownerScope = scope ?? createRemoteProfileSaveScope(captureRemoteStateOwner().ownerUserId ?? "");
+  dispatch = scopedDispatch(dispatch, ownerScope);
   dispatch(markSyncStarted());
   const result = scope ? await syncRemoteProfileState(nextProfile, scope) : await syncRemoteProfileState(nextProfile);
-  scope?.assertCurrent();
+  ownerScope.assertCurrent();
 
   if (!result.ok) {
     if (!isCloudStateConflict(result)) {
@@ -201,15 +205,15 @@ export const saveProfileStateToCloudWithConflictRebase = async (
       throw new Error(message);
     }
 
-    const snapshot = scope ? await recoverLatestCloudSnapshotAfterConflict(dispatch, scope) : await recoverLatestCloudSnapshotAfterConflict(dispatch);
+    const snapshot = await recoverLatestCloudSnapshotAfterConflict(dispatch, ownerScope, ["profile"]);
     const freshProfile = normalizeProfileState(snapshot.profile);
     const rebasedProfile = rebaseProfile(freshProfile);
     const rebasedResult = scope ? await syncRemoteProfileState(rebasedProfile, scope) : await syncRemoteProfileState(rebasedProfile);
-    scope?.assertCurrent();
+    ownerScope.assertCurrent();
 
     if (!rebasedResult.ok) {
       if (isCloudStateConflict(rebasedResult)) {
-        if (scope) await recoverLatestCloudSnapshotAfterConflict(dispatch, scope); else await recoverLatestCloudSnapshotAfterConflict(dispatch);
+        await recoverLatestCloudSnapshotAfterConflict(dispatch, ownerScope, ["profile"]);
         throw new Error(PROFILE_CONFLICT_RETRY_MESSAGE);
       }
 
@@ -219,18 +223,14 @@ export const saveProfileStateToCloudWithConflictRebase = async (
     }
 
     if (scope && !isPlainObject(rebasedResult.profile)) throw new Error(PROFILE_SYNC_FALLBACK_MESSAGE);
-    dispatch(hydrateSyncOutbox(clearSyncOutbox()));
-    dispatch(setCloudMeta(rebasedResult.meta ?? null));
-    dispatch(markSyncSuccess(rebasedResult.meta?.updatedAt ?? confirmedAt));
+    markCloudSliceSynced(dispatch, rebasedResult.meta, confirmedAt);
     if (rebasedResult.companion) hydrateCanonicalCompanion(dispatch as AppDispatch, rebasedResult.companion);
 
     return { profile: normalizeProfileState(rebasedResult.profile ?? rebasedProfile), result: rebasedResult };
   }
 
   if (scope && !isPlainObject(result.profile)) throw new Error(PROFILE_SYNC_FALLBACK_MESSAGE);
-  dispatch(hydrateSyncOutbox(clearSyncOutbox()));
-  dispatch(setCloudMeta(result.meta ?? null));
-  dispatch(markSyncSuccess(result.meta?.updatedAt ?? confirmedAt));
+  markCloudSliceSynced(dispatch, result.meta, confirmedAt);
   if (result.companion) hydrateCanonicalCompanion(dispatch as AppDispatch, result.companion);
 
   return { profile: normalizeProfileState(result.profile ?? nextProfile), result };
@@ -242,12 +242,15 @@ export const saveProfileAndUserToCloud = async (
   profile: ProfileState,
   confirmedAt = new Date().toISOString()
 ) => {
+  const ownerScope = createRemoteProfileSaveScope(user.id);
+  dispatch = scopedDispatch(dispatch, ownerScope);
   dispatch(markSyncStarted());
   const result = await syncRemoteProfileWithUser(user, profile);
+  ownerScope.assertCurrent();
 
   if (!result.ok || !result.user) {
     if (isCloudStateConflict(result)) {
-      await recoverLatestCloudSnapshotAfterConflict(dispatch);
+      await recoverLatestCloudSnapshotAfterConflict(dispatch, ownerScope, ["profile"]);
       throw new Error(PROFILE_CONFLICT_RETRY_MESSAGE);
     }
 
@@ -256,9 +259,7 @@ export const saveProfileAndUserToCloud = async (
     throw new Error(message);
   }
 
-  dispatch(hydrateSyncOutbox(clearSyncOutbox()));
-  dispatch(setCloudMeta(result.meta ?? null));
-  dispatch(markSyncSuccess(result.meta?.updatedAt ?? confirmedAt));
+  markCloudSliceSynced(dispatch, result.meta, confirmedAt);
   if (result.companion) hydrateCanonicalCompanion(dispatch as AppDispatch, result.companion);
 
   return result.user;
@@ -272,10 +273,11 @@ export const saveProfileAndUserToCloudWithConflictRebase = async (
   confirmedAt = new Date().toISOString(),
   scope?: RemoteProfileSaveScope
 ) => {
-  dispatch = scopedDispatch(dispatch, scope);
+  const ownerScope = scope ?? createRemoteProfileSaveScope(user.id);
+  dispatch = scopedDispatch(dispatch, ownerScope);
   dispatch(markSyncStarted());
   const result = scope ? await syncRemoteProfileWithUser(user, profile, scope) : await syncRemoteProfileWithUser(user, profile);
-  scope?.assertCurrent();
+  ownerScope.assertCurrent();
 
   if (!result.ok || !result.user) {
     if (!isCloudStateConflict(result)) {
@@ -284,15 +286,15 @@ export const saveProfileAndUserToCloudWithConflictRebase = async (
       throw new Error(message);
     }
 
-    const snapshot = scope ? await recoverLatestCloudSnapshotAfterConflict(dispatch, scope) : await recoverLatestCloudSnapshotAfterConflict(dispatch);
+    const snapshot = await recoverLatestCloudSnapshotAfterConflict(dispatch, ownerScope, ["profile"]);
     const freshProfile = normalizeProfileState(snapshot.profile);
     const rebasedProfile = rebaseProfile(freshProfile);
     const rebasedResult = scope ? await syncRemoteProfileWithUser(user, rebasedProfile, scope) : await syncRemoteProfileWithUser(user, rebasedProfile);
-    scope?.assertCurrent();
+    ownerScope.assertCurrent();
 
     if (!rebasedResult.ok || !rebasedResult.user) {
       if (isCloudStateConflict(rebasedResult)) {
-        if (scope) await recoverLatestCloudSnapshotAfterConflict(dispatch, scope); else await recoverLatestCloudSnapshotAfterConflict(dispatch);
+        await recoverLatestCloudSnapshotAfterConflict(dispatch, ownerScope, ["profile"]);
         throw new Error(PROFILE_CONFLICT_RETRY_MESSAGE);
       }
 
@@ -302,9 +304,7 @@ export const saveProfileAndUserToCloudWithConflictRebase = async (
     }
 
     if (scope && (rebasedResult.user?.id !== scope.expectedUserId || !isPlainObject(rebasedResult.profile))) throw new Error(PROFILE_SYNC_FALLBACK_MESSAGE);
-    dispatch(hydrateSyncOutbox(clearSyncOutbox()));
-    dispatch(setCloudMeta(rebasedResult.meta ?? null));
-    dispatch(markSyncSuccess(rebasedResult.meta?.updatedAt ?? confirmedAt));
+    markCloudSliceSynced(dispatch, rebasedResult.meta, confirmedAt);
     if (rebasedResult.companion) hydrateCanonicalCompanion(dispatch as AppDispatch, rebasedResult.companion);
 
     return {
@@ -314,9 +314,7 @@ export const saveProfileAndUserToCloudWithConflictRebase = async (
   }
 
   if (scope && (result.user?.id !== scope.expectedUserId || !isPlainObject(result.profile))) throw new Error(PROFILE_SYNC_FALLBACK_MESSAGE);
-  dispatch(hydrateSyncOutbox(clearSyncOutbox()));
-  dispatch(setCloudMeta(result.meta ?? null));
-  dispatch(markSyncSuccess(result.meta?.updatedAt ?? confirmedAt));
+  markCloudSliceSynced(dispatch, result.meta, confirmedAt);
   if (result.companion) hydrateCanonicalCompanion(dispatch as AppDispatch, result.companion);
 
   return { user: result.user, profile: normalizeProfileState(result.profile ?? profile) };
@@ -331,7 +329,8 @@ export const applyProfileActionInCloud = async (
   dispatch: ProfileSyncDispatch,
   profile: ProfileState,
   action: AnyAction,
-  confirmedAt = new Date().toISOString()
+  confirmedAt = new Date().toISOString(),
+  scope?: RemoteProfileSaveScope
 ) => {
   const nextProfile = buildProfileStateAfterAction(profile, action);
   const saved = await saveProfileStateToCloudWithConflictRebase(
@@ -339,9 +338,11 @@ export const applyProfileActionInCloud = async (
     profile,
     nextProfile,
     (freshProfile) => buildProfileStateAfterAction(freshProfile, action),
-    confirmedAt
+    confirmedAt,
+    scope
   );
 
+  scope?.assertCurrent();
   dispatch(replaceProfileState(saved.profile));
 
   return saved.profile;

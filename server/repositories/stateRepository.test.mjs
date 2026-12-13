@@ -27,6 +27,28 @@ const createStorage = (overrides = {}) => ({
 });
 
 describe("stateRepository", () => {
+  it("only advertises draft commands on capable adapters, without food rewards for save/discard", async () => {
+    expect(createStateRepository(createStorage())).not.toHaveProperty("mutateMealEntry");
+    const storage = createStorage({ mutateMealEntry: vi.fn(async () => ({ items: [] })),
+      companionProgress: { initialize: vi.fn(), reconcile: vi.fn() } });
+    const repository = createStateRepository(storage);
+    for (const operation of ["save", "discard"]) await repository.mutateMealEntry("A", { operation }, { baseVersion: "v1" });
+    expect(storage.companionProgress.initialize).not.toHaveBeenCalled();
+    expect(storage.companionProgress.reconcile).not.toHaveBeenCalled();
+    await repository.mutateMealEntry("A", { operation: "apply" }, { baseVersion: "v1" });
+    expect(storage.companionProgress.reconcile).toHaveBeenCalledOnce();
+    expect(storage.companionProgress.initialize).not.toHaveBeenCalled();
+  });
+  it("advertises consistent meal reads only when the adapter implements them", async () => {
+    expect(createStateRepository(createStorage())).not.toHaveProperty("getMealStateReceiptByUserId");
+    const receipt = { meal: { items: [] }, meta: { updatedAt: "v1" } };
+    const storage = createStorage({ getMealStateReceiptByUserId: vi.fn(async () => receipt) });
+    expect(await createStateRepository(storage).getMealStateReceiptByUserId("A")).toBe(receipt);
+    expect(storage.getMealStateReceiptByUserId).toHaveBeenCalledWith("A");
+    expect(storage.getMealStateByUserId).not.toHaveBeenCalled();
+    expect(storage.getSnapshotMetaByUserId).not.toHaveBeenCalled();
+  });
+
   it("exposes atomic profile/user persistence only when storage supports it", async () => {
     const atomicStorage = createStorage({
       upsertUserProfileAndState: vi.fn(async () => ({

@@ -2,11 +2,13 @@ import { describe, expect, it } from "vitest";
 import {
   companionShopCatalog,
   getCompanionCatalogItemById,
+  getCompanionKindLabel,
 } from "./companionCatalog";
 
 const DRAGON_ITEM_ID = "dragon-premium";
 const CAPYBARA_ITEM_ID = "capybara-season";
 const ROBOT_ITEM_ID = "robot-classic";
+const UNKNOWN_KIND = "unknown-kind";
 
 describe("companionCatalog", () => {
   it("defines a stable shop catalog outside React", () => {
@@ -76,5 +78,29 @@ describe("companionCatalog", () => {
     expect(item?.title.uk).toBe("Спокій капібари");
     expect(item?.title.pl).toBe("Spokój kapibary");
     expect(item?.title.en).toBe("Capybara calm");
+  });
+
+  it.each(companionShopCatalog.filter((item) => item.companionKind))(
+    "uses the canonical localized title for $companionKind",
+    (item) => {
+      expect(getCompanionKindLabel(item.companionKind!, "uk")).toBe(item.title.uk);
+      expect(getCompanionKindLabel(item.companionKind!, "pl")).toBe(item.title.pl);
+      expect(getCompanionKindLabel(item.companionKind!, "en")).toBe(item.title.en);
+    }
+  );
+
+  it("keeps the legacy dog identity readable without granting a catalog item", () => {
+    const before = companionShopCatalog.map((item) => ({ ...item }));
+    expect(getCompanionKindLabel("dog", "uk")).toBe("Собака");
+    expect(getCompanionKindLabel("dog", "pl")).toBe("Pies");
+    expect(getCompanionKindLabel("dog", "en")).toBe("Dog");
+    expect(companionShopCatalog).toEqual(before);
+    expect(companionShopCatalog.map((item) => item.companionKind)).not.toContain("dog");
+  });
+
+  it("uses a neutral label instead of another character for unknown future kinds", () => {
+    expect(getCompanionKindLabel(UNKNOWN_KIND, "uk")).toBe("AI-помічник");
+    expect(getCompanionKindLabel(UNKNOWN_KIND, "pl")).toBe("Asystent AI");
+    expect(getCompanionKindLabel(UNKNOWN_KIND, "en")).toBe("AI assistant");
   });
 });

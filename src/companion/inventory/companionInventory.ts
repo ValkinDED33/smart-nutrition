@@ -7,8 +7,6 @@ import type { CompanionCatalogItem, CompanionState } from "../types";
 const normalizeCoins = (coins: number) =>
   Number.isFinite(coins) ? Math.max(0, Math.floor(coins)) : 0;
 
-const uniqueIds = (ids: string[]) => Array.from(new Set(ids));
-
 export const hasCompanionItem = (state: CompanionState, itemId: string) =>
   state.ownedItemIds.includes(itemId);
 
@@ -29,53 +27,6 @@ export const canPurchaseCompanionItem = (
   }
 
   return normalizeCoins(state.coins) >= catalogItem.price;
-};
-
-export const purchaseCompanionItem = (
-  state: CompanionState,
-  itemId: string,
-  now = new Date().toISOString()
-): CompanionState => {
-  const item = getCompanionCatalogItemById(itemId);
-
-  if (!item || !canPurchaseCompanionItem(state, item)) {
-    return state;
-  }
-
-  return {
-    ...state,
-    coins: normalizeCoins(state.coins - item.price),
-    ownedItemIds: uniqueIds([...state.ownedItemIds, item.id]),
-    updatedAt: now,
-  };
-};
-
-export const equipCompanionItem = (
-  state: CompanionState,
-  itemId: string,
-  now = new Date().toISOString()
-): CompanionState => {
-  const item = getCompanionCatalogItemById(itemId);
-
-  if (!item || !hasCompanionItem(state, item.id)) {
-    return state;
-  }
-
-  if (isCompanionItemEquipped(state, item.id)) {
-    return state;
-  }
-
-  const equippedWithoutSameSlot = state.equippedItemIds.filter((equippedId) => {
-    const equippedItem = getCompanionCatalogItemById(equippedId);
-
-    return equippedItem?.slot !== item.slot;
-  });
-
-  return {
-    ...state,
-    equippedItemIds: uniqueIds([...equippedWithoutSameSlot, item.id]),
-    updatedAt: now,
-  };
 };
 
 export const getEquippedCompanionItems = (state: CompanionState) =>

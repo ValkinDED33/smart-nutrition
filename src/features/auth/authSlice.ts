@@ -5,7 +5,6 @@ import type { User } from "@domain/user/types";
 import {
   AuthApiError,
   getAuthRuntimeInfo,
-  createRemoteProfileSaveScope,
   pullRemoteAppSnapshot,
   restoreSession,
   syncRemoteFridgeState,
@@ -14,10 +13,12 @@ import {
   syncRemoteProfileState,
   syncRemoteWaterState,
 } from "../../shared/api/auth";
-import { buildAppSnapshot, getSnapshotMetaFromSnapshot } from "@domain/appSnapshot";
+import { getSnapshotMetaFromSnapshot } from "@domain/appSnapshot";
+import { createRemoteProfileSaveScope, type RemoteProfileSaveScope } from "@shared/api/authRemote";
 import {
   readCachedRemoteMeta,
-  writeCachedRemoteMeta,
+  captureRemoteStateOwner,
+  isCurrentRemoteStateMeta,
   writeCachedRemoteSnapshot,
 } from "../../shared/lib/remoteStateCache";
 import {
@@ -63,6 +64,8 @@ interface AuthState {
   syncToast: { id: number; kind: "retry-success" } | null;
   hasSessionHint: boolean;
   sessionRestoreStatus: SessionRestoreStatus;
+  activeSyncRequestId: string | null;
+  activePullRequestId: string | null;
 }
 
 interface AuthRootState {
@@ -126,26 +129,9 @@ const getSyncErrorMessage = (result: RemoteSyncResult) =>
 const getActionSyncErrorMessage = (message: string | undefined) =>
   sanitizeSyncErrorMessage(message) ?? SYNC_CHANGE_FAILED_MESSAGE;
 
-const cacheCurrentRemoteSnapshot = (
-  state: AuthRootState,
-  meta: AppSnapshotMeta | null | undefined
-) => {
-    const snapshot = buildAppSnapshot({
-      profile: state.profile,
-      meal: state.meal,
-      water: state.water,
-      fridge: state.fridge,
-      community: state.community,
-      companion: state.companion,
-      meta,
-    });
-
-  writeCachedRemoteSnapshot(snapshot);
-
-  if (meta) {
-    writeCachedRemoteMeta(meta);
-  }
-};
+const sameSnapshotState = (current: AuthRootState, baseline: AuthRootState) =>
+  current.profile === baseline.profile && current.meal === baseline.meal && current.water === baseline.water &&
+  current.fridge === baseline.fridge && current.community === baseline.community && current.companion === baseline.companion;
 
 const initialState: AuthState = {
   user: null,
@@ -162,6 +148,8 @@ const initialState: AuthState = {
   syncToast: null,
   hasSessionHint: hasRecentAuthSessionHint(),
   sessionRestoreStatus: "idle",
+  activeSyncRequestId: null,
+  activePullRequestId: null,
 };
 
 export const initializeAuth = createAsyncThunk<
@@ -176,10 +164,10 @@ export const initializeAuth = createAsyncThunk<
 >(
   "auth/initialize",
   async (_, { dispatch, rejectWithValue }) => {
-    const syncOutbox = getSyncOutboxMeta();
     const applySessionData = (
       data: NonNullable<Awaited<ReturnType<typeof restoreSession>>>
     ) => {
+      const syncOutbox = getSyncOutboxMeta();
       const hydrationResult = applyRemoteSnapshotWithSyncPolicy(
         dispatch,
         data.snapshot,
@@ -263,73 +251,81 @@ export const initializeAuth = createAsyncThunk<
   }
 );
 
-const pushCurrentStateToCloud = async (state: AuthRootState) => {
-  const profileSynced = await syncRemoteProfileState(state.profile);
-
-  if (!profileSynced.ok) {
-    return profileSynced;
+const pushCurrentStateToCloud = async (state: AuthRootState, scope: RemoteProfileSaveScope, assertCurrent: () => void) => {
+  let version = readCachedRemoteMeta({ allowStale: true })?.updatedAt;
+  let result: RemoteSyncResult = { ok: false };
+  for (const save of [
+    () => syncRemoteProfileState(state.profile, scope),
+    () => syncRemoteMealState(state.meal, scope),
+    () => syncRemoteWaterState(state.water, scope),
+    () => syncRemoteFridgeState(state.fridge, scope),
+  ]) {
+    assertCurrent();
+    if (readCachedRemoteMeta({ allowStale: true })?.updatedAt !== version) throw new Error(SYNC_SAVE_FAILED_MESSAGE);
+    result = await save();
+    assertCurrent();
+    if (!result.ok) return result;
+    if (!result.meta?.updatedAt || readCachedRemoteMeta({ allowStale: true })?.updatedAt !== result.meta.updatedAt ||
+      !isCurrentRemoteStateMeta(result.meta)) throw new Error(SYNC_SAVE_FAILED_MESSAGE);
+    version = result.meta.updatedAt;
   }
-
-  const mealSynced = await syncRemoteMealState(state.meal);
-
-  if (!mealSynced.ok) {
-    return mealSynced;
-  }
-
-  const waterSynced = await syncRemoteWaterState(state.water);
-
-  if (!waterSynced.ok) {
-    return waterSynced;
-  }
-
-  const fridgeSynced = await syncRemoteFridgeState(state.fridge);
-
-  if (!fridgeSynced.ok) {
-    return fridgeSynced;
-  }
-
-  return {
-    ok: true,
-    meta:
-      fridgeSynced.meta ??
-      waterSynced.meta ??
-      mealSynced.meta ??
-      profileSynced.meta ??
-      null,
-  } satisfies RemoteSyncResult;
+  return result;
 };
 
 export const retryCloudSync = createAsyncThunk<
   { syncedAt: string; syncOutbox: SyncOutboxMeta; cloudMeta: AppSnapshotMeta | null },
   void,
   { state: AuthRootState; rejectValue: string }
->("auth/retryCloudSync", async (_, { dispatch, getState, rejectWithValue }) => {
+>("auth/retryCloudSync", async (_, { dispatch, getState, rejectWithValue, signal, requestId }) => {
   const state = getState();
-  const syncResult = await pushCurrentStateToCloud(state);
+  const ownerId = state.auth.user?.id;
+  if (!ownerId) return rejectWithValue(SYNC_INACTIVE_MESSAGE);
+  const scope = createRemoteProfileSaveScope(ownerId, signal, () =>
+    getState().auth.user?.id === ownerId && getState().auth.isAuthenticated && getState().auth.activeSyncRequestId === requestId);
+  const outboxBaseline = JSON.stringify(getSyncOutboxMeta());
+  const assertCurrent = () => {
+    scope.assertCurrent();
+    if (!sameSnapshotState(getState(), state) || JSON.stringify(getSyncOutboxMeta()) !== outboxBaseline) throw new Error(SYNC_SAVE_FAILED_MESSAGE);
+  };
+  let syncResult: RemoteSyncResult;
+  try { syncResult = await pushCurrentStateToCloud(state, scope, assertCurrent); }
+  catch { return rejectWithValue(SYNC_SAVE_FAILED_MESSAGE); }
 
   if (!syncResult.ok) {
-    dispatch(setCloudMeta(syncResult.meta ?? readCachedRemoteMeta({ allowStale: true })));
     return rejectWithValue(getSyncErrorMessage(syncResult));
   }
 
-  cacheCurrentRemoteSnapshot(state, syncResult.meta);
+  const snapshot = await pullRemoteAppSnapshot({ force: true, scope, cacheResult: false });
+  try { assertCurrent(); } catch { return rejectWithValue(SYNC_SAVE_FAILED_MESSAGE); }
+  if (!snapshot?.updatedAt || !isCurrentRemoteStateMeta(snapshot) ||
+    [snapshot.profile, snapshot.meal, snapshot.water, snapshot.fridge].some((value) => !value || typeof value !== "object" || Array.isArray(value))) {
+    return rejectWithValue(SYNC_SAVE_FAILED_MESSAGE);
+  }
+  applyRemoteSnapshotToStore(dispatch, snapshot);
+  scope.assertCurrent();
+  writeCachedRemoteSnapshot(snapshot);
 
   return {
-    syncedAt: syncResult.meta?.updatedAt ?? new Date().toISOString(),
+    syncedAt: snapshot.updatedAt,
     syncOutbox: clearSyncOutbox(),
-    cloudMeta: syncResult.meta ?? null,
+    cloudMeta: getSnapshotMetaFromSnapshot(snapshot),
   };
-});
+}, { condition: (_, { getState }) => {
+  const state = getState();
+  return state.auth.isAuthenticated && state.auth.syncStatus !== "syncing" &&
+    !state.auth.activeSyncRequestId && !state.auth.activePullRequestId &&
+    state.auth.user?.id === captureRemoteStateOwner().ownerUserId;
+} });
 
 type SnapshotPullOptions = {
   discardQueuedChanges?: boolean;
   preserveLocalChanges?: boolean;
   expectedUserId?: string;
-  requiredSlices?: Array<"profile" | "meal" | "water">;
+  requiredSlices?: Array<"profile" | "meal" | "water" | "fridge">;
 };
 
 const hasRequiredSnapshotSlice = (snapshot: AppSnapshot, slice: NonNullable<SnapshotPullOptions["requiredSlices"]>[number]) => {
-  const value = slice === "profile" ? snapshot.profile : slice === "meal" ? snapshot.meal : snapshot.water;
+  const value = slice === "profile" ? snapshot.profile : slice === "meal" ? snapshot.meal : slice === "water" ? snapshot.water : snapshot.fridge;
   return value !== null && typeof value === "object" && !Array.isArray(value);
 };
 
@@ -339,14 +335,23 @@ export const pullLatestCloudSnapshot = createAsyncThunk<
   { state: AuthRootState; rejectValue: string }
 >(
   "auth/pullLatestCloudSnapshot",
-  async (payload, { dispatch, getState, rejectWithValue, signal }) => {
+  async (payload, { dispatch, getState, rejectWithValue, signal, requestId }) => {
     const baseline = getState();
     const protectedRead = payload?.preserveLocalChanges === true;
     const ownerId = payload?.expectedUserId ?? baseline.auth.user?.id;
-    const scope = protectedRead && ownerId
-      ? createRemoteProfileSaveScope(ownerId, signal, () => getState().auth.user?.id === ownerId && getState().auth.isAuthenticated)
+    const scope = ownerId
+      ? createRemoteProfileSaveScope(ownerId, signal, () => getState().auth.user?.id === ownerId &&
+        getState().auth.isAuthenticated && getState().auth.activePullRequestId === requestId)
       : undefined;
-    const snapshot = await pullRemoteAppSnapshot({ force: true, ...(scope ? { scope, cacheResult: false } : {}) });
+    if (!scope) return rejectWithValue(SYNC_PULL_FAILED_MESSAGE);
+    const outboxBaseline = JSON.stringify(getSyncOutboxMeta());
+    const snapshot = await pullRemoteAppSnapshot({ force: true, scope, cacheResult: false });
+    try { scope.assertCurrent(); } catch { return rejectWithValue(SYNC_PULL_FAILED_MESSAGE); }
+    const latest = getState();
+    if (!sameSnapshotState(latest, baseline) || latest.auth.cloudMeta !== baseline.auth.cloudMeta ||
+      JSON.stringify(getSyncOutboxMeta()) !== outboxBaseline || (snapshot && !isCurrentRemoteStateMeta(snapshot))) {
+      return rejectWithValue(SYNC_PULL_FAILED_MESSAGE);
+    }
 
     if (protectedRead) {
       try { scope?.assertCurrent(); } catch { return rejectWithValue(SYNC_PULL_FAILED_MESSAGE); }
@@ -362,7 +367,7 @@ export const pullLatestCloudSnapshot = createAsyncThunk<
       }
     }
 
-    if (!snapshot) {
+    if (!snapshot?.updatedAt) {
       return rejectWithValue("Could not pull the latest cloud snapshot.");
     }
 
@@ -374,7 +379,7 @@ export const pullLatestCloudSnapshot = createAsyncThunk<
       : getSyncOutboxMeta();
 
     return {
-      syncedAt: snapshot.updatedAt ?? new Date().toISOString(),
+      syncedAt: snapshot.updatedAt,
       syncOutbox,
       cloudMeta: getSnapshotMetaFromSnapshot(snapshot),
     };
@@ -386,6 +391,7 @@ export const pullLatestCloudSnapshot = createAsyncThunk<
       return (
         state.auth.isAuthenticated &&
         state.auth.syncMode === REMOTE_CLOUD_SYNC_MODE &&
+        !state.auth.activeSyncRequestId &&
         state.auth.syncStatus !== "syncing" &&
         (!payload?.preserveLocalChanges || (
           !payload.discardQueuedChanges && state.auth.user?.id === payload.expectedUserId &&
@@ -401,6 +407,8 @@ const authSlice = createSlice({
   initialState,
   reducers: {
     clearSavedSessionHint(state) {
+      state.activeSyncRequestId = null;
+      state.activePullRequestId = null;
       state.user = null;
       state.isAuthenticated = false;
       state.isLoading = false;
@@ -410,6 +418,10 @@ const authSlice = createSlice({
       state.sessionRestoreStatus = "idle";
     },
     setUser(state, action: PayloadAction<User>) {
+      if (state.user?.id !== action.payload.id) {
+        state.activeSyncRequestId = null;
+        state.activePullRequestId = null;
+      }
       state.user = action.payload;
       state.isAuthenticated = true;
       state.hasSessionHint = true;
@@ -424,6 +436,8 @@ const authSlice = createSlice({
         cloudMeta?: AppSnapshotMeta | null;
       }>
     ) {
+      state.activeSyncRequestId = null;
+      state.activePullRequestId = null;
       state.user = action.payload.user;
       state.isAuthenticated = true;
       state.isLoading = false;
@@ -497,12 +511,16 @@ const authSlice = createSlice({
   extraReducers: (builder) => {
     builder
       .addCase(initializeAuth.pending, (state) => {
+        state.activeSyncRequestId = null;
+        state.activePullRequestId = null;
         state.isLoading = true;
         state.error = null;
         state.hasSessionHint = hasRecentAuthSessionHint();
         state.sessionRestoreStatus = state.hasSessionHint ? "checking" : "idle";
       })
       .addCase(initializeAuth.fulfilled, (state, action) => {
+        state.activeSyncRequestId = null;
+        state.activePullRequestId = null;
         state.user = action.payload.user;
         state.isAuthenticated = true;
         state.isLoading = false;
@@ -521,6 +539,8 @@ const authSlice = createSlice({
         state.sessionRestoreStatus = "idle";
       })
       .addCase(initializeAuth.rejected, (state, action) => {
+        state.activeSyncRequestId = null;
+        state.activePullRequestId = null;
         const syncMode = getAuthRuntimeInfo().mode;
         const syncOutbox = getSyncOutboxMeta();
 
@@ -545,7 +565,8 @@ const authSlice = createSlice({
             ? "unavailable"
             : "idle";
       })
-      .addCase(retryCloudSync.pending, (state) => {
+      .addCase(retryCloudSync.pending, (state, action) => {
+        state.activeSyncRequestId = action.meta.requestId;
         if (!state.isAuthenticated || state.syncMode !== REMOTE_CLOUD_SYNC_MODE) {
           return;
         }
@@ -554,6 +575,8 @@ const authSlice = createSlice({
         state.syncError = null;
       })
       .addCase(retryCloudSync.fulfilled, (state, action) => {
+        if (state.activeSyncRequestId !== action.meta.requestId) return;
+        state.activeSyncRequestId = null;
         if (!state.isAuthenticated || state.syncMode !== REMOTE_CLOUD_SYNC_MODE) {
           return;
         }
@@ -566,6 +589,8 @@ const authSlice = createSlice({
         state.syncToast = { id: Date.now(), kind: "retry-success" };
       })
       .addCase(retryCloudSync.rejected, (state, action) => {
+        if (state.activeSyncRequestId !== action.meta.requestId) return;
+        state.activeSyncRequestId = null;
         if (!state.isAuthenticated || state.syncMode !== REMOTE_CLOUD_SYNC_MODE) {
           return;
         }
@@ -575,6 +600,7 @@ const authSlice = createSlice({
           sanitizeSyncErrorMessage(action.payload) ?? SYNC_SAVE_FAILED_MESSAGE;
       })
       .addCase(pullLatestCloudSnapshot.pending, (state, action) => {
+        state.activePullRequestId = action.meta.requestId;
         if (action.meta.arg?.preserveLocalChanges) return;
         if (!state.isAuthenticated || state.syncMode !== REMOTE_CLOUD_SYNC_MODE) {
           return;
@@ -584,6 +610,8 @@ const authSlice = createSlice({
         state.syncError = null;
       })
       .addCase(pullLatestCloudSnapshot.fulfilled, (state, action) => {
+        if (state.activePullRequestId !== action.meta.requestId) return;
+        state.activePullRequestId = null;
         if (action.meta.arg?.preserveLocalChanges && state.user?.id !== action.meta.arg.expectedUserId) return;
         if (!state.isAuthenticated || state.syncMode !== REMOTE_CLOUD_SYNC_MODE) {
           return;
@@ -596,6 +624,8 @@ const authSlice = createSlice({
         state.cloudMeta = action.payload.cloudMeta;
       })
       .addCase(pullLatestCloudSnapshot.rejected, (state, action) => {
+        if (state.activePullRequestId !== action.meta.requestId) return;
+        state.activePullRequestId = null;
         if (action.meta.arg?.preserveLocalChanges) return;
         if (!state.isAuthenticated || state.syncMode !== REMOTE_CLOUD_SYNC_MODE) {
           return;

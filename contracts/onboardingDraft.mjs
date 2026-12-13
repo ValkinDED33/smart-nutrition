@@ -1,3 +1,5 @@
+import { assistantCompanionKinds } from "./assistantCompanionKinds.mjs";
+
 const record = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
 const choices = {
   gender: ["male", "female"], goal: ["cut", "maintain", "bulk"],
@@ -5,7 +7,7 @@ const choices = {
   womenHealthMode: ["none", "trying_to_conceive", "pregnant", "postpartum"],
   mainFriction: ["unknown", "emotional_eating", "chaotic_schedule", "evening_snacking", "low_energy", "social_pressure"],
   motivationStyle: ["gentle", "direct", "energetic"],
-  assistantAvatar: ["robot", "robot_minimal", "robot_neon", "robot_nature", "robot_solar", "robot_luna", "robot_orion", "robot_nova", "robot_iris", "robot_cosmos", "robot_crystal", "robot_cyber", "robot_flame", "robot_hologram", "cat", "dog", "shiba", "fox", "panda", "owl", "human", "capybara", "dragon", "baby_dragon", "raccoon", "corgi", "wolf", "tiger", "bear", "rabbit", "chameleon", "lion", "otter", "hedgehog", "koala", "deer", "turtle", "axolotl", "phoenix", "forest_spirit", "cosmic_beast"],
+  assistantAvatar: assistantCompanionKinds,
 };
 const eyes = ["unknown", "brown", "blue", "green", "gray", "hazel", "amber", "other"];
 const zodiac = ["unknown", "aries", "taurus", "gemini", "cancer", "leo", "virgo", "libra", "scorpio", "sagittarius", "capricorn", "aquarius", "pisces"];

@@ -9,6 +9,8 @@ import { createSqliteStorage } from "./sqlite.mjs";
 import { createStateRepository } from "../repositories/stateRepository.mjs";
 import { createStateService } from "../services/stateService.mjs";
 import { companionCatalog } from "../services/companionProgressPolicy.mjs";
+import { assistantCompanionKinds } from "../../contracts/assistantCompanionKinds.mjs";
+import { createInitialProfileState } from "../lib/domain.mjs";
 
 const user = { id: "reward-A", name: "QA", email: "reward-a@example.test", age: 30, height: 175, weight: 70, gender: "male", goal: "maintain", activity: "moderate", role: "USER", emailVerified: true, passwordHash: "synthetic", passwordSalt: "synthetic", passwordVersion: 1, createdAt: new Date().toISOString() };
 let directory, config, storage, service;
@@ -28,6 +30,24 @@ const intake = { source: "manual", idempotencyKey: "qa-stable", quantity: 100, m
   eatenAt: new Date().toISOString(), product: { id: "qa-product", name: "QA oats", nutrients: { calories: 100, protein: 10 } } };
 
 describe("canonical rewards through actual SQLite storage and service", () => {
+  it.each(assistantCompanionKinds)("restores existing appearance %s and balance through SQLite restart", async (kind) => {
+    const database = new DatabaseSync(config.sqlitePath);
+    const assistant = { ...createInitialProfileState(user).assistant, companionKind: kind, assistantAvatar: kind };
+    const now = new Date().toISOString();
+    try {
+      database.prepare("INSERT INTO profile_states(user_id,daily_calories,goal,maintenance_calories,assistant_json,updated_at) VALUES (?,?,?,?,?,?)")
+        .run(user.id, 2300, "maintain", 2300, JSON.stringify(assistant), now);
+      database.prepare("INSERT INTO snapshots(user_id,companion_json,updated_at) VALUES (?,?,?)")
+        .run(user.id, JSON.stringify({ coins: 9 }), now);
+    } finally { database.close(); }
+    expect((await service.getCompanionState(user)).coins).toBe(9);
+    expect((await service.getProfileState(user)).assistant).toMatchObject({ companionKind: kind, assistantAvatar: kind });
+    storage.close(); storage = await createSqliteStorage(config);
+    service = createStateService({ stateRepository: createStateRepository(storage) });
+    expect((await service.getProfileState(user)).assistant).toMatchObject({ companionKind: kind, assistantAvatar: kind });
+    expect((await service.getCompanionState(user)).coins).toBe(9);
+  });
+
   it("automatically awards confirmed food, rejects balance injection and preserves progress through restore/restart", async () => {
     const before = await service.getCompanionState(user);
     const result = await service.addProductIntake(user, intake);

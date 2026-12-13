@@ -1,10 +1,12 @@
 import policy from "./companionPolicyData.json" with { type: "json" };
+import { isCatalogCompanionKind } from "../../contracts/assistantCompanionKinds.mjs";
 import { createHash } from "node:crypto";
 import { normalizeCompanionState, StateApiError } from "../lib/domain.mjs";
 
 export const companionCatalog = policy.catalog;
 if (new Set(companionCatalog.map((item) => item.id)).size !== companionCatalog.length ||
     companionCatalog.some((item) => !Number.isSafeInteger(item.price) || item.price < 0) ||
+    companionCatalog.some((item) => (item.slot === "companion" || item.companionKind !== undefined) && !isCatalogCompanionKind(item.companionKind)) ||
     policy.rewards.some((reward) => ![reward.xp, reward.coins].every((value) => Number.isSafeInteger(value) && value >= 0))) {
   throw new Error("Invalid companion policy.");
 }

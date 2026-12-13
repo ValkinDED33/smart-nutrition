@@ -39,6 +39,7 @@ import {
   saveMealTemplate,
   saveProduct,
   updateMealEntry,
+  replaceMealState,
   type MealState,
 } from "../features/meal/mealSlice";
 import {
@@ -71,18 +72,22 @@ import {
   syncWaterTargetFromWeight,
   type WaterState,
 } from "../features/water/waterSlice";
-import { clearSyncOutbox, enqueueSyncOutbox } from "../shared/lib/syncOutbox";
+import { getSyncOutboxMeta, enqueueSyncOutbox } from "../shared/lib/syncOutbox";
 import type { CompanionState } from "../companion";
 import {
   calculateAdaptiveCalorieTarget,
   calculateAverageDailyCalories,
 } from "@domain/profile/adaptiveGoal";
-import { buildAppSnapshot } from "@domain/appSnapshot";
-import { writeCachedRemoteSnapshot } from "../shared/lib/remoteStateCache";
+import { captureRemoteStateOwner, isCurrentRemoteStateMeta } from "../shared/lib/remoteStateCache";
+import { createRemoteProfileSaveScope, type RemoteProfileSaveScope } from "../shared/api/authRemote";
+import { hydrateCanonicalCompanion } from "../features/companion/companionCloudSync";
 
 type SyncState = {
   auth: {
     cloudMeta: AppSnapshotMeta | null;
+    user: { id: string } | null;
+    isAuthenticated: boolean;
+    activeSyncRequestId?: string | null;
   };
   profile: ProfileState;
   meal: MealState;
@@ -103,27 +108,10 @@ type RemoteSyncListenerApi = Parameters<
   ? Api
   : never;
 
-type CloudSyncTask = (state: SyncState) => Promise<RemoteSyncResult>;
+type CloudSyncTask = (state: SyncState, scope: RemoteProfileSaveScope) => Promise<RemoteSyncResult>;
 
-const syncWholeMealState = async (state: SyncState) => {
-  return syncRemoteMealState(state.meal);
-};
-
-const writeCachedSnapshotFromState = (
-  state: SyncState,
-  meta: AppSnapshotMeta | null | undefined
-) => {
-  writeCachedRemoteSnapshot(
-    buildAppSnapshot({
-      profile: state.profile,
-      meal: state.meal,
-      water: state.water,
-      fridge: state.fridge,
-      community: state.community,
-      companion: state.companion,
-      meta,
-    })
-  );
+const syncWholeMealState = (state: SyncState, scope: RemoteProfileSaveScope) => {
+  return syncRemoteMealState(state.meal, scope);
 };
 
 const maybeApplyAutomaticAdaptiveTarget = (
@@ -151,12 +139,14 @@ const maybeApplyAutomaticAdaptiveTarget = (
   }
 };
 
-export const remoteSyncListenerMiddleware = createListenerMiddleware();
+export const remoteSyncListenerMiddleware = createListenerMiddleware<SyncState>();
 let listenersRegistered = false;
 
 const SYNC_ERROR_MESSAGE = "Cloud sync could not save the latest change.";
 const WATER_SYNC_DEBOUNCE_MS = 250;
 let cloudSyncQueue: Promise<void> = Promise.resolve();
+let pendingSyncs = 0;
+let pendingMealSyncs = 0;
 
 const getRemoteSyncErrorMessage = (result: RemoteSyncResult) =>
   resolveCloudSyncFailureMessage({
@@ -169,38 +159,70 @@ const getRemoteSyncErrorMessage = (result: RemoteSyncResult) =>
 
 const runCloudSync = async (
   listenerApi: RemoteSyncListenerApi,
-  task: CloudSyncTask
+  task: CloudSyncTask,
+  expectsMeal = false
 ) => {
+  const ownerId = captureRemoteStateOwner().ownerUserId;
+  if (!ownerId) return;
+  const scope = createRemoteProfileSaveScope(ownerId, undefined, () => {
+    const state = getStateSnapshot(listenerApi.getState());
+    return state.auth.isAuthenticated && state.auth.user?.id === ownerId;
+  });
   const execute = async () => {
+    try { scope.assertCurrent(); } catch { return; }
+    if (!isCloudSyncActive()) return;
+    if (getStateSnapshot(listenerApi.getState()).auth.activeSyncRequestId) {
+      const outbox = enqueueSyncOutbox(SYNC_ERROR_MESSAGE);
+      listenerApi.dispatch(hydrateSyncOutbox(outbox));
+      listenerApi.dispatch(markSyncError(SYNC_ERROR_MESSAGE));
+      return;
+    }
     listenerApi.dispatch(markSyncStarted());
 
     try {
       const stateBeforeSync = getStateSnapshot(listenerApi.getState());
-      const result = await task(stateBeforeSync);
+      const result = await task(stateBeforeSync, scope);
+      scope.assertCurrent();
 
       if (result.ok) {
+        if (!isCurrentRemoteStateMeta(result.meta) || (expectsMeal && !result.meal)) throw new Error(SYNC_ERROR_MESSAGE);
         const stateAfterSync = getStateSnapshot(listenerApi.getState());
-        const clearedOutbox = clearSyncOutbox();
-        writeCachedSnapshotFromState(stateAfterSync, result.meta);
-        listenerApi.dispatch(hydrateSyncOutbox(clearedOutbox));
+        const unchanged = stateAfterSync.profile === stateBeforeSync.profile && stateAfterSync.meal === stateBeforeSync.meal &&
+          stateAfterSync.water === stateBeforeSync.water && stateAfterSync.fridge === stateBeforeSync.fridge &&
+          stateAfterSync.community === stateBeforeSync.community && stateAfterSync.companion === stateBeforeSync.companion;
+        if (expectsMeal && pendingMealSyncs === 1 && stateAfterSync.meal === stateBeforeSync.meal) {
+          hydrateCanonicalCompanion(listenerApi.dispatch, result.companion);
+          listenerApi.dispatch(replaceMealState(result.meal));
+        }
+        scope.assertCurrent();
+        const outbox = !unchanged && pendingSyncs === 1
+          ? enqueueSyncOutbox(SYNC_ERROR_MESSAGE) : getSyncOutboxMeta();
+        listenerApi.dispatch(hydrateSyncOutbox(outbox));
         listenerApi.dispatch(setCloudMeta(result.meta ?? null));
-        listenerApi.dispatch(markSyncSuccess(result.meta?.updatedAt ?? undefined));
+        if (outbox.pendingChanges === 0 && unchanged && pendingSyncs === 1) listenerApi.dispatch(markSyncSuccess(result.meta?.updatedAt ?? undefined));
         return;
       }
 
       const nextOutbox = enqueueSyncOutbox(getRemoteSyncErrorMessage(result));
       listenerApi.dispatch(hydrateSyncOutbox(nextOutbox));
-      listenerApi.dispatch(setCloudMeta(result.meta ?? null));
       listenerApi.dispatch(markSyncError(nextOutbox.lastError ?? getRemoteSyncErrorMessage(result)));
     } catch (error) {
       void error;
+      try { scope.assertCurrent(); } catch { return; }
       const nextOutbox = enqueueSyncOutbox(SYNC_ERROR_MESSAGE);
       listenerApi.dispatch(hydrateSyncOutbox(nextOutbox));
       listenerApi.dispatch(markSyncError(nextOutbox.lastError ?? SYNC_ERROR_MESSAGE));
     }
   };
 
-  const queuedSync = cloudSyncQueue.catch(() => undefined).then(execute);
+  pendingSyncs += 1;
+  if (expectsMeal) pendingMealSyncs += 1;
+  const queuedSync = cloudSyncQueue.catch(() => undefined).then(async () => {
+    try { await execute(); } finally {
+      pendingSyncs -= 1;
+      if (expectsMeal) pendingMealSyncs -= 1;
+    }
+  });
   cloudSyncQueue = queuedSync.catch(() => undefined);
   await queuedSync;
 };
@@ -238,7 +260,7 @@ export const registerRemoteSyncListeners = () => {
         return;
       }
 
-      await runCloudSync(listenerApi, (state) => syncRemoteProfileState(state.profile));
+      await runCloudSync(listenerApi, (state, scope) => syncRemoteProfileState(state.profile, scope));
     },
   });
 
@@ -253,14 +275,15 @@ export const registerRemoteSyncListeners = () => {
       resetWaterTracker
     ),
     effect: async (_, listenerApi) => {
+      const owner = captureRemoteStateOwner();
       listenerApi.cancelActiveListeners();
       await listenerApi.delay(WATER_SYNC_DEBOUNCE_MS);
 
-      if (!isCloudSyncActive()) {
+      if (!isCloudSyncActive() || !owner.isCurrent()) {
         return;
       }
 
-      await runCloudSync(listenerApi, (state) => syncRemoteWaterState(state.water));
+      await runCloudSync(listenerApi, (state, scope) => syncRemoteWaterState(state.water, scope));
     },
   });
 
@@ -271,7 +294,7 @@ export const registerRemoteSyncListeners = () => {
         return;
       }
 
-      await runCloudSync(listenerApi, (state) => syncRemoteFridgeState(state.fridge));
+      await runCloudSync(listenerApi, (state, scope) => syncRemoteFridgeState(state.fridge, scope));
     },
   });
 
@@ -296,7 +319,7 @@ export const registerRemoteSyncListeners = () => {
         return;
       }
 
-      await runCloudSync(listenerApi, (state) => syncRemoteProfileState(state.profile));
+      await runCloudSync(listenerApi, (state, scope) => syncRemoteProfileState(state.profile, scope));
     },
   });
 
@@ -307,16 +330,11 @@ export const registerRemoteSyncListeners = () => {
         return;
       }
 
-      await runCloudSync(listenerApi, async (state) => {
-        const entry = state.meal.items[0];
-
-        if (!entry) {
-          return syncWholeMealState(state);
-        }
-
-        const granularResult = await createRemoteMealEntries([entry]);
-        return granularResult.ok ? granularResult : syncWholeMealState(state);
-      });
+      const entry = getStateSnapshot(listenerApi.getState()).meal.items[0];
+      await runCloudSync(listenerApi, (_state, scope) => {
+        if (!entry) throw new Error(SYNC_ERROR_MESSAGE);
+        return createRemoteMealEntries([entry], scope);
+      }, true);
     },
   });
 
@@ -327,10 +345,7 @@ export const registerRemoteSyncListeners = () => {
         return;
       }
 
-      await runCloudSync(listenerApi, async (state) => {
-        const granularResult = await createRemoteMealEntries(action.payload);
-        return granularResult.ok ? granularResult : syncWholeMealState(state);
-      });
+      await runCloudSync(listenerApi, (_state, scope) => createRemoteMealEntries(action.payload, scope), true);
     },
   });
 
@@ -341,10 +356,7 @@ export const registerRemoteSyncListeners = () => {
         return;
       }
 
-      await runCloudSync(listenerApi, async (state) => {
-        const granularResult = await deleteRemoteMealEntry(action.payload);
-        return granularResult.ok ? granularResult : syncWholeMealState(state);
-      });
+      await runCloudSync(listenerApi, (_state, scope) => deleteRemoteMealEntry(action.payload, scope), true);
     },
   });
 
@@ -355,16 +367,11 @@ export const registerRemoteSyncListeners = () => {
         return;
       }
 
-      await runCloudSync(listenerApi, async (state) => {
-        const template = state.meal.templates[0];
-
-        if (!template) {
-          return syncWholeMealState(state);
-        }
-
-        const granularResult = await createRemoteMealTemplate(template);
-        return granularResult.ok ? granularResult : syncWholeMealState(state);
-      });
+      const template = getStateSnapshot(listenerApi.getState()).meal.templates[0];
+      await runCloudSync(listenerApi, (_state, scope) => {
+        if (!template) throw new Error(SYNC_ERROR_MESSAGE);
+        return createRemoteMealTemplate(template, scope);
+      }, true);
     },
   });
 
@@ -375,10 +382,7 @@ export const registerRemoteSyncListeners = () => {
         return;
       }
 
-      await runCloudSync(listenerApi, async (state) => {
-        const granularResult = await deleteRemoteMealTemplate(action.payload);
-        return granularResult.ok ? granularResult : syncWholeMealState(state);
-      });
+      await runCloudSync(listenerApi, (_state, scope) => deleteRemoteMealTemplate(action.payload, scope), true);
     },
   });
 
@@ -389,7 +393,7 @@ export const registerRemoteSyncListeners = () => {
         return;
       }
 
-      await runCloudSync(listenerApi, (state) => syncWholeMealState(state));
+      await runCloudSync(listenerApi, syncWholeMealState, true);
     },
   });
 
@@ -400,10 +404,7 @@ export const registerRemoteSyncListeners = () => {
         return;
       }
 
-      await runCloudSync(listenerApi, async (state) => {
-        const granularResult = await saveRemoteMealProduct("saved", action.payload);
-        return granularResult.ok ? granularResult : syncWholeMealState(state);
-      });
+      await runCloudSync(listenerApi, (_state, scope) => saveRemoteMealProduct("saved", action.payload, scope), true);
     },
   });
 
@@ -414,10 +415,7 @@ export const registerRemoteSyncListeners = () => {
         return;
       }
 
-      await runCloudSync(listenerApi, async (state) => {
-        const granularResult = await deleteRemoteMealProduct("saved", action.payload);
-        return granularResult.ok ? granularResult : syncWholeMealState(state);
-      });
+      await runCloudSync(listenerApi, (_state, scope) => deleteRemoteMealProduct("saved", action.payload, scope), true);
     },
   });
 
@@ -428,10 +426,7 @@ export const registerRemoteSyncListeners = () => {
         return;
       }
 
-      await runCloudSync(listenerApi, async (state) => {
-        const granularResult = await saveRemoteMealProduct("recent", action.payload);
-        return granularResult.ok ? granularResult : syncWholeMealState(state);
-      });
+      await runCloudSync(listenerApi, (_state, scope) => saveRemoteMealProduct("recent", action.payload, scope), true);
     },
   });
 };
