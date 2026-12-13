@@ -18,6 +18,9 @@ const OWNER = "meal-http-a";
 const OTHER = "meal-http-b";
 const ORIGIN = "http://localhost:5217";
 const RECEIPT_VERSION = "2026-12-12T13:00:00Z";
+const BASE_VERSION = "2026-12-12T12:00:00Z";
+const DRAFT_REQUEST_ID = "draft-request";
+const STATE_VERSION_HEADER = "X-State-Version";
 const NEWER_VERSION = "2026-12-12T14:00:00Z";
 const SYNTHETIC_PHOTO = "synthetic-photo";
 const product: Product = { id: "meal-http-product", name: "QA oats", unit: "g", source: "Manual", nutrients: createEmptyNutrients() };
@@ -34,7 +37,7 @@ const cases = [
   { name: "saveProduct", path: "/meal-products/saved", run: (scope?: RemoteProfileSaveScope) => upsertRemoteMealProduct("saved", product, scope) },
   { name: "deleteProduct", path: `/meal-products/saved/${product.id}`, run: (scope?: RemoteProfileSaveScope) => removeRemoteMealProduct("saved", product.id, scope) },
 ];
-const snapshot = () => ({ profile: null, meal: createInitialMealState(), water: null, fridge: null, community: null, updatedAt: "2026-12-12T12:00:00Z" });
+const snapshot = () => ({ profile: null, meal: createInitialMealState(), water: null, fridge: null, community: null, updatedAt: BASE_VERSION });
 const response = () => new Response(JSON.stringify({ ok: true, meal, meta: { updatedAt: RECEIPT_VERSION, mealUpdatedAt: RECEIPT_VERSION } }));
 let fetchMock: ReturnType<typeof vi.fn>;
 beforeEach(async () => {
@@ -52,29 +55,29 @@ afterEach(() => {
 
 describe("owner-bound canonical meal HTTP mutations", () => {
   it.each(["save", "discard", "apply"] as const)("confirms %s only through the dedicated owner-bound command and matching receipt", async (operation) => {
-    const body = { requestId: "draft-request", expectedRevision: null, originalEntry: entry,
+    const body = { requestId: DRAFT_REQUEST_ID, expectedRevision: null, originalEntry: entry,
       input: { product, quantityInput: "", mealType: entry.mealType, searchQuery: "QA" } };
     const draft = { ...body.input, entryId: entry.id, ownerUserId: OWNER, requestId: body.requestId,
       revision: RECEIPT_VERSION, updatedAt: RECEIPT_VERSION, originalFingerprint: "a".repeat(64) };
     const canonical = { ...meal, entryDrafts: operation === "save" ? [draft] : [],
       entryDraftReceipts: [{ requestId: body.requestId, ownerUserId: OWNER, commandHash: "b".repeat(64), updatedAt: RECEIPT_VERSION }] };
     fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({ meal: canonical, meta: { updatedAt: RECEIPT_VERSION, mealUpdatedAt: RECEIPT_VERSION } })));
-    expect(await mutateRemoteMealEntry(operation, entry.id, body, "2026-12-12T12:00:00Z", createRemoteProfileSaveScope(OWNER))).toMatchObject({ ok: true, meal: canonical });
+    expect(await mutateRemoteMealEntry(operation, entry.id, body, BASE_VERSION, createRemoteProfileSaveScope(OWNER))).toMatchObject({ ok: true, meal: canonical });
     const [url, options] = fetchMock.mock.calls[1]! as [string, RequestInit];
     expect(new URL(url).pathname).toBe(`/api/${operation === "apply" ? "meal-entries" : "meal-entry-drafts"}/${entry.id}`);
     expect(new URL(url).searchParams.get("expectedUserId")).toBe(OWNER);
     expect(options.method).toBe(operation === "apply" ? "PATCH" : operation === "discard" ? "DELETE" : "PUT");
-    expect(new Headers(options.headers).get("X-State-Version")).toBe("2026-12-12T12:00:00Z");
+    expect(new Headers(options.headers).get(STATE_VERSION_HEADER)).toBe(BASE_VERSION);
     expect(readCachedRemoteSnapshot()?.meal).toEqual(canonical);
   });
   it.each(["old-backend", "missing-ack", "wrong-owner", "missing-drafts"])("does not cache or fall back on a %s draft receipt", async (failure) => {
     const before = readCachedRemoteSnapshot();
     const raw = { ...meal, entryDrafts: [], entryDraftReceipts: failure === "missing-ack" ? [] :
-      [{ requestId: "draft-request", ownerUserId: failure === "wrong-owner" ? OTHER : OWNER, commandHash: "b".repeat(64), updatedAt: RECEIPT_VERSION }] };
+      [{ requestId: DRAFT_REQUEST_ID, ownerUserId: failure === "wrong-owner" ? OTHER : OWNER, commandHash: "b".repeat(64), updatedAt: RECEIPT_VERSION }] };
     if (failure === "missing-drafts") delete (raw as { entryDrafts?: unknown[] }).entryDrafts;
     fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({ meal: raw, meta: { updatedAt: RECEIPT_VERSION, mealUpdatedAt: RECEIPT_VERSION } }), { status: failure === "old-backend" ? 404 : 200 }));
-    expect(await mutateRemoteMealEntry("discard", entry.id, { requestId: "draft-request", expectedRevision: RECEIPT_VERSION },
-      "2026-12-12T12:00:00Z", createRemoteProfileSaveScope(OWNER))).toMatchObject({ ok: false });
+    expect(await mutateRemoteMealEntry("discard", entry.id, { requestId: DRAFT_REQUEST_ID, expectedRevision: RECEIPT_VERSION },
+      BASE_VERSION, createRemoteProfileSaveScope(OWNER))).toMatchObject({ ok: false });
     expect(fetchMock).toHaveBeenCalledTimes(2);
     expect(readCachedRemoteSnapshot()).toEqual(before);
   });
@@ -82,9 +85,9 @@ describe("owner-bound canonical meal HTTP mutations", () => {
     writeCachedRemoteMeta({ updatedAt: NEWER_VERSION });
     fetchMock.mockResolvedValueOnce(new Response("{}", { status: 409 }));
     await mutateRemoteMealEntry("discard", entry.id, { requestId: "same-request", expectedRevision: RECEIPT_VERSION },
-      "2026-12-12T12:00:00Z", createRemoteProfileSaveScope(OWNER));
+      BASE_VERSION, createRemoteProfileSaveScope(OWNER));
     const options = fetchMock.mock.calls[1]![1] as RequestInit;
-    expect(new Headers(options.headers).get("X-State-Version")).toBe("2026-12-12T12:00:00Z");
+    expect(new Headers(options.headers).get(STATE_VERSION_HEADER)).toBe(BASE_VERSION);
   });
   it("binds photo analysis to its current owner and supports cancellation", async () => {
     const data = { dishName: "QA meal", items: [] };
@@ -223,7 +226,7 @@ describe("owner-bound canonical meal HTTP mutations", () => {
     fetchMock.mockResolvedValueOnce(response());
     expect((await run()).ok).toBe(true);
     for (const [, options] of [fetchMock.mock.calls[1]!, fetchMock.mock.calls[3]!] as [string, RequestInit][]) {
-      expect(new Headers(options.headers).get("X-State-Version")).toBe(snapshot().updatedAt);
+      expect(new Headers(options.headers).get(STATE_VERSION_HEADER)).toBe(snapshot().updatedAt);
     }
   });
 
@@ -243,7 +246,7 @@ describe("owner-bound canonical meal HTTP mutations", () => {
   });
 
   it("rejects an older meal version even when its overall version is newer", async () => {
-    writeCachedRemoteMeta({ updatedAt: "2026-12-12T12:00:00Z", mealUpdatedAt: NEWER_VERSION });
+    writeCachedRemoteMeta({ updatedAt: BASE_VERSION, mealUpdatedAt: NEWER_VERSION });
     fetchMock.mockResolvedValueOnce(response());
     expect(await addRemoteMealEntries([entry])).toMatchObject({ ok: false, code: "STATE_CONFLICT" });
     expect(readCachedRemoteSnapshot()?.meal).toEqual(snapshot().meal);

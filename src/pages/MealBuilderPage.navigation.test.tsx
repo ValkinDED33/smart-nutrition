@@ -15,7 +15,7 @@ const HISTORY_BACK_LABEL = "history back";
 const fixture = vi.hoisted(() => ({ language: "en", mobile: false, items: [], totals: { calories: 0 } }));
 vi.mock("react-redux", () => ({ useSelector: (selector: (state: RootState) => unknown) => selector({ profile: {
   dailyCalories: 2000, assistant: { name: "QA", companionKind: "robot" },
-} } as unknown as RootState) }));
+}, meal: { items: fixture.items, entryDrafts: [], entryDraftReceipts: [] } } as unknown as RootState) }));
 vi.mock("../features/meal/selectors", () => ({ selectTodayMealItems: () => fixture.items, selectTodayMealTotalNutrients: () => fixture.totals }));
 vi.mock("../shared/language", () => ({ useLanguage: () => ({ appLanguage: fixture.language, t: (key: string) => key }) }));
 vi.mock("@features/assistant/EcosystemPulse", () => ({ EcosystemPulse: () => null }));

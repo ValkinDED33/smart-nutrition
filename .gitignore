@@ -9,6 +9,7 @@ lerna-debug.log*
 
 # Codex local/runtime artifacts
 .codex/
+.codex-attachments/
 .codex-remote-attachments/
 .codex-*.log
 tmp-vite-*.log
