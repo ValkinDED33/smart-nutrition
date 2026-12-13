@@ -1,7 +1,7 @@
 import crypto from "node:crypto";
 import { normalizeOnboardingDraft } from "../../contracts/onboardingDraft.mjs";
 import { createEmptyNutrients, StateApiError } from "../lib/domain.mjs";
-import { requireMealEntryCommand } from "../lib/mealEntryDrafts.mjs";
+import { requireMealEntryCommand, requireMealIntakeCommand } from "../lib/mealEntryDrafts.mjs";
 
 const isRecord = (value) => Boolean(value) && typeof value === "object" && !Array.isArray(value);
 
@@ -206,6 +206,11 @@ export const createStateService = ({ stateRepository }) => {
     if (typeof stateRepository.mutateMealEntry !== "function") throw new StateApiError("STATE_SYNC_UNAVAILABLE", "Meal entry drafts are not supported by this storage adapter.");
     return requireSavedState(await stateRepository.mutateMealEntry(user.id, command, syncContext));
   };
+  const mutateMealIntakeDraft = async (user, operation, draftId, body, syncContext) => {
+    const command = requireMealIntakeCommand(operation, draftId, body, syncContext);
+    if (typeof stateRepository.mutateMealIntakeDraft !== "function") throw new StateApiError("STATE_SYNC_UNAVAILABLE", "Product intake drafts are not supported by this storage adapter.");
+    return requireSavedState(await stateRepository.mutateMealIntakeDraft(user.id, command, syncContext));
+  };
   const prepareProfile = async (user, value) => {
     const profile = requireProfileState(value);
     if (!profile.onboardingDraft) return profile;
@@ -245,6 +250,8 @@ export const createStateService = ({ stateRepository }) => {
   saveMealEntryDraft: (user, entryId, body, syncContext) => mutateMealEntry(user, "save", entryId, body, syncContext),
   discardMealEntryDraft: (user, entryId, body, syncContext) => mutateMealEntry(user, "discard", entryId, body, syncContext),
   updateMealEntry: (user, entryId, body, syncContext) => mutateMealEntry(user, "apply", entryId, body, syncContext),
+  saveMealIntakeDraft: (user, draftId, body, syncContext) => mutateMealIntakeDraft(user, "save", draftId, body, syncContext),
+  discardMealIntakeDraft: (user, draftId, body, syncContext) => mutateMealIntakeDraft(user, "discard", draftId, body, syncContext),
 
   getMealStateReceipt: async (user) => {
     try {
@@ -336,10 +343,30 @@ export const createStateService = ({ stateRepository }) => {
       message: null,
     };
 
-    const meal = await stateRepository.addMealEntries(user.id, [entry], syncContext);
+    const completion = requestBody.draftCompletion;
+    let meal;
+    if (completion !== undefined) {
+      requireRecord(completion, "INVALID_MEAL_DRAFT", "Invalid product intake draft completion.");
+      if (syncContext?.baseVersion != null && syncContext.baseVersion !== completion.baseVersion) {
+        throw new StateApiError("STATE_CONFLICT", "Draft completion version differs from the request version.");
+      }
+      meal = await mutateMealIntakeDraft(user, "apply", completion.draftId, {
+        requestId: intake.idempotencyKey,
+        expectedRevision: completion.expectedRevision,
+        input: { product, quantityInput: String(intake.quantity), mealType: intake.mealType, origin: entry.origin },
+        entry: { id: entry.id, ...(requestBody.eatenAt === undefined ? {} : { eatenAt: requestBody.eatenAt }) },
+      }, { ...syncContext, baseVersion: completion.baseVersion });
+    } else {
+      meal = await stateRepository.addMealEntries(user.id, [entry], syncContext);
+    }
+    if (!Array.isArray(meal?.items) || !meal.items.some((item) => item.id === entry.id)) {
+      throw new StateApiError("STATE_SYNC_UNAVAILABLE", "The product intake could not be confirmed. Refresh before retrying.");
+    }
 
+    let libraryWriteFailed = false;
     if (intake.options.saveToLibrary) {
-      await stateRepository.upsertMealProduct(user.id, "saved", product, undefined);
+      try { await stateRepository.upsertMealProduct(user.id, "saved", product, undefined); }
+      catch { libraryWriteFailed = true; }
     }
 
     if (intake.options.submitToCatalog && submitCatalog) {
@@ -363,16 +390,21 @@ export const createStateService = ({ stateRepository }) => {
       }
     }
 
-    const canonicalMeal = (await stateRepository.getMealStateByUserId(user.id)) ?? meal;
-    const mealAdded = canonicalMeal?.items?.some((item) => item.id === entry.id) === true;
-    const librarySaved = intake.options.saveToLibrary
+    let canonicalMeal = meal;
+    try {
+      const latestMeal = await stateRepository.getMealStateByUserId(user.id);
+      if (Array.isArray(latestMeal?.items)) canonicalMeal = latestMeal;
+    } catch { /* The confirmed write remains authoritative if a secondary refresh fails. */ }
+    const canonicalEntry = canonicalMeal.items.find((item) => item.id === entry.id);
+    const mealAdded = Boolean(canonicalEntry);
+    const librarySaved = intake.options.saveToLibrary && !libraryWriteFailed
       ? canonicalMeal?.savedProducts?.some((item) => item.id === product.id) === true
       : false;
 
     return {
       ok: true,
       meal: canonicalMeal ?? meal,
-      entry,
+      entry: canonicalEntry ?? entry,
       product,
       outcomes: {
         mealAdded,

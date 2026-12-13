@@ -23,10 +23,16 @@ import {
   rememberRecentMealProductInCloud,
   updateMealEntryInCloud,
   MealEntryChangedError,
+  mutateMealEntryDraftInCloud,
+  mutateMealIntakeDraftInCloud,
+  addProductIntakeToCloud,
 } from "./mealCloudSync";
 import { replaceMealState } from "./mealSlice";
 
 const authApiMock = vi.hoisted(() => ({
+  mutateRemoteMealEntry: vi.fn(),
+  mutateRemoteMealIntakeDraft: vi.fn(),
+  createRemoteProductIntake: vi.fn(),
   createRemoteMealEntries: vi.fn(),
   createRemoteMealTemplate: vi.fn(),
   deleteRemoteMealEntry: vi.fn(),
@@ -38,6 +44,8 @@ const authApiMock = vi.hoisted(() => ({
 }));
 
 vi.mock("@shared/api/auth", async (original) => ({ ...await original<typeof import("@shared/api/auth")>(), ...authApiMock }));
+vi.mock("@shared/api/authRemote", async (original) => ({ ...await original<typeof import("@shared/api/authRemote")>(),
+  mutateRemoteMealEntry: authApiMock.mutateRemoteMealEntry, mutateRemoteMealIntakeDraft: authApiMock.mutateRemoteMealIntakeDraft }));
 
 const ENTRY_ID_ONE = "one";
 const TEMPLATE_ID_ONE = "template-one";
@@ -48,6 +56,10 @@ const REFRESH_DIARY_MESSAGE = "Refresh the diary before repeating";
 const NEWER_ENTRY_ID = "newer-entry";
 const RAW_MEAL_SYNC_ERROR = "Provider stack trace: meal write failed";
 const OWNER = "meal-sync-owner";
+const INTAKE_DRAFT_ID = "sync-product-draft";
+const INTAKE_REQUEST_ID = "sync-intake-request";
+const PENDING_LOCAL_CHANGE_MESSAGE = "Pending local change";
+const NEWER_MEAL_VERSION = "2026-12-12T14:00:00Z";
 const createStore = () => {
   const store = configureStore({ reducer: { auth: authReducer, profile: profileReducer, meal: mealReducer,
     water: waterReducer, fridge: fridgeReducer, community: communityReducer, companion: companionReducer } });
@@ -78,6 +90,18 @@ const createEntry = (id: string): MealEntry => ({
   origin: "manual",
 });
 
+const intakePayload = () => ({ source: "manual" as const, product: createEntry(ENTRY_ID_ONE).product, quantity: 100,
+  mealType: "breakfast" as const, idempotencyKey: INTAKE_REQUEST_ID,
+  draftCompletion: { draftId: INTAKE_DRAFT_ID, expectedRevision: TEMPLATE_CREATED_AT, baseVersion: TEMPLATE_CREATED_AT } });
+const intakeCloudCommands = [
+  { name: "save", run: (dispatch: ReturnType<typeof createStore>["dispatch"]) => mutateMealIntakeDraftInCloud(dispatch, "save", INTAKE_DRAFT_ID,
+    { requestId: INTAKE_REQUEST_ID, expectedRevision: null, input: { product: createEntry(ENTRY_ID_ONE).product, quantityInput: "", mealType: "breakfast", origin: "manual" } }, TEMPLATE_CREATED_AT),
+  mock: authApiMock.mutateRemoteMealIntakeDraft },
+  { name: "discard", run: (dispatch: ReturnType<typeof createStore>["dispatch"]) => mutateMealIntakeDraftInCloud(dispatch, "discard", INTAKE_DRAFT_ID,
+    { requestId: INTAKE_REQUEST_ID, expectedRevision: TEMPLATE_CREATED_AT }, TEMPLATE_CREATED_AT), mock: authApiMock.mutateRemoteMealIntakeDraft },
+  { name: "complete", run: (dispatch: ReturnType<typeof createStore>["dispatch"]) => addProductIntakeToCloud(dispatch, intakePayload()), mock: authApiMock.createRemoteProductIntake },
+];
+
 describe("mealCloudSync", () => {
   beforeEach(() => {
     clearCachedRemoteState();
@@ -86,6 +110,134 @@ describe("mealCloudSync", () => {
     vi.resetAllMocks();
   });
   afterEach(() => { setCachedRemoteStateOwner(null); clearSyncOutbox(); });
+
+  it.each(intakeCloudCommands)("keeps unrelated pending outbox work after confirmed product draft $name", async ({ run, mock }) => {
+    const store = createStore();
+    store.dispatch(hydrateSyncOutbox(enqueueSyncOutbox("Unrelated pending profile change")));
+    const outbox = store.getState().auth.syncOutbox;
+    const meal = { ...createInitialMealState(), items: [createEntry(ENTRY_ID_ONE)] };
+    mock.mockResolvedValueOnce({ ok: true, meal, meta: { updatedAt: TEMPLATE_CREATED_AT, mealUpdatedAt: TEMPLATE_CREATED_AT } });
+    expect(await run(store.dispatch)).toMatchObject({ ok: true, meal });
+    expect(store.getState().meal.items).toEqual(meal.items);
+    expect(store.getState().auth.syncOutbox).toEqual(outbox);
+    expect(store.getState().auth.syncOutbox.pendingChanges).toBe(1);
+    expect(authApiMock.syncRemoteMealState).not.toHaveBeenCalled();
+  });
+
+  it("passes the exact product draft command, frozen version and owner scope to transport", async () => {
+    const store = createStore();
+    const body = { requestId: INTAKE_REQUEST_ID, expectedRevision: null, input: { product: createEntry(ENTRY_ID_ONE).product,
+      quantityInput: "", mealType: "breakfast" as const, origin: "manual" as const } };
+    authApiMock.mutateRemoteMealIntakeDraft.mockResolvedValueOnce({ ok: true, meal: createInitialMealState(), meta: null });
+    await mutateMealIntakeDraftInCloud(store.dispatch, "save", INTAKE_DRAFT_ID, body, TEMPLATE_CREATED_AT);
+    expect(authApiMock.mutateRemoteMealIntakeDraft).toHaveBeenCalledWith("save", INTAKE_DRAFT_ID, body, TEMPLATE_CREATED_AT,
+      expect.objectContaining({ expectedUserId: OWNER }));
+  });
+
+  it("keeps completion payload identity and frozen draft context through cloud transport", async () => {
+    const store = createStore(); const payload = intakePayload();
+    authApiMock.createRemoteProductIntake.mockResolvedValueOnce({ ok: false, code: "REMOTE_UNAVAILABLE" });
+    await expect(addProductIntakeToCloud(store.dispatch, payload)).rejects.toThrow(MEAL_SYNC_FAILED_MESSAGE);
+    authApiMock.createRemoteProductIntake.mockResolvedValueOnce({ ok: true, meal: createInitialMealState(), meta: null });
+    await addProductIntakeToCloud(store.dispatch, payload);
+    expect(authApiMock.createRemoteProductIntake).toHaveBeenCalledTimes(2);
+    for (const [command, scope] of authApiMock.createRemoteProductIntake.mock.calls) {
+      expect(command).toBe(payload);
+      expect(command.draftCompletion).toEqual(payload.draftCompletion);
+      expect(scope.expectedUserId).toBe(OWNER);
+    }
+    expect(authApiMock.syncRemoteMealState).not.toHaveBeenCalled();
+  });
+
+  it.each(["save", "discard"] as const)("reports product draft %s conflict as MealEntryChangedError without replacing pending work", async (operation) => {
+    const store = createStore();
+    store.dispatch(hydrateSyncOutbox(enqueueSyncOutbox(PENDING_LOCAL_CHANGE_MESSAGE)));
+    const previous = store.getState().meal, outbox = store.getState().auth.syncOutbox;
+    authApiMock.mutateRemoteMealIntakeDraft.mockResolvedValueOnce({ ok: false, code: "STATE_CONFLICT" });
+    await expect(mutateMealIntakeDraftInCloud(store.dispatch, operation, INTAKE_DRAFT_ID,
+      { requestId: INTAKE_REQUEST_ID, expectedRevision: TEMPLATE_CREATED_AT }, TEMPLATE_CREATED_AT)).rejects.toBeInstanceOf(MealEntryChangedError);
+    expect(store.getState().meal).toBe(previous);
+    expect(store.getState().auth.syncOutbox).toEqual(outbox);
+    expect(authApiMock.pullRemoteAppSnapshot).not.toHaveBeenCalled();
+    expect(authApiMock.syncRemoteMealState).not.toHaveBeenCalled();
+  });
+
+  it("recovers a product draft conflict by reading canonical state, never by snapshot replacement", async () => {
+    const store = createStore();
+    const canonical = { ...createInitialMealState(), items: [createEntry(NEWER_ENTRY_ID)] };
+    authApiMock.mutateRemoteMealIntakeDraft.mockResolvedValueOnce({ ok: false, code: "STATE_CONFLICT" });
+    authApiMock.pullRemoteAppSnapshot.mockResolvedValueOnce({ profile: null, meal: canonical, water: null, fridge: null, community: null,
+      updatedAt: TEMPLATE_CREATED_AT, mealUpdatedAt: TEMPLATE_CREATED_AT });
+    await expect(mutateMealIntakeDraftInCloud(store.dispatch, "discard", INTAKE_DRAFT_ID,
+      { requestId: INTAKE_REQUEST_ID, expectedRevision: TEMPLATE_CREATED_AT }, TEMPLATE_CREATED_AT)).rejects.toBeInstanceOf(MealEntryChangedError);
+    expect(store.getState().meal.items).toEqual(canonical.items);
+    expect(authApiMock.pullRemoteAppSnapshot).toHaveBeenCalledOnce();
+    expect(authApiMock.syncRemoteMealState).not.toHaveBeenCalled();
+  });
+
+  it.each(intakeCloudCommands)("leaves product draft $name and unrelated work untouched when confirmation is unavailable", async ({ run, mock }) => {
+    const store = createStore();
+    store.dispatch(hydrateSyncOutbox(enqueueSyncOutbox(PENDING_LOCAL_CHANGE_MESSAGE)));
+    const previous = store.getState().meal, outbox = store.getState().auth.syncOutbox;
+    mock.mockResolvedValueOnce({ ok: false, code: "STATE_SYNC_UNAVAILABLE", status: 501 });
+    await expect(run(store.dispatch)).rejects.toThrow();
+    expect(store.getState().meal).toBe(previous);
+    expect(store.getState().auth.syncOutbox).toEqual(outbox);
+    expect(authApiMock.pullRemoteAppSnapshot).not.toHaveBeenCalled();
+    expect(authApiMock.syncRemoteMealState).not.toHaveBeenCalled();
+  });
+
+  it.each(intakeCloudCommands)("refuses unowned product draft $name before transport", async ({ run, mock }) => {
+    setCachedRemoteStateOwner(null);
+    const dispatch = vi.fn();
+    await expect(run(dispatch as never)).rejects.toThrow(MEAL_SYNC_FAILED_MESSAGE);
+    expect(mock).not.toHaveBeenCalled();
+    expect(dispatch).not.toHaveBeenCalled();
+  });
+
+  it.each(intakeCloudCommands)("rechecks the version before applying product draft $name to Redux", async ({ run, mock }) => {
+    const store = createStore();
+    store.dispatch(hydrateSyncOutbox(enqueueSyncOutbox("Protect newer local state")));
+    const canonical = { ...store.getState().meal, items: [createEntry(NEWER_ENTRY_ID)] };
+    mock.mockImplementationOnce(async () => {
+      store.dispatch(replaceMealState(canonical));
+      writeCachedRemoteMeta({ updatedAt: NEWER_MEAL_VERSION, mealUpdatedAt: NEWER_MEAL_VERSION });
+      return { ok: true, meal: createInitialMealState(), meta: { updatedAt: TEMPLATE_CREATED_AT, mealUpdatedAt: TEMPLATE_CREATED_AT } };
+    });
+    await expect(run(store.dispatch)).rejects.toThrow();
+    expect(store.getState().meal.items).toEqual(canonical.items);
+    expect(store.getState().auth.syncOutbox.pendingChanges).toBe(1);
+    expect(authApiMock.pullRemoteAppSnapshot).not.toHaveBeenCalled();
+    expect(authApiMock.syncRemoteMealState).not.toHaveBeenCalled();
+  });
+
+  it.each(intakeCloudCommands.flatMap((command) => ["success", "conflict", "failure"].map((outcome) => ({ ...command, outcome }))))(
+    "does not apply late product draft $name ($outcome) to a replacement account", async ({ run, mock, outcome }) => {
+      const dispatch = vi.fn(); let finish!: (value: unknown) => void;
+      mock.mockReturnValueOnce(new Promise((resolve) => { finish = resolve; }));
+      const pending = run(dispatch as never);
+      setCachedRemoteStateOwner("meal-other-owner");
+      finish(outcome === "success" ? { ok: true, meal: createInitialMealState() }
+        : { ok: false, code: outcome === "conflict" ? "STATE_CONFLICT" : "REMOTE_UNAVAILABLE" });
+      await expect(pending).rejects.toThrow();
+      expect(dispatch).not.toHaveBeenCalled();
+      expect(authApiMock.pullRemoteAppSnapshot).not.toHaveBeenCalled();
+      expect(authApiMock.syncRemoteMealState).not.toHaveBeenCalled();
+    }
+  );
+
+  it.each(["save", "discard", "apply"] as const)("keeps unrelated pending outbox work after a confirmed draft %s", async (operation) => {
+    const store = createStore();
+    store.dispatch(hydrateSyncOutbox(enqueueSyncOutbox("Unrelated pending profile change")));
+    const outbox = store.getState().auth.syncOutbox;
+    const meal = { ...createInitialMealState(), items: [createEntry(ENTRY_ID_ONE)] };
+    authApiMock.mutateRemoteMealEntry.mockResolvedValueOnce({ ok: true, meal, meta: { updatedAt: TEMPLATE_CREATED_AT, mealUpdatedAt: TEMPLATE_CREATED_AT } });
+    await mutateMealEntryDraftInCloud(store.dispatch, operation, ENTRY_ID_ONE, { requestId: "draft", expectedRevision: null }, TEMPLATE_CREATED_AT);
+    expect(store.getState().auth.syncOutbox).toEqual(outbox);
+    expect(store.getState().auth.syncOutbox.pendingChanges).toBe(1);
+    expect(store.getState().meal.items).toEqual(meal.items);
+    expect(authApiMock.syncRemoteMealState).not.toHaveBeenCalled();
+  });
 
   it("rejects quick meal entry success without canonical backend meal state", async () => {
     const dispatch = vi.fn();
@@ -301,7 +453,7 @@ describe("mealCloudSync", () => {
 
   it("keeps unsynced changes on conflict and never claims the latest diary was loaded", async () => {
     const store = createStore();
-    store.dispatch(hydrateSyncOutbox(enqueueSyncOutbox("Pending local change")));
+    store.dispatch(hydrateSyncOutbox(enqueueSyncOutbox(PENDING_LOCAL_CHANGE_MESSAGE)));
     const previous = store.getState().meal;
     authApiMock.createRemoteMealEntries.mockResolvedValueOnce({ ok: false, code: "STATE_CONFLICT" });
     await expect(addMealEntriesToCloud(store.dispatch, previous, [createEntry(ENTRY_ID_ONE)]))
@@ -409,7 +561,7 @@ describe("mealCloudSync", () => {
     const newerMeal = { ...store.getState().meal, items: [createEntry(NEWER_ENTRY_ID)] };
     authApiMock.createRemoteMealEntries.mockImplementationOnce(async () => {
       store.dispatch(replaceMealState(newerMeal));
-      writeCachedRemoteMeta({ updatedAt: "2026-12-12T14:00:00Z", mealUpdatedAt: "2026-12-12T14:00:00Z" });
+      writeCachedRemoteMeta({ updatedAt: NEWER_MEAL_VERSION, mealUpdatedAt: NEWER_MEAL_VERSION });
       return { ok: true, meal: createInitialMealState(), meta: { updatedAt: "2026-12-12T13:00:00Z", mealUpdatedAt: "2026-12-12T13:00:00Z" } };
     });
     store.dispatch(hydrateSyncOutbox(enqueueSyncOutbox("Protect newer local state")));

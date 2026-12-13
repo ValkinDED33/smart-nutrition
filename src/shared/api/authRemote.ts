@@ -7,7 +7,7 @@ import type { AppSnapshot, AppSnapshotMeta } from "../types/appSnapshot";
 import type { MealEntry, MealTemplate } from "@domain/meal/types";
 import type { PhotoMealAnalysis } from "../types/photo";
 import type { Product } from "@domain/products/types";
-import { normalizeMealDraftState, type MealEntryDraftCommandBody } from "../../../contracts/mealEntryDraft.mjs";
+import { normalizeMealDraftProduct, normalizeMealDraftState, normalizeMealIntakeDraftInput, type MealEntryDraftCommandBody, type MealIntakeDraftCommandBody } from "../../../contracts/mealEntryDraft.mjs";
 import { getRemoteDeviceId } from "../lib/remoteDevice";
 import {
   clearCachedRemoteState,
@@ -136,6 +136,11 @@ export interface ProductIntakePayload {
   mealType: MealEntry["mealType"];
   eatenAt?: string;
   idempotencyKey: string;
+  draftCompletion?: {
+    draftId: string;
+    expectedRevision: string;
+    baseVersion: string;
+  };
   options?: {
     saveToLibrary?: boolean;
     submitToCatalog?: boolean;
@@ -1136,13 +1141,15 @@ const getRemoteMutationResult = async (
   scope?: RemoteProfileSaveScope,
   mealMutation = false,
   profileMutation = false,
-  validateReceipt?: (data: RemoteMutationResponse) => void
+  validateReceipt?: (data: RemoteMutationResponse) => void,
+  allowRefresh = true
 ): Promise<RemoteSyncResult> => {
   try {
     const { data } = await requestRemote<RemoteMutationResponse>(path, init, {
       requireAuth: true,
       withSyncContext: true,
       scope,
+      allowRefresh,
     });
     scope?.assertCurrent();
     validateReceipt?.(data);
@@ -1298,6 +1305,70 @@ export const updateRemoteProfileWithState = async (
 const getOwnerBoundMutationPath = (path: string, scope: RemoteProfileSaveScope) =>
   path + "?" + new URLSearchParams({ expectedUserId: scope.expectedUserId });
 
+const INTAKE_DRAFT_UNCONFIRMED_MESSAGE = "The product draft command was not confirmed by the backend.";
+const INTAKE_DRAFT_CHANGED_MESSAGE = "The product draft has already changed. Refresh before retrying.";
+
+const assertMealIntakeDraftReceipt = (
+  data: RemoteSyncResult,
+  requestId: string,
+  baseVersion: string,
+  expectedRevision: string | null,
+  ownerUserId: string,
+  completesIntake = false
+) => {
+  const raw = data.meal as { items?: MealEntry[]; entryDrafts?: unknown[]; entryDraftReceipts?: unknown[];
+    intakeDrafts?: unknown[]; intakeDraftReceipts?: unknown[] } | undefined;
+  const state = normalizeMealDraftState(raw, ownerUserId);
+  const receipts = state.intakeDraftReceipts.filter((receipt) => receipt.requestId === requestId);
+  if (data.ok === false || !Array.isArray(raw?.items) ||
+    !Array.isArray(raw.entryDrafts) || raw.entryDrafts.length !== state.entryDrafts.length ||
+    !Array.isArray(raw.entryDraftReceipts) || raw.entryDraftReceipts.length !== state.entryDraftReceipts.length ||
+    !Array.isArray(raw.intakeDrafts) || raw.intakeDrafts.length !== state.intakeDrafts.length ||
+    !Array.isArray(raw.intakeDraftReceipts) || raw.intakeDraftReceipts.length !== state.intakeDraftReceipts.length ||
+    !Number.isFinite(Date.parse(data.meta?.updatedAt ?? "")) || !Object.hasOwn(data.meta ?? {}, "mealUpdatedAt") ||
+    (data.meta?.mealUpdatedAt !== null && !Number.isFinite(Date.parse(data.meta?.mealUpdatedAt ?? ""))) ||
+    (completesIntake && !Number.isFinite(Date.parse(data.meta?.mealUpdatedAt ?? ""))) ||
+    receipts.length !== 1) {
+    throw new RemoteRequestError({ code: "STATE_SYNC_UNAVAILABLE", status: 503, message: INTAKE_DRAFT_UNCONFIRMED_MESSAGE });
+  }
+  const receipt = receipts[0]!;
+  const version = Date.parse(receipt.updatedAt);
+  if (version <= Date.parse(baseVersion) || (expectedRevision !== null && version <= Date.parse(expectedRevision)) ||
+    version > Date.parse(data.meta!.updatedAt!) || (completesIntake && version > Date.parse(data.meta!.mealUpdatedAt!))) {
+    throw new RemoteRequestError({ code: "STATE_CONFLICT", status: 409, message: INTAKE_DRAFT_CHANGED_MESSAGE });
+  }
+  return { state, receipt, items: raw.items };
+};
+
+export const mutateRemoteMealIntakeDraft = (
+  operation: "save" | "discard",
+  draftId: string,
+  body: MealIntakeDraftCommandBody,
+  baseVersion: string,
+  scope: RemoteProfileSaveScope
+): Promise<RemoteSyncResult> => {
+  if (!Number.isFinite(Date.parse(baseVersion)) ||
+    (body.expectedRevision !== null && (!Number.isFinite(Date.parse(body.expectedRevision)) || Date.parse(body.expectedRevision) > Date.parse(baseVersion))) ||
+    (operation === "discard" && body.expectedRevision === null)) {
+    return Promise.resolve({ ok: false, code: "STATE_CONFLICT", message: INTAKE_DRAFT_CHANGED_MESSAGE });
+  }
+  const commandScope = { ...scope, baseVersion };
+  const serializedBody = JSON.stringify(body);
+  const command = JSON.parse(serializedBody) as MealIntakeDraftCommandBody;
+  return getRemoteMutationResult(getOwnerBoundMutationPath(`/meal-intake-drafts/${encodeURIComponent(draftId)}`, commandScope), {
+    method: operation === "save" ? "PUT" : "DELETE", body: serializedBody, signal: scope.signal,
+  }, commandScope, true, false, (data) => {
+    const { state, receipt } = assertMealIntakeDraftReceipt(data, command.requestId, baseVersion, command.expectedRevision, scope.expectedUserId);
+    const draft = state.intakeDrafts.find((item) => item.draftId === draftId);
+    const expected = normalizeMealIntakeDraftInput(command.input);
+    if (operation === "save" ? !draft || !expected || draft.requestId !== command.requestId ||
+      draft.revision !== receipt.updatedAt || draft.updatedAt !== receipt.updatedAt ||
+      JSON.stringify(normalizeMealIntakeDraftInput(draft)) !== JSON.stringify(expected) : Boolean(draft)) {
+      throw new RemoteRequestError({ code: "STATE_CONFLICT", status: 409, message: INTAKE_DRAFT_CHANGED_MESSAGE });
+    }
+  }, false);
+};
+
 export const mutateRemoteMealEntry = (
   operation: "save" | "discard" | "apply",
   entryId: string,
@@ -1312,9 +1383,10 @@ export const mutateRemoteMealEntry = (
     method: operation === "apply" ? "PATCH" : operation === "discard" ? "DELETE" : "PUT",
     body: JSON.stringify(body), signal: scope.signal,
   }, commandScope, true, false, (data) => {
-    const raw = data.meal as { entryDrafts?: unknown[]; entryDraftReceipts?: unknown[] } | undefined;
+    const raw = data.meal as { items?: MealEntry[]; entryDrafts?: unknown[]; entryDraftReceipts?: unknown[] } | undefined;
     const state = normalizeMealDraftState(raw, scope.expectedUserId);
-    if (!Array.isArray(raw?.entryDrafts) || !Array.isArray(raw?.entryDraftReceipts) ||
+    if (!Array.isArray(raw?.items) || !Number.isFinite(Date.parse(data.meta?.updatedAt ?? "")) || !Number.isFinite(Date.parse(data.meta?.mealUpdatedAt ?? "")) ||
+      !Array.isArray(raw?.entryDrafts) || !Array.isArray(raw?.entryDraftReceipts) ||
       raw.entryDrafts.length !== state.entryDrafts.length || raw.entryDraftReceipts.length !== state.entryDraftReceipts.length ||
       !state.entryDraftReceipts.some((receipt) => receipt.requestId === body.requestId)) {
       throw new RemoteRequestError({ code: "STATE_SYNC_UNAVAILABLE", status: 503, message: "The draft command was not confirmed by the backend." });
@@ -1322,6 +1394,16 @@ export const mutateRemoteMealEntry = (
     const draft = state.entryDrafts.find((item) => item.entryId === entryId);
     if ((operation === "save" && draft?.requestId !== body.requestId) || (operation !== "save" && draft)) {
       throw new RemoteRequestError({ code: "STATE_CONFLICT", status: 409, message: "The saved draft has already changed. Refresh before retrying." });
+    }
+    if (operation === "apply") {
+      const current = raw.items.find((item) => item?.id === entryId);
+      const actual = normalizeMealDraftProduct(current?.product), expected = normalizeMealDraftProduct(body.input?.product);
+      if (actual) delete actual.status;
+      if (expected) delete expected.status;
+      if (!current || !body.input || current.quantity !== Number(body.input.quantityInput.replace(",", ".")) || current.mealType !== body.input.mealType ||
+        !actual || !expected || JSON.stringify(actual) !== JSON.stringify(expected)) {
+        throw new RemoteRequestError({ code: "STATE_CONFLICT", status: 409, message: "The edited entry has already changed. Refresh before retrying." });
+      }
     }
   });
 };
@@ -1447,28 +1529,80 @@ export const addRemoteProductIntake = async (
     };
   }
 
-  const mutationScope = scope ?? createRemoteProfileSaveScope(captureRemoteStateOwner().ownerUserId ?? "");
+  const ownerScope = scope ?? createRemoteProfileSaveScope(captureRemoteStateOwner().ownerUserId ?? "");
   try {
+    // Validate the same frozen JSON that was sent, not a caller's later edits.
+    const serializedPayload = JSON.stringify(payload);
+    const command = JSON.parse(serializedPayload) as ProductIntakePayload;
+    const completion = command.draftCompletion;
+    if (completion && (!completion.draftId || !command.idempotencyKey ||
+      !Number.isFinite(Date.parse(completion.baseVersion)) || !Number.isFinite(Date.parse(completion.expectedRevision)) ||
+      Date.parse(completion.expectedRevision) > Date.parse(completion.baseVersion))) {
+      throw new RemoteRequestError({ code: "STATE_CONFLICT", status: 409, message: INTAKE_DRAFT_CHANGED_MESSAGE });
+    }
+    const mutationScope = completion ? { ...ownerScope, baseVersion: completion.baseVersion } : ownerScope;
+    const expectedOrigin = completion ? normalizeMealDraftState(readCachedRemoteSnapshot()?.meal, mutationScope.expectedUserId).intakeDrafts
+      .find((draft) => draft.draftId === completion.draftId && draft.revision === completion.expectedRevision)?.origin : undefined;
     const { data } = await requestRemote<ProductIntakeResult>(
       getOwnerBoundMutationPath("/meal/product-intake", mutationScope),
       {
         method: "POST",
-        body: JSON.stringify(payload),
+        body: serializedPayload,
         signal: mutationScope.signal,
       },
       {
         requireAuth: true,
         withSyncContext: true,
         scope: mutationScope,
+        allowRefresh: !completion,
       }
     );
 
     mutationScope.assertCurrent();
+    if (completion) assertMealIntakeCompletionReceipt(data, command, completion, mutationScope.expectedUserId, expectedOrigin);
     cacheMealMutationResult(data);
 
     return data;
   } catch (error) {
     return toRemoteSyncResult(error);
+  }
+};
+
+const sameMealDraftProduct = (actual: unknown, expected: unknown) => {
+  const left = normalizeMealDraftProduct(actual), right = normalizeMealDraftProduct(expected);
+  if (!left || !right) return false;
+  delete left.status;
+  delete right.status;
+  return JSON.stringify(left) === JSON.stringify(right);
+};
+
+const assertMealIntakeCompletionReceipt = (
+  data: ProductIntakeResult,
+  command: ProductIntakePayload,
+  completion: NonNullable<ProductIntakePayload["draftCompletion"]>,
+  ownerUserId: string,
+  expectedOrigin?: MealEntry["origin"]
+) => {
+  const { state, items } = assertMealIntakeDraftReceipt(data, command.idempotencyKey,
+    completion.baseVersion, completion.expectedRevision, ownerUserId, true);
+  const entry = data.entry;
+  const matches = items.filter((item) => item?.id === entry?.id);
+  const canonical = matches[0];
+  const outcomes = data.outcomes;
+  if (data.ok !== true || state.intakeDrafts.some((draft) => draft.draftId === completion.draftId) ||
+    !outcomes || outcomes.mealAdded !== true || typeof outcomes.librarySaved !== "boolean" ||
+    typeof outcomes.catalogAccepted !== "boolean" || typeof outcomes.catalogFailedRetryable !== "boolean" ||
+    !entry || !entry.id || matches.length !== 1 || !canonical ||
+    !sameMealDraftProduct(data.product, command.product) || !sameMealDraftProduct(entry.product, command.product) ||
+    !sameMealDraftProduct(canonical.product, command.product) ||
+    entry.quantity !== command.quantity || canonical.quantity !== command.quantity ||
+    entry.mealType !== command.mealType || canonical.mealType !== command.mealType ||
+    !["manual", "barcode", "recipe"].includes(entry.origin) || canonical.origin !== entry.origin ||
+    (expectedOrigin !== undefined && entry.origin !== expectedOrigin) ||
+    (command.source === "barcode" && entry.origin !== "barcode") ||
+    !Number.isFinite(Date.parse(entry.eatenAt)) || canonical.eatenAt !== entry.eatenAt ||
+    (command.eatenAt !== undefined && Date.parse(entry.eatenAt) !== Date.parse(command.eatenAt))) {
+    throw new RemoteRequestError({ code: "STATE_SYNC_UNAVAILABLE", status: 503, message: INTAKE_DRAFT_UNCONFIRMED_MESSAGE });
   }
 };
 

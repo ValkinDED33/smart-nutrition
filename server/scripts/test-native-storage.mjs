@@ -14,7 +14,7 @@ import { createPlatformRepository } from "../repositories/platformRepository.mjs
 import { createInitialProfileState } from "../lib/domain.mjs";
 import { createStateService } from "../services/stateService.mjs";
 import { createStateRepository } from "../repositories/stateRepository.mjs";
-import { requireMealEntryCommand } from "../lib/mealEntryDrafts.mjs";
+import { requireMealEntryCommand, requireMealIntakeCommand } from "../lib/mealEntryDrafts.mjs";
 import { createSupportService } from "../services/supportService.mjs";
 import { companionCatalog } from "../services/companionProgressPolicy.mjs";
 
@@ -220,6 +220,55 @@ const runNativeStorageAcceptance = async (target) => {
     assert.equal(finishedMealDraft.meal.entryDrafts.length, 0);
     await second.mutateMealEntry(mealUser.id, finishDraft, { baseVersion: finishBase });
     assert.deepEqual(await first.getMealStateReceiptByUserId(mealUser.id), finishedMealDraft);
+    step = "product-intake-drafts-concurrency-preservation-and-restart";
+    const intakeDraftId = `native-intake-draft-${randomUUID()}`;
+    const intakeInput = { product: finishedMealDraft.meal.items[0].product, quantityInput: "", mealType: "lunch", origin: "barcode" };
+    const intakeBase = finishedMealDraft.meta.updatedAt;
+    const intakeBodies = ["first", "second"].map((id) => ({ requestId: `native-intake-${id}-${randomUUID()}`, expectedRevision: null, input: intakeInput }));
+    const intakeResults = await Promise.allSettled([first, second].map((adapter, index) => adapter.mutateMealIntakeDraft(mealUser.id,
+      requireMealIntakeCommand("save", intakeDraftId, intakeBodies[index], { baseVersion: intakeBase }), { baseVersion: intakeBase })));
+    assert.equal(intakeResults.filter((item) => item.status === "fulfilled").length, 1);
+    assert.equal(intakeResults.find((item) => item.status === "rejected")?.reason?.code, "STATE_CONFLICT");
+    const intakeSaved = await second.getMealStateReceiptByUserId(mealUser.id);
+    const pendingIntake = intakeSaved.meal.intakeDrafts[0];
+    assert.equal(pendingIntake.quantityInput, "");
+    assert.deepEqual(intakeSaved.meal.items, finishedMealDraft.meal.items);
+    assert.equal(intakeSaved.meta.mealUpdatedAt, finishedMealDraft.meta.mealUpdatedAt);
+    const winningIntakeBody = intakeBodies.find((body) => body.requestId === pendingIntake.requestId);
+    await second.mutateMealIntakeDraft(mealUser.id, requireMealIntakeCommand("save", intakeDraftId, winningIntakeBody,
+      { baseVersion: intakeBase }), { baseVersion: intakeBase });
+    assert.deepEqual(await first.getMealStateReceiptByUserId(mealUser.id), intakeSaved);
+    await first.upsertMealState(mealUser.id, { ...finishedMealDraft.meal, intakeDrafts: [], intakeDraftReceipts: [] });
+    await second.upsertSnapshot(mealUser.id, { ...await first.getSnapshotByUserId(mealUser.id, mealUser),
+      meal: { ...finishedMealDraft.meal, intakeDrafts: [], intakeDraftReceipts: [] } });
+    await first.close(); first = await createStorage(config);
+    assert.deepEqual((await first.getMealStateByUserId(mealUser.id)).intakeDrafts, [pendingIntake]);
+    const intakeFinishBase = (await first.getSnapshotMetaByUserId(mealUser.id)).updatedAt;
+    const intakePayload = { source: "barcode", product: pendingIntake.product, quantity: 175, mealType: pendingIntake.mealType,
+      idempotencyKey: `native-intake-finish-${randomUUID()}`,
+      draftCompletion: { draftId: intakeDraftId, expectedRevision: pendingIntake.revision, baseVersion: intakeFinishBase } };
+    const intakeService = createStateService({ stateRepository: createStateRepository(first) });
+    const intakeApplied = await intakeService.addProductIntake(mealUser, intakePayload, {}, { baseVersion: intakeFinishBase });
+    assert.equal(intakeApplied.outcomes.mealAdded, true);
+    assert.equal(intakeApplied.entry.quantity, 175);
+    assert.equal(intakeApplied.entry.origin, pendingIntake.origin);
+    const intakeFinished = await second.getMealStateReceiptByUserId(mealUser.id);
+    assert.equal(intakeFinished.meal.items.length, finishedMealDraft.meal.items.length + 1);
+    assert.equal(intakeFinished.meal.intakeDrafts.length, 0);
+    await intakeService.addProductIntake(mealUser, intakePayload, {}, { baseVersion: intakeFinishBase });
+    assert.deepEqual((await first.getMealStateByUserId(mealUser.id)).items, intakeFinished.meal.items);
+    await assert.rejects(intakeService.addProductIntake(mealUser, { ...intakePayload, quantity: 176 }, {},
+      { baseVersion: intakeFinishBase }), (error) => error.code === "STATE_CONFLICT");
+    const finalDraftBase = (await first.getSnapshotMetaByUserId(mealUser.id)).updatedAt;
+    await intakeService.saveMealIntakeDraft(mealUser, intakeDraftId, { requestId: `native-intake-again-${randomUUID()}`,
+      expectedRevision: null, input: intakeInput }, { baseVersion: finalDraftBase });
+    const finalDraftReceipt = await second.getMealStateReceiptByUserId(mealUser.id);
+    await intakeService.discardMealIntakeDraft(mealUser, intakeDraftId, { requestId: `native-intake-discard-${randomUUID()}`,
+      expectedRevision: finalDraftReceipt.meal.intakeDrafts[0].revision }, { baseVersion: finalDraftReceipt.meta.updatedAt });
+    const discardedIntake = await first.getMealStateReceiptByUserId(mealUser.id);
+    assert.deepEqual(discardedIntake.meal.items, intakeFinished.meal.items);
+    assert.equal(discardedIntake.meal.intakeDrafts.length, 0);
+    assert.equal(discardedIntake.meta.mealUpdatedAt, finalDraftReceipt.meta.mealUpdatedAt);
     await first.deleteUser(mealUser.id);
     step = "legacy-memory-import";
     await writeFile(join(directory, "assistant-memory.json"), JSON.stringify({ [a.id]: { goals: ["legacy QA goal"] } }));

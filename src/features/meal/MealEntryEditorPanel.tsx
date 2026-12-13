@@ -126,7 +126,7 @@ const CandidateProductCard = ({
           {getProductDisplayName(product, appLanguage)}
         </Typography>
         <Typography variant="body2" color="text.secondary">
-          {product.nutrients.calories.toFixed(0)} {unitLabel} / {product.unit}
+          {product.nutrients.calories.toFixed(0)} {unitLabel} / 100 {product.unit}
         </Typography>
       </Stack>
       <Button variant={active ? "contained" : "outlined"} onClick={onSelect} disabled={disabled}>
@@ -139,8 +139,8 @@ const CandidateProductCard = ({
 export const MealEntryEditorPanel = ({ entry, draftOnly = false }: Props) => {
   const { appLanguage, t } = useLanguage();
   const copy = getEditorCopy(appLanguage);
-  const editor = useMealEntryEditor(entry, copy);
   const draftCopy = getMealEntryDraftCopy(appLanguage);
+  const editor = useMealEntryEditor(entry, { ...copy, draftChanged: draftCopy.changed });
 
   const mealLabels: Record<MealType, string> = {
     breakfast: t("mealType.breakfast"),
@@ -172,6 +172,7 @@ export const MealEntryEditorPanel = ({ entry, draftOnly = false }: Props) => {
           }}
         >
           <Stack spacing={2}>
+            {editor.draftLimitReached ? <Alert severity="warning">{draftCopy.limit}</Alert> : null}
             {editor.savedDraft ? <Alert severity={editor.draftConfirmed ? "success" : "info"} role="status">{editor.draftConfirmed ? draftCopy.saved : draftCopy.restored}</Alert> : null}
             {editor.saveError ? (
               <Alert severity="error">{editor.saveError}</Alert>
@@ -287,7 +288,7 @@ export const MealEntryEditorPanel = ({ entry, draftOnly = false }: Props) => {
             </Stack>
             <Stack direction="row" spacing={1} justifyContent="flex-end" useFlexGap flexWrap="wrap">
               {editor.savedDraft ? <Button color="error" onClick={editor.discardDraft} disabled={editor.saving} sx={{ minHeight: 44 }} startIcon={<Trash2 size={18} />}>{draftCopy.discard}</Button> : null}
-              <Button onClick={editor.saveDraft} disabled={editor.saving} sx={{ minHeight: 44 }} startIcon={<Save size={18} />}>{draftCopy.save}</Button>
+              <Button onClick={editor.saveDraft} disabled={editor.saving || editor.draftLimitReached} sx={{ minHeight: 44 }} startIcon={<Save size={18} />}>{draftCopy.save}</Button>
               <Button onClick={editor.closeEditor}>{copy.cancel}</Button>
               <Button
                 variant="contained"

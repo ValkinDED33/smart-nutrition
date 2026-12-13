@@ -2,7 +2,7 @@ import { isAssistantCompanionKind } from "../../contracts/assistantCompanionKind
 import { DatabaseSync } from "node:sqlite";
 import { normalizeOnboardingDraft } from "../../contracts/onboardingDraft.mjs";
 import { normalizeMealDraftState } from "../../contracts/mealEntryDraft.mjs";
-import { applyMealEntryCommand, preserveMealDraftState } from "../lib/mealEntryDrafts.mjs";
+import { applyMealEntryCommand, preserveMealDraftState, stampMealEntryFingerprints } from "../lib/mealEntryDrafts.mjs";
 import { createSqliteSupportRepository } from "./supportSqlite.mjs";
 import { createSqliteCommunityRepository } from "./communitySqlite.mjs";
 import { createSqliteAssistantMemoryStorage } from "./assistantMemorySqlite.mjs";
@@ -693,7 +693,7 @@ const normalizeMealState = (value) => {
     "barcode"
   );
 
-  return {
+  return stampMealEntryFingerprints({
     ...fallback,
     items,
     templates,
@@ -702,7 +702,7 @@ const normalizeMealState = (value) => {
     personalBarcodeProducts,
     totalNutrients: calculateMealTotalNutrients(items),
     ...normalizeMealDraftState(record),
-  };
+  });
 };
 
 const isWaterTimeString = (value) =>
@@ -2013,7 +2013,7 @@ const buildMealStateFromRows = (database, userId) => {
     }
   });
 
-  return {
+  return stampMealEntryFingerprints({
     items,
     templates,
     totalNutrients: calculateMealTotalNutrients(items),
@@ -2021,7 +2021,7 @@ const buildMealStateFromRows = (database, userId) => {
     recentProducts: buckets.recent,
     personalBarcodeProducts: buckets.barcode,
     ...normalizeMealDraftState(parseJson(database.prepare("SELECT meal_json FROM snapshots WHERE user_id = ? LIMIT 1").get(userId)?.meal_json, null), userId),
-  };
+  });
 };
 
 const buildWaterStateFromRows = (database, userId) => {
@@ -3912,6 +3912,9 @@ export const createSqliteStorage = async ({
       withMealTransaction(userId, (current) => preserveMealDraftState(mealState, current, userId), syncContext),
 
     mutateMealEntry: (userId, command, syncContext) =>
+      withMealTransaction(userId, null, syncContext, { command, draftOnly: command.operation !== "apply" }),
+
+    mutateMealIntakeDraft: (userId, command, syncContext) =>
       withMealTransaction(userId, null, syncContext, { command, draftOnly: command.operation !== "apply" }),
 
     getWaterStateByUserId: (userId) => buildWaterStateFromRows(database, userId),

@@ -1,6 +1,7 @@
 # Meal Entry Draft Continuity: D1
 
-Status: approved by owner. Implementation in progress; not release-accepted.
+Status: implemented and locally accepted on 2026-12-13. Native database, physical
+device and production acceptance remain separate; this is not a release verdict.
 
 ## First Deliverable
 
@@ -45,6 +46,10 @@ intake remains a later package. D1 must not claim those cases are solved.
 - The original-entry fingerprint is generated/checked on the backend using a
   deterministic canonical representation. It must detect nutrition/quantity/type
   changes; it must not require storing another copy of a private image.
+- Canonical entry DTOs include a server-recomputed `draftFingerprint`. The editor
+  uses that token instead of reconstructing it from lossy display normalization.
+  For the unchanged original product, save preserves the server's full bounded
+  ingredient/allergen facts rather than a shortened client display projection.
 - Drafts never enter `meal.items`, nutrient totals, rewards, streaks, reports,
   recommendations or assistant/Telegram intake context. Test these projections.
 
@@ -75,6 +80,10 @@ intake remains a later package. D1 must not claim those cases are solved.
 8. Use a stable request identity for deliberate retry. Replaying a confirmed save
    or finish must not create another food entry, charge anything or award twice.
    A reused identity with different content must conflict.
+   Keep the last 64 command acknowledgements in the existing meal JSON, separate
+   from the ten active drafts. Evicting an old acknowledgement never evicts a
+   draft; an unknown retry still faces its original frozen state version and
+   revision checks, so there is no unconditional overwrite/replay fallback.
 9. Return canonical versioned meal/draft state through the existing consistent
    receipt mechanism. Advertise optional repository capabilities only when the
    selected adapter implements them.
@@ -122,3 +131,64 @@ intake remains a later package. D1 must not claim those cases are solved.
   photo or Three imports. Real phone/PWA/WebView remains a distinct acceptance.
 - No commit, push or deployment in D1 without a separate explicit request. Ship
   frontend/backend together after acceptance. Earlier roadmap goals remain open.
+
+## Local Acceptance Evidence
+
+- Shared contract, three existing storage adapters, repository/service/controller
+  and owner-bound routes are implemented. No new table, collection, dependency,
+  browser private-data store, AI provider or parallel command runtime was added.
+- Save/discard advance the global version, not `mealUpdatedAt` or intake. SQLite
+  also leaves normalized food rows and their timestamps untouched. Apply changes
+  the same entry plus removes only the expected draft in one transaction/CAS.
+- Isolated real SQLite tests cover restart, concurrent workers, rollback, replay,
+  legacy-writer preservation, orphan discard and complete food facts. Mongo and
+  PostgreSQL have driver-contract tests; dedicated native QA was extended but
+  NOT run without separate test database connections.
+- Existing editor plus a compact diary draft list are connected in UK/PL/EN.
+  Tests cover remount/restore, failures, duplicate clicks, newer working inputs,
+  owner/relogin guards, canonical acknowledgements, unsupported-backend failure,
+  the ten-draft limit and preservation of unrelated pending outbox work.
+- Local Playwright component smoke used the real API/controller/service/SQLite
+  path with synthetic local authentication. It passed save/failure/retry, leaving
+  and returning, reload/new fixture session, atomic apply, and orphan discard with
+  failure/retry. All API traffic in the accepted run was routed to isolated
+  localhost; no live-account authentication or production persistence is certified.
+- 18 viewport/theme/language combinations passed: 320/390/1280px, light/dark,
+  UK/PL/EN. No horizontal overflow, new command height 44px, visible keyboard focus
+  and no browser runtime errors. Temporary QA pages/server were removed.
+- Checks: 3013 tests in 294 files, lint 0 errors/0 warnings, production build,
+  contracts 180/180, architecture (852 modules, 3513 dependencies), dependency,
+  cycle, dead-code, SEO (19 checks) and bundle audits passed. The two existing Zod
+  Rollup annotation warnings remain. Initial payload is 1127.51 KiB (3 assets,
+  161 JS chunks); no eager scanner/photo/Three chunk was added.
+- Physical phone/PWA/WebView, live Telegram, native Mongo/PostgreSQL and external
+  security/config certification remain unperformed. D1 does not close automatic
+  unsent/new-entry/photo/scanner draft continuity. No agent commit/push/deploy ran.
+
+## Repeat-Use Checkpoint: 2026-12-13
+
+- Regression tests first reproduced four failures after discard: restoring a
+  stale prop instead of the canonical receipt, losing the server fingerprint,
+  blocking discard on invalid working-product input (open/closed editor), and
+  losing the original guard after newer working input arrived during discard.
+- Discard now validates only the data its command needs. An unchanged editor
+  resets from the normalized canonical entry in that command's receipt and keeps
+  its server fingerprint for another save without reopening the view.
+- Newer working inputs retain their original comparison baseline instead of
+  being silently rebased onto a changed server entry. If that entry no longer
+  exists and working inputs are unchanged, the obsolete editor closes.
+- Corrected replacement-product nutrition labels to show the existing per-100
+  unit basis. Nutrient values, portion calculations and totals did not change.
+- Seven regression cases were added. Local Playwright repeated save -> discard
+  -> save -> refresh -> apply using the real controller/service/SQLite path and
+  synthetic authentication. Between saves the server entry changed from 100g to
+  125g; the editor then saved and applied 175g with one food entry and no remaining
+  draft. Checked EN/dark/320px, UK/light/390px and PL/dark/1280px: no overflow,
+  browser runtime errors or external requests. Temporary QA files/data were removed.
+- Verification: 3020 tests in 294 files, lint 0/0, build, contracts 180/180,
+  architecture (852 modules, 3514 dependencies), dependency, cycle, dead-code,
+  SEO and bundle audits passed. Initial payload stayed 1127.51 KiB (3 assets,
+  161 JS chunks); the two existing Zod annotation warnings remain.
+- No schema, provider, dependency, production-data or deploy change. Existing
+  native-database/device/live acceptance limitations and later continuity goals
+  remain open. No agent commit or push was made.

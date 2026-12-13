@@ -86,6 +86,14 @@ export const createStateRepository = (storage) => {
     };
   }
 
+  if (typeof storage.mutateMealIntakeDraft === "function") {
+    repository.mutateMealIntakeDraft = async (userId, command, syncContext) => {
+      const result = await storage.mutateMealIntakeDraft(userId, command, syncContext);
+      if (result != null && command.operation === "apply") await reconcileAfterSave(userId);
+      return result;
+    };
+  }
+
   if (typeof storage.upsertUserProfileAndState === "function") {
     repository.upsertUserProfileAndState = async (userId, profileState, user, syncContext) =>
     save(userId, async () => storage.upsertUserProfileAndState(userId, await prepareProfile(userId, profileState), user, syncContext));

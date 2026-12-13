@@ -9,7 +9,7 @@ vi.mock("mongodb", () => ({ MongoClient: class { constructor() { return drivers.
 import { createPostgresStorage } from "./postgres.mjs";
 import { createMongoStorage } from "./mongo.mjs";
 import { createInitialProfileState, normalizeCompanionState } from "../lib/domain.mjs";
-import { requireMealEntryCommand } from "../lib/mealEntryDrafts.mjs";
+import { requireMealEntryCommand, requireMealIntakeCommand } from "../lib/mealEntryDrafts.mjs";
 
 const VERSION = "2026-12-12T12:00:00Z";
 const meal = { items: [{ id: "receipt-food", quantity: 150, mealType: "lunch", eatenAt: VERSION,
@@ -200,6 +200,158 @@ const mongoWriter = async ({ conflict = false, missing = false } = {}) => {
 const draftCommand = (operation = "save", changes = {}, baseVersion = VERSION) => requireMealEntryCommand(operation, meal.items[0].id,
   { requestId: "draft-save", expectedRevision: null, originalEntry: meal.items[0],
     input: { product: meal.items[0].product, quantityInput: "", mealType: "dinner", searchQuery: "QA" }, ...changes }, { baseVersion });
+
+const intakeCommand = (operation = "save", changes = {}, baseVersion = VERSION) => requireMealIntakeCommand(operation, "intake-draft",
+  { requestId: "intake-save", expectedRevision: null,
+    input: { product: meal.items[0].product, quantityInput: "", mealType: "dinner", origin: "manual" }, ...changes }, { baseVersion });
+
+describe("D2 intake draft driver contracts (not native database acceptance)", () => {
+  it.each(["meal", "snapshot", "profile", "water", "fridge", "add", "delete", "template", "product"])("Mongo preserves both draft types and acknowledgements through %s writes", async (kind) => {
+    const { collections } = await mongoWriter();
+    const acceptLastWrite = () => {
+      const current = collections.get("meals").updateOne.mock.calls.at(-1)[1].$set.state;
+      const meta = collections.get("states").updateOne.mock.calls.at(-1)[1].$set;
+      collections.get("meals").findOne.mockResolvedValue({ state: current });
+      collections.get("states").findOne.mockResolvedValue(meta);
+      return { current, meta };
+    };
+    await storage.mutateMealEntry("A", draftCommand(), { baseVersion: VERSION });
+    const edit = acceptLastWrite();
+    await storage.mutateMealIntakeDraft("A", intakeCommand(), { baseVersion: edit.meta.updatedAt });
+    const saved = acceptLastWrite();
+    const forged = { ...meal, entryDrafts: [], entryDraftReceipts: [], intakeDrafts: [], intakeDraftReceipts: [] };
+    const operations = {
+      meal: () => storage.upsertMealState("A", forged),
+      snapshot: () => storage.upsertSnapshot("A", { profile: createInitialProfileState(user), meal: forged }),
+      profile: () => storage.upsertProfileState("A", createInitialProfileState(user)),
+      water: () => storage.upsertWaterState("A", { consumedMl: 250 }), fridge: () => storage.upsertFridgeState("A", {}),
+      add: () => storage.addMealEntries("A", [{ ...meal.items[0], id: "another" }]),
+      delete: () => storage.removeMealEntry("A", meal.items[0].id),
+      template: () => storage.addMealTemplate("A", { id: "template", name: "QA", mealType: "lunch", items: [] }),
+      product: () => storage.upsertMealProduct("A", "saved", meal.items[0].product),
+    };
+    for (const name of ["profiles", "meals", "states"]) collections.get(name).updateOne.mockClear();
+    await operations[kind]();
+    const after = collections.get("meals").updateOne.mock.calls.at(-1)[1].$set.state;
+    for (const key of ["entryDrafts", "entryDraftReceipts", "intakeDrafts", "intakeDraftReceipts"]) expect(after[key]).toEqual(saved.current[key]);
+  });
+
+  it.each(["add", "delete", "template", "product"])("PostgreSQL preserves both draft types and acknowledgements through %s commands", async (kind) => {
+    const { row } = await postgresWriter();
+    await storage.mutateMealEntry("A", draftCommand(), { baseVersion: VERSION });
+    await storage.mutateMealIntakeDraft("A", intakeCommand(), { baseVersion: row().updated_at });
+    const saved = row().meal_json;
+    const operations = {
+      add: () => storage.addMealEntries("A", [{ ...meal.items[0], id: "another" }]),
+      delete: () => storage.removeMealEntry("A", meal.items[0].id),
+      template: () => storage.addMealTemplate("A", { id: "template", name: "QA", mealType: "lunch", items: [] }),
+      product: () => storage.upsertMealProduct("A", "saved", meal.items[0].product),
+    };
+    await operations[kind]();
+    for (const key of ["entryDrafts", "entryDraftReceipts", "intakeDrafts", "intakeDraftReceipts"]) expect(row().meal_json[key]).toEqual(saved[key]);
+  });
+
+  it("PostgreSQL saves/replays through the existing CAS and preserves both draft types through legacy writes", async () => {
+    const { row, query } = await postgresWriter();
+    await storage.mutateMealEntry("A", draftCommand(), { baseVersion: VERSION });
+    const baseVersion = row().updated_at, command = intakeCommand();
+    await storage.mutateMealIntakeDraft("A", command, { baseVersion });
+    const saved = row();
+    expect(saved.meal_json.intakeDrafts[0]).toMatchObject({ draftId: "intake-draft", ownerUserId: "A", quantityInput: "" });
+    expect(saved.meal_json.items).toMatchObject(meal.items);
+    expect(saved.meal_updated_at).toBe(VERSION);
+    query.mockClear();
+    await storage.mutateMealIntakeDraft("A", command, { baseVersion });
+    expect(row()).toEqual(saved); expect(query.mock.calls.some(([sql]) => sql.includes("INSERT INTO snapshots"))).toBe(false);
+    const forged = { ...meal, entryDrafts: [], entryDraftReceipts: [], intakeDrafts: [], intakeDraftReceipts: [] };
+    await storage.upsertMealState("A", forged);
+    await storage.upsertSnapshot("A", { profile: createInitialProfileState(user), meal: forged });
+    await storage.upsertWaterState("A", { consumedMl: 250 });
+    await storage.upsertProfileState("A", createInitialProfileState(user));
+    await storage.upsertFridgeState("A", {});
+    for (const key of ["entryDrafts", "entryDraftReceipts", "intakeDrafts", "intakeDraftReceipts"]) expect(row().meal_json[key]).toEqual(saved.meal_json[key]);
+  });
+
+  it("PostgreSQL inserts food and consumes the expected draft in one CAS, replaying without another write", async () => {
+    const { row, query } = await postgresWriter();
+    await storage.mutateMealIntakeDraft("A", intakeCommand(), { baseVersion: VERSION });
+    const saved = row(), revision = saved.meal_json.intakeDrafts[0].revision;
+    const command = intakeCommand("apply", { requestId: "intake-apply", expectedRevision: revision,
+      input: { product: meal.items[0].product, quantityInput: "42", mealType: "dinner", origin: "manual" }, entry: { id: "new-intake" } }, saved.updated_at);
+    query.mockClear();
+    await storage.mutateMealIntakeDraft("A", command, { baseVersion: saved.updated_at });
+    const writes = query.mock.calls.filter(([sql]) => sql.includes("INSERT INTO snapshots"));
+    expect(writes).toHaveLength(1); expect(writes[0][1][12]).toBe(saved.updated_at);
+    const applied = row();
+    expect(applied.meal_json.items).toHaveLength(2); expect(applied.meal_json.intakeDrafts).toEqual([]);
+    expect(applied.meal_json.items.find((item) => item.id === "new-intake")).toMatchObject({ quantity: 42, eatenAt: applied.updated_at });
+    expect(applied.meal_updated_at).toBe(applied.updated_at);
+    await storage.mutateMealIntakeDraft("A", command, { baseVersion: saved.updated_at });
+    expect(row()).toEqual(applied);
+    expect(query.mock.calls.filter(([sql]) => sql.includes("INSERT INTO snapshots"))).toHaveLength(1);
+  });
+
+  it("PostgreSQL fails a lost CAS without acknowledging a D2 save", async () => {
+    const { row, query } = await postgresWriter({ conflict: true });
+    const before = row();
+    await expect(storage.mutateMealIntakeDraft("A", intakeCommand(), { baseVersion: VERSION })).rejects.toMatchObject({ code: "STATE_CONFLICT" });
+    expect(row()).toEqual(before);
+    const write = query.mock.calls.find(([sql]) => sql.includes("INSERT INTO snapshots"));
+    expect(write[0]).toContain("WHERE snapshots.updated_at IS NOT DISTINCT FROM $13"); expect(write[1][12]).toBe(VERSION);
+  });
+
+  it("Mongo saves/replays through a mandatory transaction, preserving food time and drafts through legacy replacement", async () => {
+    const { collections, session } = await mongoWriter();
+    await storage.mutateMealIntakeDraft("A", intakeCommand(), { baseVersion: VERSION });
+    const saved = collections.get("meals").updateOne.mock.calls[0][1].$set.state;
+    const meta = collections.get("states").updateOne.mock.calls[0][1].$set;
+    expect(saved.intakeDrafts[0]).toMatchObject({ draftId: "intake-draft", ownerUserId: "A", quantityInput: "" });
+    expect(saved.items).toMatchObject(meal.items); expect(meta.mealUpdatedAt).toBe(VERSION);
+    expect(session.withTransaction).toHaveBeenCalledTimes(2);
+    expect(collections.get("states").updateOne.mock.calls[0][0]).toEqual({ userId: "A", updatedAt: VERSION });
+    for (const name of ["profiles", "meals", "states"]) expect(collections.get(name).updateOne.mock.calls[0].at(-1)).toMatchObject({ session });
+    collections.get("meals").findOne.mockResolvedValue({ state: saved }); collections.get("states").findOne.mockResolvedValue(meta);
+    for (const name of ["profiles", "meals", "states"]) collections.get(name).updateOne.mockClear();
+    await storage.mutateMealIntakeDraft("A", intakeCommand(), { baseVersion: VERSION });
+    for (const name of ["profiles", "meals", "states"]) expect(collections.get(name).updateOne).not.toHaveBeenCalled();
+    await storage.upsertMealState("A", { ...meal, intakeDrafts: [], intakeDraftReceipts: [] });
+    const legacy = collections.get("meals").updateOne.mock.calls[0][1].$set.state;
+    expect(legacy.intakeDrafts).toEqual(saved.intakeDrafts); expect(legacy.intakeDraftReceipts).toEqual(saved.intakeDraftReceipts);
+  });
+
+  it("Mongo writes intake and consumption together and replays the same apply without a second write", async () => {
+    const { collections } = await mongoWriter();
+    await storage.mutateMealIntakeDraft("A", intakeCommand(), { baseVersion: VERSION });
+    const saved = collections.get("meals").updateOne.mock.calls[0][1].$set.state;
+    const meta = collections.get("states").updateOne.mock.calls[0][1].$set;
+    collections.get("meals").findOne.mockResolvedValue({ state: saved }); collections.get("states").findOne.mockResolvedValue(meta);
+    for (const name of ["profiles", "meals", "states"]) collections.get(name).updateOne.mockClear();
+    const command = intakeCommand("apply", { requestId: "intake-apply", expectedRevision: saved.intakeDrafts[0].revision,
+      input: { product: meal.items[0].product, quantityInput: "42", mealType: "dinner", origin: "manual" }, entry: { id: "new-intake" } }, meta.updatedAt);
+    await storage.mutateMealIntakeDraft("A", command, { baseVersion: meta.updatedAt });
+    expect(collections.get("meals").updateOne).toHaveBeenCalledOnce();
+    const applied = collections.get("meals").updateOne.mock.calls[0][1].$set.state;
+    const appliedMeta = collections.get("states").updateOne.mock.calls[0][1].$set;
+    expect(applied.items).toHaveLength(2); expect(applied.intakeDrafts).toEqual([]);
+    expect(applied.items.find((item) => item.id === "new-intake")).toMatchObject({ quantity: 42, eatenAt: appliedMeta.updatedAt });
+    expect(appliedMeta.mealUpdatedAt).toBe(appliedMeta.updatedAt);
+    collections.get("meals").findOne.mockResolvedValue({ state: applied }); collections.get("states").findOne.mockResolvedValue(appliedMeta);
+    for (const name of ["profiles", "meals", "states"]) collections.get(name).updateOne.mockClear();
+    await storage.mutateMealIntakeDraft("A", command, { baseVersion: meta.updatedAt });
+    for (const name of ["profiles", "meals", "states"]) expect(collections.get(name).updateOne).not.toHaveBeenCalled();
+  });
+
+  it("Mongo never downgrades a D2 CAS failure or unsupported transaction to an unscoped write", async () => {
+    const { collections, session } = await mongoWriter({ conflict: true });
+    await expect(storage.mutateMealIntakeDraft("A", intakeCommand(), { baseVersion: VERSION })).rejects.toMatchObject({ code: "STATE_CONFLICT" });
+    expect(collections.get("states").updateOne.mock.calls[0][0]).toEqual({ userId: "A", updatedAt: VERSION });
+    for (const name of ["profiles", "meals", "states"]) collections.get(name).updateOne.mockClear();
+    session.withTransaction.mockImplementation(async (work) => work()).mockImplementationOnce(async (work) => work())
+      .mockRejectedValueOnce(new Error("Transaction numbers are only allowed on a replica set member or mongos"));
+    await expect(storage.mutateMealIntakeDraft("A", intakeCommand(), { baseVersion: VERSION })).rejects.toThrow();
+    for (const name of ["profiles", "meals", "states"]) expect(collections.get(name).updateOne).not.toHaveBeenCalled();
+  });
+});
 
 describe("meal draft storage driver contracts (not native database acceptance)", () => {
   it("PostgreSQL saves/replays drafts without changing food time and preserves them through legacy replacements", async () => {

@@ -686,6 +686,34 @@ addCheck(
 );
 
 addCheck(
+  "selected-product drafts reuse atomic meal writers and the canonical intake endpoint",
+  readSource("server/routes/state.routes.mjs").includes("meal-intake-drafts") &&
+    stateServiceSource.includes('mutateMealIntakeDraft(user, "apply"') &&
+    stateServiceSource.includes("requireMealIntakeCommand") &&
+    readSource("server/repositories/stateRepository.mjs").includes('typeof storage.mutateMealIntakeDraft === "function"') &&
+    ["sqlite", "mongo", "postgres"].every((adapter) => {
+      const source = readSource(`server/storage/${adapter}.mjs`);
+      return source.includes("mutateMealIntakeDraft:") && source.includes("normalizeMealDraftState");
+    }) &&
+    readSource("contracts/mealEntryDraft.mjs").includes("MAX_MEAL_INTAKE_DRAFTS = 10") &&
+    authRemoteSource.includes("assertMealIntakeCompletionReceipt") && authRemoteSource.includes("completesIntake"),
+  "Product drafts must remain bounded meal JSON, mutate inside existing storage transactions/CAS, and complete through product-intake with a verified canonical receipt."
+);
+
+const productIntakeDraftHookSource = readSource("src/features/meal/hooks/useProductIntakeDraft.ts");
+addCheck(
+  "selected-product drafts remain contextual, owner-bound and cloud-confirmed",
+  readSource("src/features/meal/ProductCard.tsx").includes("useProductIntakeDraft") &&
+    readSource("src/features/meal/MealEntryDraftList.tsx").includes("intakeDrafts") &&
+    productIntakeDraftHookSource.includes("mutateMealIntakeDraftInCloud") &&
+    productIntakeDraftHookSource.includes("owner.isCurrent()") &&
+    productIntakeDraftHookSource.includes("target.revision !== intentRef.current.revision") &&
+    productIntakeDraftHookSource.includes("baseVersion: currentVersion()") &&
+    !/localStorage|sessionStorage|indexedDB/.test(productIntakeDraftHookSource),
+  "One existing ProductCard must save and resume explicit product intents through the meal cloud path, freezing retries and rejecting old-account/old-revision actions without browser private-data persistence."
+);
+
+addCheck(
   "product intake catalog retry response hides raw submission errors",
   stateServiceSource.includes("CATALOG_SUBMISSION_RETRY_MESSAGE") &&
     stateServiceSource.includes("message: CATALOG_SUBMISSION_RETRY_MESSAGE") &&

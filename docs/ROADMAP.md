@@ -434,11 +434,11 @@ local batches alongside Stages 1-2; safety blockers take priority.
   certification, commit, push, deployment or new CI run occurred. Earlier food,
   personalization, women-health/partner, community and character goals are retained.
 
-### Next Contract: Meal Entry Drafts D1
+### Checkpoint: Meal Entry Drafts D1
 
-- Inspection is complete; implementation is not started. The proposed scope and
-  acceptance gates are in `docs/MEAL_ENTRY_DRAFTS_PLAN_2026-12-13.md`, awaiting owner
-  approval before new API/storage contracts are introduced.
+- Owner-approved D1 is implemented and locally accepted. Scope and evidence are
+  in `docs/MEAL_ENTRY_DRAFTS_PLAN_2026-12-13.md`; native/device/live acceptance is
+  not implied by this checkpoint.
 - D1 saves/restores an explicit confirmed draft of an existing entry and finishes
   edit plus draft removal atomically inside the existing canonical meal writer.
   It does not claim automatic persistence of unsent inputs or photo/scanner/new-
@@ -446,6 +446,83 @@ local batches alongside Stages 1-2; safety blockers take priority.
 - The plan preserves ordinary writers, owner/revision guards, intake/AI/reward
   separation, all three adapters and the unchanged quality gate. Earlier goals,
   uncommitted changes and pending native/device acceptance remain intact.
+- The existing editor now has backend-confirmed save/continue/discard commands,
+  a compact diary entrypoint including view/discard of orphans, atomic apply to
+  the same entry, and UK/PL/EN states. Private inputs are not persisted in browser
+  storage and no extra meal/draft service or queue was introduced.
+- Local browser acceptance found and fixed a real normalization mismatch: entry
+  fingerprints now come from canonical backend DTOs, not reconstructed client
+  display data. Original food facts are retained even when the display projection
+  shortened ingredient/allergen data. Saved drafts do not count as consumed food.
+- Local checks on 2026-12-13 passed: 3013 tests in 294 files, lint 0/0, build,
+  contracts 180/180, architecture (852 modules, 3513 dependencies), dependency,
+  cycle, dead-code, SEO and bundle audits. Initial payload: 1127.51 KiB, 3 assets,
+  161 JS chunks; the existing two Zod annotation warnings remain.
+- Playwright checked the real local API/SQLite path with synthetic auth, failure
+  and retry, navigation return, reload/new fixture session, apply and orphan
+  discard. The 18 component layouts (320/390/1280px, UK/PL/EN, both themes) had
+  no horizontal overflow, 44px new targets, visible keyboard focus and no runtime
+  errors. This is not a live-login or physical-device certification.
+- Mongo/PostgreSQL native acceptance was prepared but not run without dedicated
+  test databases. Production data, live Telegram, external security/config,
+  physical phone/PWA/WebView and automatic unsent/photo/scanner/new-intake draft
+  continuity remain open. No agent commit/push/deploy or new CI run occurred;
+  the owner's new local `acf62d1` checkpoint was preserved during continuation.
+- This is a meaningful frontend/backend batch: deploy both together only after
+  the owner's separate command and remaining applicable acceptance checks.
+
+### D1 Follow-Up: Repeat Use And Canonical Reset
+
+- Fixed a reproduced save -> discard -> save break: an unchanged editor now
+  resets from the canonical discard receipt, retaining its server fingerprint
+  instead of returning to stale component props. Newer working inputs keep their
+  original comparison guard and are not silently rebased onto another version.
+- Discard is no longer blocked by invalid unfinished product input. Corrected
+  replacement nutrition labels to the existing per-100 unit basis; calculations
+  and intake totals were not changed.
+- Added seven regression cases. A local real API/SQLite browser fixture changed
+  the source from 100g to 125g, then confirmed a new 175g draft and applied it to
+  the same entry after refresh. EN/dark/320px, UK/light/390px and PL/dark/1280px
+  passed without overflow, runtime errors or external requests.
+- Checks passed: 3020 tests in 294 files, lint 0/0, build, contracts 180/180,
+  architecture (852 modules, 3514 dependencies), dependency, cycle, dead-code,
+  SEO and bundle audits. Initial payload remains 1127.51 KiB, 3 assets, 161 JS
+  chunks. The two existing Zod annotation warnings remain.
+- No new schema, provider, dependency, commit, push or deploy. Existing native/
+  device/live limitations remain; temporary browser fixture files/data were removed.
+
+### D2 Local Checkpoint: Product Intake Drafts
+
+- The owner approved `docs/MEAL_INTAKE_DRAFTS_D2_PLAN_2026-12-13.md` on 2026-12-13.
+  Explicit selected-product save/restore/discard and atomic completion are now
+  implemented in the existing meal JSON, storage transactions/CAS and intake API.
+  There is no second editor/store/runtime, table, collection or dependency.
+- ProductCard is shared by search/favorites/barcode results. Contextual save and
+  the compact diary entrypoint work in UK/PL/EN and both themes; restored new
+  additions are distinct from D1 edits. Retries retain their identity and frozen
+  version; old Add callbacks cannot borrow a newly saved draft revision.
+- Real local browser testing exposed and fixed an incorrect draft-only receipt
+  check against mealUpdatedAt. Seven regression cases now distinguish draft-only
+  global metadata from real intake time, including the first food entry.
+- Real SQLite and Mongo/PostgreSQL driver contracts passed. Dedicated native QA
+  scenarios are prepared behind the existing production-target guards, not run
+  without separate QA databases. Secondary library/catalog failure cannot turn
+  a confirmed food save into a duplicate intake retry.
+- Local Playwright passed 18 viewport/theme/language combinations using synthetic
+  authentication and the real local API/SQLite chain: save/failure/retry, navigation,
+  F5/new fixture session, one intake after duplicate clicks, and empty-quantity
+  save/discard/failure/retry. No overflow, runtime errors or external requests.
+  Temporary fixtures/screenshots/QA data were removed; no live camera is certified.
+- Full npm run quality passed: lint 0/0, 3268 tests in 297 files, build, contracts
+  182/182 (two new D2 checks), security 0 vulnerabilities, architecture (856 modules,
+  3564 dependencies), dependency, cycle, dead-code, SEO and bundle audits. Initial
+  payload: 1131.79 KiB, 3 initial assets, 161 JS chunks. Existing Zod warnings remain;
+  scanner/photo/Three remain outside the initial route.
+- No D2 commit/push/deploy. Frontend/backend must release together after the
+  owner's command. The isolated CI repair is not proof of a new green CI run.
+  Native DB, phone/PWA/WebView, real camera, live Telegram and deployed acceptance
+  remain open. No automatic unsent-input, multi-row composer, photo/camera restore
+  or raw media retention is claimed; all earlier roadmap goals are retained.
 
 ## Retained Product Depth And Ecosystem Backlog
 

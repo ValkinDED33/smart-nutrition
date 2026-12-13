@@ -7,6 +7,18 @@ const config = (provider = "postgres") => ({ SN_NATIVE_QA_PROVIDER: provider, SN
   SN_NATIVE_QA_MONGO_URI: `mongodb://localhost:27017/${NAME}?replicaSet=qa` });
 
 describe("native storage acceptance isolation guards (no database connection)", () => {
+  it.each(["SMART_NUTRITION_DATABASE_URL", "DATABASE_URL", "POSTGRES_URL", "SMART_NUTRITION_MONGO_URI", "SMART_NUTRITION_MONGODB_URI", "MONGODB_URI"])(
+    "refuses either D2/native target when it matches the production alias %s", (alias) => {
+      for (const provider of ["postgres", "mongodb"]) {
+        const env = config(provider), uri = provider === "postgres" ? env.SN_NATIVE_QA_POSTGRES_URL : env.SN_NATIVE_QA_MONGO_URI;
+        expect(() => readNativeQaConfig({ ...env, [alias]: uri })).toThrow("PRODUCTION_CONNECTION_REFUSED");
+      }
+    }
+  );
+  it.each(["secondary", "secondaryPreferred", "nearest"])("refuses a Mongo native target with non-primary preference %s", (preference) => {
+    expect(() => readNativeQaConfig({ ...config("mongodb"), SN_NATIVE_QA_MONGO_URI: `mongodb://localhost/${NAME}?readPreference=${preference}` }))
+      .toThrow("QA_CONNECTION_TARGET_MISMATCH");
+  });
   it("does not select a database or use production env implicitly", () => {
     expect(() => readNativeQaConfig({ DATABASE_URL: "postgresql://localhost/production" })).toThrow("QA_PROVIDER_REQUIRED");
     expect(() => readNativeQaConfig({ ...config(), SN_NATIVE_QA_POSTGRES_URL: undefined })).toThrow("QA_CONNECTION_REQUIRED");

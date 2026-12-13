@@ -119,6 +119,59 @@ describe("meal editor draft and command lifecycle", () => {
     expect(store.getState().meal.entryDrafts).toEqual([]);
     expect(api().open).toBe(false);
   });
+  it("can save, discard and save again using the canonical entry returned by discard", async () => {
+    fixture.search.mockResolvedValue([]);
+    const original = { ...entry, draftFingerprint: "b".repeat(64) };
+    await act(async () => store.dispatch(replaceMealState({ items: [original] })));
+    await act(async () => api().openEditor());
+    fixture.draft.mockResolvedValueOnce({ ...draftResult([{ ...confirmedDraft(), originalFingerprint: original.draftFingerprint }]),
+      meal: { ...store.getState().meal, entryDrafts: [{ ...confirmedDraft(), originalFingerprint: original.draftFingerprint }] } });
+    await act(async () => api().saveDraft());
+    const canonical = { ...original, quantity: 125, draftFingerprint: "c".repeat(64) };
+    fixture.draft.mockResolvedValueOnce({ ...draftResult([]), meal: { ...store.getState().meal, items: [canonical], entryDrafts: [] } });
+    await act(async () => api().discardDraft());
+    expect(api()).toMatchObject({ open: true, quantity: 125, mealType: canonical.mealType, saveError: null });
+    expect(store.getState().meal.entryDrafts).toEqual([]);
+    await act(async () => api().setQuantity(175));
+    fixture.draft.mockResolvedValueOnce({ ...draftResult([{ ...confirmedDraft(), quantityInput: "175", originalFingerprint: canonical.draftFingerprint }]),
+      meal: { ...store.getState().meal, entryDrafts: [{ ...confirmedDraft(), quantityInput: "175", originalFingerprint: canonical.draftFingerprint }] } });
+    await act(async () => api().saveDraft());
+    expect(fixture.draft.mock.calls[2]![2]).toMatchObject({ expectedRevision: null, originalFingerprint: canonical.draftFingerprint, input: { quantityInput: "175" } });
+    expect(fixture.draft.mock.calls[2]![2]).not.toHaveProperty("originalEntry");
+    expect(api().draftConfirmed).toBe(true);
+    expect(store.getState().meal.items[0]?.quantity).toBe(125);
+  });
+  it.each([true, false])("can discard without validating unfinished product inputs (editor open: %s)", async (open) => {
+    fixture.search.mockResolvedValue([]);
+    await act(async () => store.dispatch(replaceMealState({ items: [entry], entryDrafts: [confirmedDraft()] })));
+    await act(async () => api().openEditor());
+    await act(async () => api().setSelectedProduct({ ...entry.product, nutrients: { ...entry.product.nutrients, calories: Number.NaN } }));
+    if (!open) await act(async () => api().closeEditor());
+    fixture.draft.mockResolvedValueOnce(draftResult([]));
+    await act(async () => api().discardDraft());
+    expect(fixture.draft).toHaveBeenCalledOnce();
+    expect(fixture.draft.mock.calls[0]![0]).toBe("discard");
+    expect(fixture.draft.mock.calls[0]![2]).toEqual({ expectedRevision: VERSION, requestId: expect.any(String) });
+    expect(store.getState().meal.entryDrafts).toEqual([]);
+    expect(api().saveError).toBeNull();
+  });
+  it("does not rebase newer working inputs onto a different entry when discard finishes late", async () => {
+    fixture.search.mockResolvedValue([]);
+    const original = { ...entry, draftFingerprint: "b".repeat(64) };
+    await act(async () => store.dispatch(replaceMealState({ items: [original], entryDrafts: [{ ...confirmedDraft(), originalFingerprint: original.draftFingerprint }] })));
+    await act(async () => api().openEditor());
+    const pending = deferred(); fixture.draft.mockReturnValueOnce(pending.promise);
+    let discarding!: Promise<void>;
+    await act(async () => { discarding = api().discardDraft(); });
+    await act(async () => api().setQuantity(175));
+    const canonical = { ...original, quantity: 125, draftFingerprint: "c".repeat(64) };
+    await act(async () => { pending.resolve({ ...draftResult([]), meal: { ...store.getState().meal, items: [canonical], entryDrafts: [] } }); await discarding; });
+    expect(api()).toMatchObject({ open: true, quantity: 175, draftConfirmed: false });
+    fixture.draft.mockResolvedValueOnce({ ok: false, code: "REMOTE_UNAVAILABLE" });
+    await act(async () => api().saveDraft());
+    expect(fixture.draft.mock.calls[1]![2]).toMatchObject({ expectedRevision: null, originalFingerprint: original.draftFingerprint, input: { quantityInput: "175" } });
+    expect(store.getState().meal.items[0]?.quantity).toBe(125);
+  });
   it("exposes orphan drafts without recreating food, and keeps them visible on discard failure", async () => {
     await act(async () => store.dispatch(replaceMealState({ items: [], entryDrafts: [confirmedDraft()] })));
     await act(async () => root.render(<Provider store={store}><MealEntryDraftList /></Provider>));
@@ -132,6 +185,37 @@ describe("meal editor draft and command lifecycle", () => {
     expect(store.getState().meal.items).toEqual([]);
     expect(store.getState().meal.entryDrafts).toHaveLength(1);
     expect(container.textContent).toContain("could not be confirmed");
+  });
+  it("keeps newer working inputs when an earlier draft save finishes, but uses its confirmed revision next", async () => {
+    writeCachedRemoteMeta({ updatedAt: VERSION });
+    const pending = deferred(); fixture.draft.mockReturnValueOnce(pending.promise);
+    let saving!: Promise<void>;
+    await act(async () => { api().setQuantity(""); });
+    await act(async () => { saving = api().saveDraft(); });
+    await act(async () => { api().setQuantity(175); });
+    await act(async () => { pending.resolve(draftResult()); await saving; });
+    expect(api()).toMatchObject({ open: true, quantity: 175, draftConfirmed: false });
+    fixture.draft.mockResolvedValueOnce(draftResult([{ ...confirmedDraft(), quantityInput: "175" }]));
+    await act(async () => api().saveDraft());
+    expect(fixture.draft.mock.calls[1]![2]).toMatchObject({ expectedRevision: VERSION, input: { quantityInput: "175" } });
+  });
+  it("explains the ten-draft limit without evicting work or blocking the ordinary food edit", async () => {
+    const drafts = Array.from({ length: 10 }, (_, index) => ({ ...confirmedDraft(), entryId: `other-${index}` }));
+    await act(async () => store.dispatch(replaceMealState({ items: [entry], entryDrafts: drafts })));
+    await act(async () => root.render(<Provider store={store}><MealEntryEditorPanel entry={entry} /></Provider>));
+    await act(async () => button("Edit").click());
+    expect(container.textContent).toContain("You already have 10 saved drafts");
+    expect(button("Save draft").disabled).toBe(true);
+    expect(button("Save").disabled).toBe(false);
+    expect(store.getState().meal.entryDrafts).toHaveLength(10);
+  });
+  it.each(["g", "ml", "piece"] as const)("shows replacement nutrition per 100 %s without changing portion calories", async (unit) => {
+    const displayed = { ...entry, quantity: 125, product: { ...entry.product, unit, nutrients: { ...entry.product.nutrients, calories: 100 } } };
+    await act(async () => root.render(<Provider store={store}><MealEntryEditorPanel entry={displayed} /></Provider>));
+    await act(async () => button("Edit").click());
+    expect(container.textContent).toContain(`100 common.kcal / 100 ${unit}`);
+    expect(container.textContent).not.toContain(`100 common.kcal / ${unit}`);
+    expect(container.textContent).toContain(`125 ${unit} - 125 common.kcal`);
   });
   it("retains grams, meal type and product while another diary entry changes", async () => {
     const replacement = { ...entry.product, id: "replacement-product", name: "QA rice" };
@@ -181,8 +265,9 @@ describe("meal editor draft and command lifecycle", () => {
   it.each(["other-account", "same-account-relogin"])("refuses an old draft before transport after %s", async (kind) => {
     setCachedRemoteStateOwner(kind === "other-account" ? "editor-other" : null);
     if (kind === "same-account-relogin") setCachedRemoteStateOwner(OWNER);
-    await act(async () => { await api().saveEditor(); await api().removeEntry(); });
+    await act(async () => { await api().saveEditor(); await api().removeEntry(); await api().saveDraft(); await api().discardDraft(); });
     expect(fixture.write).not.toHaveBeenCalled(); expect(fixture.remove).not.toHaveBeenCalled();
+    expect(fixture.draft).not.toHaveBeenCalled();
     expect(api().saveError).toBeNull();
   });
 

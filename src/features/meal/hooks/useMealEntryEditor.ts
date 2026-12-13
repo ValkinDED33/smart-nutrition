@@ -10,9 +10,10 @@ import type { MealEntry, MealType } from "@domain/meal/types";
 import type { Product } from "@domain/products/types";
 import { selectRecentProducts, selectSavedProducts } from "../selectors";
 import { uniqueProductsByIdentity } from "../productIdentity";
+import { normalizeMealState } from "../mealSlice";
 import { MealEntryChangedError, mutateMealEntryDraftInCloud, removeMealEntryFromCloud, updateMealEntryInCloud } from "../mealCloudSync";
 import { captureRemoteStateOwner, readCachedRemoteMeta, readCachedRemoteSnapshot } from "@shared/lib/remoteStateCache";
-import { normalizeMealDraftProduct, type MealEntryDraftCommandBody } from "../../../../contracts/mealEntryDraft.mjs";
+import { MAX_MEAL_ENTRY_DRAFTS, normalizeMealDraftProduct, type MealEntryDraftCommandBody } from "../../../../contracts/mealEntryDraft.mjs";
 
 const selectProductPreferences = (state: RootState) => ({
   dietStyle: state.profile.dietStyle,
@@ -26,6 +27,7 @@ export const useMealEntryEditor = (
   copy: {
     saveFailed: string;
     entryChanged: string;
+    draftChanged?: string;
   }
 ) => {
   const dispatch = useDispatch<AppDispatch>();
@@ -88,10 +90,10 @@ export const useMealEntryEditor = (
     };
   }, [normalizedSearchQuery, open, owner]);
 
-  const resetDraft = useCallback(() => {
-    setQuantity(entry.quantity);
-    setMealType(entry.mealType);
-    setSelectedProduct(entry.product);
+  const resetDraft = useCallback((source: MealEntry = entry) => {
+    setQuantity(source.quantity);
+    setMealType(source.mealType);
+    setSelectedProduct(source.product);
     setSearchQuery("");
     setSearchResults([]);
   }, [entry]);
@@ -102,10 +104,11 @@ export const useMealEntryEditor = (
     originalEntry.current = entry;
     resetDraft();
     draftRevision.current = savedDraft?.revision ?? null;
-    draftFingerprint.current = savedDraft?.originalFingerprint;
+    draftFingerprint.current = savedDraft?.originalFingerprint ?? entry.draftFingerprint;
     retryCommand.current = null;
     if (savedDraft) {
-      setQuantity(savedDraft.quantityInput === "" ? "" : Number(savedDraft.quantityInput.replace(",", ".")) || "");
+      const restoredQuantity = Number(savedDraft.quantityInput.replace(",", "."));
+      setQuantity(savedDraft.quantityInput === "" || !Number.isFinite(restoredQuantity) ? "" : restoredQuantity);
       setMealType(savedDraft.mealType);
       setSelectedProduct(savedDraft.product);
       setSearchQuery(savedDraft.searchQuery);
@@ -149,7 +152,7 @@ export const useMealEntryEditor = (
     searchResults,
   ]);
 
-  const runMutation = useCallback(async (action: () => Promise<unknown>, close = true, confirmed?: () => void) => {
+  const runMutation = useCallback(async (action: () => Promise<unknown>, close = true, confirmed?: (unchangedInput: boolean) => void) => {
     if (inFlight.current || !owner.ownerUserId || !owner.isCurrent()) return;
     const revision = viewRevision.current;
     const inputAtStart = workingInputRef.current;
@@ -158,30 +161,36 @@ export const useMealEntryEditor = (
     setSaveError(null);
     try {
       await action();
-      if (mounted.current && owner.isCurrent() && viewRevision.current === revision && workingInputRef.current === inputAtStart) {
-        confirmed?.();
-        if (close) setOpen(false);
+      if (mounted.current && owner.isCurrent() && viewRevision.current === revision) {
+        const unchangedInput = workingInputRef.current === inputAtStart;
+        confirmed?.(unchangedInput);
+        if (close && unchangedInput) setOpen(false);
       }
     } catch (error) {
       if (mounted.current && owner.isCurrent() && viewRevision.current === revision) {
-        if (error instanceof MealEntryChangedError) setSaveError(copy.entryChanged);
+        if (error instanceof MealEntryChangedError) setSaveError(draftRevision.current ? copy.draftChanged ?? copy.entryChanged : copy.entryChanged);
         else setSaveError(copy.saveFailed);
       }
     } finally {
       inFlight.current = false;
       if (mounted.current) setSaving(false);
     }
-  }, [copy.entryChanged, copy.saveFailed, owner]);
+  }, [copy.draftChanged, copy.entryChanged, copy.saveFailed, owner]);
 
   const runDraftCommand = useCallback(async (operation: "save" | "discard" | "apply") => {
-    const product = normalizeMealDraftProduct(selectedProduct);
-    const originalProduct = normalizeMealDraftProduct(originalEntry.current.product);
-    if (!product || !originalProduct) throw new Error(copy.saveFailed);
     const expectedRevision = open ? draftRevision.current : savedDraft?.revision ?? null;
-    const payload = { expectedRevision, ...(operation === "discard" ? {} : {
-      ...(draftFingerprint.current ? { originalFingerprint: draftFingerprint.current } : { originalEntry: { ...originalEntry.current, product: originalProduct } }),
-      input: { product, quantityInput: String(quantity), mealType, searchQuery },
-    }) };
+    const payload: Omit<MealEntryDraftCommandBody, "requestId"> = { expectedRevision };
+    if (operation !== "discard") {
+      const product = normalizeMealDraftProduct(selectedProduct);
+      if (!product) throw new Error(copy.saveFailed);
+      if (draftFingerprint.current) payload.originalFingerprint = draftFingerprint.current;
+      else {
+        const originalProduct = normalizeMealDraftProduct(originalEntry.current.product);
+        if (!originalProduct) throw new Error(copy.saveFailed);
+        payload.originalEntry = { ...originalEntry.current, product: originalProduct };
+      }
+      payload.input = { product, quantityInput: String(quantity), mealType, searchQuery };
+    }
     const key = JSON.stringify({ operation, payload });
     if (retryCommand.current?.key !== key) retryCommand.current = {
       key, body: { ...payload, requestId: globalThis.crypto.randomUUID() },
@@ -197,15 +206,25 @@ export const useMealEntryEditor = (
       const result = await runDraftCommand("save");
       const draft = result.meal.entryDrafts?.find((item) => item.entryId === entry.id);
       revision = draft?.revision ?? null; fingerprint = draft?.originalFingerprint;
-    }, false, () => { draftRevision.current = revision; draftFingerprint.current = fingerprint; retryCommand.current = null; setDraftConfirmation(workingInputRef.current); });
+    }, false, (unchangedInput) => { draftRevision.current = revision; draftFingerprint.current = fingerprint; retryCommand.current = null; setDraftConfirmation(unchangedInput ? workingInputRef.current : null); });
   }, [entry.id, runDraftCommand, runMutation]);
 
   const discardDraft = useCallback(async () => {
-    await runMutation(() => runDraftCommand("discard"), false, () => {
-      draftRevision.current = null; draftFingerprint.current = undefined; retryCommand.current = null;
-      originalEntry.current = entry; resetDraft(); setDraftConfirmation(null);
+    let canonicalEntry: MealEntry | undefined;
+    await runMutation(async () => {
+      const result = await runDraftCommand("discard");
+      canonicalEntry = normalizeMealState(result.meal).items.find((item) => item.id === entry.id);
+    }, false, (unchangedInput) => {
+      draftRevision.current = null; retryCommand.current = null;
+      draftFingerprint.current = originalEntry.current.draftFingerprint;
+      if (unchangedInput && canonicalEntry) {
+        originalEntry.current = canonicalEntry;
+        draftFingerprint.current = canonicalEntry.draftFingerprint;
+        resetDraft(canonicalEntry);
+      } else if (unchangedInput) setOpen(false);
+      setDraftConfirmation(null);
     });
-  }, [entry, resetDraft, runDraftCommand, runMutation]);
+  }, [entry.id, resetDraft, runDraftCommand, runMutation]);
 
   const saveEditor = useCallback(async () => {
     if (typeof quantity !== "number" || quantity <= 0) {
@@ -246,6 +265,7 @@ export const useMealEntryEditor = (
     saveDraft,
     discardDraft,
     draftConfirmed: draftConfirmation === workingInput,
+    draftLimitReached: !savedDraft && (meal.entryDrafts?.filter((draft) => draft.ownerUserId === owner.ownerUserId).length ?? 0) >= MAX_MEAL_ENTRY_DRAFTS,
     saving,
     setMealType,
     setQuantity,

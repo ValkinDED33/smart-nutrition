@@ -70,6 +70,23 @@ describe("meal entry drafts on isolated SQLite", () => {
       expect(database.prepare("SELECT * FROM meal_entries WHERE user_id = ?").all(user.id)).toEqual(before);
     } finally { database.close(); }
   });
+  it("uses a server fingerprint despite client normalization and retains complete original allergen/ingredient facts", async () => {
+    const facts = { ...entry.product.facts, ingredientsText: "oats, milk ".repeat(150), allergens: Array.from({ length: 20 }, (_, index) => `allergen-${index}`) };
+    storage.upsertMealState(user.id, { items: [{ ...entry, draftFingerprint: "forged", product: { ...entry.product, facts } }] });
+    const canonical = storage.getMealStateByUserId(user.id).items[0];
+    expect(canonical.draftFingerprint).toMatch(/^[a-f0-9]{64}$/);
+    expect(canonical.draftFingerprint).not.toBe("forged");
+    const lossyClientProduct = { ...entry.product, facts: { ingredientsText: facts.ingredientsText.slice(0, 1200), allergens: facts.allergens.slice(0, 16), carbohydrateTypes: [] } };
+    await save({ originalEntry: undefined, originalFingerprint: canonical.draftFingerprint,
+      input: { ...input, product: lossyClientProduct } });
+    expect(savedDraft().product.facts).toEqual(facts);
+    const previousFingerprint = canonical.draftFingerprint;
+    storage.upsertMealState(user.id, { items: [{ ...canonical, quantity: 180 }] });
+    expect(storage.getMealStateByUserId(user.id).items[0].draftFingerprint).not.toBe(previousFingerprint);
+    await expect(save({ requestId: "stale-original", expectedRevision: savedDraft().revision,
+      originalEntry: undefined, originalFingerprint: previousFingerprint })).rejects.toMatchObject({ code: "STATE_CONFLICT" });
+    expect(savedDraft().product.facts).toEqual(facts);
+  });
   it.each(["meal", "snapshot", "profile", "water", "fridge", "add", "delete", "template", "product"])("preserves authoritative drafts/receipts through ordinary %s writes", async (kind) => {
     await save();
     const drafts = structuredClone(storage.getMealStateByUserId(user.id));

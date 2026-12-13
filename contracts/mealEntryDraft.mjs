@@ -7,6 +7,7 @@ const mealTypes = ["breakfast", "lunch", "dinner", "snack"];
 const units = ["g", "ml", "piece"];
 const nutrientKeys = ["calories", "protein", "fat", "saturatedFat", "monounsaturatedFat", "polyunsaturatedFat", "transFat", "omega3", "omega6", "omega9", "cholesterol", "carbs", "sugars", "fiber", "starch", "glucose", "fructose", "sucrose", "lactose", "water", "sodium", "potassium", "vitaminA", "vitaminB", "vitaminB1", "vitaminB2", "vitaminB3", "vitaminB5", "vitaminB6", "vitaminB7", "vitaminB9", "vitaminB12", "vitaminC", "vitaminD", "vitaminE", "vitaminK", "calcium", "iron", "magnesium", "zinc", "phosphorus", "iodine", "selenium", "copper"];
 export const MAX_MEAL_ENTRY_DRAFTS = 10;
+export const MAX_MEAL_INTAKE_DRAFTS = 10;
 export const MAX_MEAL_ENTRY_COMMAND_RECEIPTS = 64;
 
 const normalizeFacts = (value) => {
@@ -77,6 +78,27 @@ export const normalizeMealEntryDraft = (value, ownerUserId) => {
     revision: value.revision, updatedAt: value.updatedAt, originalFingerprint: value.originalFingerprint } : null;
 };
 
+export const normalizeMealIntakeDraftInput = (value) => {
+  if (!record(value) || !["manual", "barcode", "recipe"].includes(value.origin)) return null;
+  const input = normalizeMealEntryDraftInput({ ...value, searchQuery: "" });
+  return input ? { product: input.product, quantityInput: input.quantityInput, mealType: input.mealType, origin: value.origin } : null;
+};
+
+export const normalizeMealIntakeDraft = (value, ownerUserId) => {
+  if (!record(value) || !identifier(value.draftId) || !identifier(value.ownerUserId) ||
+    (ownerUserId !== undefined && value.ownerUserId !== ownerUserId) || !identifier(value.requestId) ||
+    !timestamp(value.revision) || !timestamp(value.updatedAt)) return null;
+  const input = normalizeMealIntakeDraftInput(value);
+  return input ? { ...input, draftId: value.draftId, ownerUserId: value.ownerUserId, requestId: value.requestId,
+    revision: value.revision, updatedAt: value.updatedAt } : null;
+};
+
+const normalizeReceipts = (receipts, ownerUserId) => (Array.isArray(receipts) ? receipts : []).filter((receipt) =>
+  record(receipt) && identifier(receipt.requestId) && identifier(receipt.ownerUserId) &&
+  (ownerUserId === undefined || receipt.ownerUserId === ownerUserId) && fingerprint(receipt.commandHash) && timestamp(receipt.updatedAt))
+  .slice(-MAX_MEAL_ENTRY_COMMAND_RECEIPTS).map(({ requestId, ownerUserId: owner, commandHash, updatedAt }) =>
+    ({ requestId, ownerUserId: owner, commandHash, updatedAt }));
+
 export const normalizeMealDraftState = (meal, ownerUserId) => {
   const drafts = Array.isArray(meal?.entryDrafts) ? meal.entryDrafts : [];
   const seen = new Set();
@@ -84,11 +106,12 @@ export const normalizeMealDraftState = (meal, ownerUserId) => {
     if (!draft || seen.has(draft.entryId)) return false;
     seen.add(draft.entryId); return true;
   }).slice(0, MAX_MEAL_ENTRY_DRAFTS);
-  const receipts = Array.isArray(meal?.entryDraftReceipts) ? meal.entryDraftReceipts : [];
-  const entryDraftReceipts = receipts.filter((receipt) => record(receipt) && identifier(receipt.requestId) &&
-    identifier(receipt.ownerUserId) && (ownerUserId === undefined || receipt.ownerUserId === ownerUserId) &&
-    fingerprint(receipt.commandHash) && timestamp(receipt.updatedAt))
-    .slice(-MAX_MEAL_ENTRY_COMMAND_RECEIPTS).map(({ requestId, ownerUserId: owner, commandHash, updatedAt }) =>
-      ({ requestId, ownerUserId: owner, commandHash, updatedAt }));
-  return { entryDrafts, entryDraftReceipts };
+  const seenIntakes = new Set();
+  const intakeDrafts = (Array.isArray(meal?.intakeDrafts) ? meal.intakeDrafts : [])
+    .map((draft) => normalizeMealIntakeDraft(draft, ownerUserId)).filter((draft) => {
+      if (!draft || seenIntakes.has(draft.draftId)) return false;
+      seenIntakes.add(draft.draftId); return true;
+    }).slice(0, MAX_MEAL_INTAKE_DRAFTS);
+  return { entryDrafts, entryDraftReceipts: normalizeReceipts(meal?.entryDraftReceipts, ownerUserId),
+    intakeDrafts, intakeDraftReceipts: normalizeReceipts(meal?.intakeDraftReceipts, ownerUserId) };
 };

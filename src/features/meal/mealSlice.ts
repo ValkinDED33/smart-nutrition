@@ -14,11 +14,13 @@ import {
   setNutrientValue,
 } from "@domain/meal/nutrients";
 import { createProductKey, normalizeBarcode } from "./productIdentity";
-import { normalizeMealDraftState, type MealEntryDraft, type MealEntryDraftReceipt } from "../../../contracts/mealEntryDraft.mjs";
+import { normalizeMealDraftState, type MealEntryDraft, type MealEntryDraftReceipt, type MealIntakeDraft } from "../../../contracts/mealEntryDraft.mjs";
 
 export interface MealState {
   entryDrafts?: MealEntryDraft[];
   entryDraftReceipts?: MealEntryDraftReceipt[];
+  intakeDrafts?: MealIntakeDraft[];
+  intakeDraftReceipts?: MealEntryDraftReceipt[];
   items: MealEntry[];
   templates: MealTemplate[];
   totalNutrients: Nutrients;
@@ -212,6 +214,7 @@ const normalizeMealEntry = (value: unknown): MealEntry | null => {
     mealType: isMealType(value.mealType) ? value.mealType : "snack",
     eatenAt: toString(value.eatenAt, new Date().toISOString(), 40),
     origin: isOrigin(value.origin) ? value.origin : "manual",
+    ...(typeof value.draftFingerprint === "string" && /^[a-f0-9]{64}$/.test(value.draftFingerprint) ? { draftFingerprint: value.draftFingerprint } : {}),
   };
 };
 
@@ -257,6 +260,8 @@ export { calculateMealTotalNutrients };
 export const createInitialMealState = (): MealState => ({
   entryDrafts: [],
   entryDraftReceipts: [],
+  intakeDrafts: [],
+  intakeDraftReceipts: [],
   items: [],
   templates: [],
   totalNutrients: createEmptyNutrients(),

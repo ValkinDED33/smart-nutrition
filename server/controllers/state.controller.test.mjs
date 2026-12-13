@@ -80,6 +80,32 @@ const createController = (stateService) =>
   });
 
 describe("state controller meal mutation contracts", () => {
+  it.each(["saveMealIntakeDraft", "discardMealIntakeDraft"])("%s returns a canonical no-store receipt without reward reconciliation", async (method) => {
+    const stateService = createStateService(createMealState());
+    stateService[method] = vi.fn(); stateService.getCompanionState = vi.fn();
+    const response = new MemoryResponse(), body = { requestId: "intake-command" };
+    await createController(stateService)[method]({ request: createJsonRequest(body), response, auth: { user: { id: "A" } },
+      url: new URL("http://local/api/meal-intake-drafts/draft?expectedUserId=A"), params: { draftId: "draft" } });
+    expect(stateService[method]).toHaveBeenCalledWith({ id: "A" }, "draft", body, { source: "test" });
+    expect(JSON.parse(response.body)).toMatchObject({ ok: true, meal: createMealState() });
+    expect(response.headers["Cache-Control"]).toBe("no-store");
+    expect(stateService.getMealStateReceipt).toHaveBeenCalledOnce(); expect(stateService.getCompanionState).not.toHaveBeenCalled();
+    expect(stateService.getMealState).not.toHaveBeenCalled(); expect(stateService.getSnapshotMeta).not.toHaveBeenCalled();
+  });
+
+  it.each(["missing", "present", "library-failed"])("confirms intake outcomes from the final consistent receipt: %s", async (kind) => {
+    const mealState = createMealState(), canonicalEntry = mealState.items[0], product = mealState.savedProducts[0];
+    const stateService = createStateService(mealState);
+    stateService.addProductIntake = vi.fn(async () => ({ product, entry: { ...canonicalEntry, id: kind === "missing" ? "not-saved" : canonicalEntry.id, quantity: 999 },
+      outcomes: { mealAdded: true, librarySaved: kind !== "library-failed" } }));
+    const response = new MemoryResponse();
+    await createController(stateService).addProductIntake({ request: createJsonRequest({}), response, auth: { user: { id: "A" } } });
+    const payload = JSON.parse(response.body);
+    expect(payload.outcomes.mealAdded).toBe(kind !== "missing");
+    expect(payload.outcomes.librarySaved).toBe(kind !== "library-failed");
+    if (kind !== "missing") expect(payload.entry).toEqual(canonicalEntry);
+    expect(stateService.getMealStateReceipt).toHaveBeenCalledOnce();
+  });
   it.each(["saveMealEntryDraft", "discardMealEntryDraft", "updateMealEntry"])("%s requires a matching owner before reading the body", async (method) => {
     const stateService = createStateService(createMealState());
     stateService[method] = vi.fn();

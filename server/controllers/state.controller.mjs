@@ -143,19 +143,23 @@ export const createStateController = ({
     await broadcastStateMeta(user);
     const companion = await companionPayload(user);
     const receipt = await stateService.getMealStateReceipt(user);
+    const intakeEntry = payload.entry ? receipt.meal.items.find((item) => item.id === payload.entry.id) : null;
     sendJson(response, statusCode, {
       ok: true,
       ...payload,
       ...companion,
+      ...(payload.entry ? { entry: intakeEntry ?? payload.entry, outcomes: { ...payload.outcomes,
+        mealAdded: Boolean(intakeEntry), librarySaved: payload.outcomes?.librarySaved === true &&
+          receipt.meal.savedProducts?.some((item) => item.id === payload.product?.id) === true } } : {}),
       meal: receipt.meal,
       meta: receipt.meta,
     });
   };
 
-  const mutateMealEntry = async ({ request, response, auth, url, params }, method, isIntake) => {
+  const mutateMealEntry = async ({ request, response, auth, url, params }, method, isIntake, idKey = "entryId") => {
     assertStateRequestOwner(auth, url, true);
     const body = await readJsonBody(request, bodyLimitBytes);
-    await stateService[method](auth.user, decodeURIComponent(params.entryId), body, getSyncContext(request));
+    await stateService[method](auth.user, decodeURIComponent(params[idKey]), body, getSyncContext(request));
     if (isIntake) {
       await sendSavedMeal(response, auth.user);
       return;
@@ -429,6 +433,8 @@ export const createStateController = ({
     saveMealEntryDraft: (context) => mutateMealEntry(context, "saveMealEntryDraft", false),
     discardMealEntryDraft: (context) => mutateMealEntry(context, "discardMealEntryDraft", false),
     updateMealEntry: (context) => mutateMealEntry(context, "updateMealEntry", true),
+    saveMealIntakeDraft: (context) => mutateMealEntry(context, "saveMealIntakeDraft", false, "draftId"),
+    discardMealIntakeDraft: (context) => mutateMealEntry(context, "discardMealIntakeDraft", false, "draftId"),
 
     addProductIntake: async ({ request, response, auth, url }) => {
       assertStateRequestOwner(auth, url);

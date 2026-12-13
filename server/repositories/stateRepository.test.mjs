@@ -27,6 +27,21 @@ const createStorage = (overrides = {}) => ({
 });
 
 describe("stateRepository", () => {
+  it("only advertises atomic intake drafts on capable adapters and rewards confirmed apply only", async () => {
+    expect(createStateRepository(createStorage())).not.toHaveProperty("mutateMealIntakeDraft");
+    const storage = createStorage({ mutateMealIntakeDraft: vi.fn(async () => ({ items: [] })),
+      companionProgress: { initialize: vi.fn(), reconcile: vi.fn() } });
+    const repository = createStateRepository(storage), sync = { baseVersion: "v1" };
+    for (const operation of ["save", "discard"]) await repository.mutateMealIntakeDraft("A", { kind: "intake", operation }, sync);
+    expect(storage.companionProgress.initialize).not.toHaveBeenCalled();
+    expect(storage.companionProgress.reconcile).not.toHaveBeenCalled();
+    await repository.mutateMealIntakeDraft("A", { kind: "intake", operation: "apply" }, sync);
+    expect(storage.mutateMealIntakeDraft).toHaveBeenLastCalledWith("A", { kind: "intake", operation: "apply" }, sync);
+    expect(storage.companionProgress.reconcile).toHaveBeenCalledOnce();
+    storage.mutateMealIntakeDraft.mockResolvedValueOnce(null);
+    await repository.mutateMealIntakeDraft("A", { kind: "intake", operation: "apply" }, sync);
+    expect(storage.companionProgress.reconcile).toHaveBeenCalledOnce();
+  });
   it("only advertises draft commands on capable adapters, without food rewards for save/discard", async () => {
     expect(createStateRepository(createStorage())).not.toHaveProperty("mutateMealEntry");
     const storage = createStorage({ mutateMealEntry: vi.fn(async () => ({ items: [] })),

@@ -43,6 +43,8 @@ export const createStateRoutes = ({ stateController } = {}) =>
         { method: "PUT", match: matchPath(/^\/api\/meal-entry-drafts\/(?<entryId>[^/]+)$/), handler: stateController.saveMealEntryDraft },
         { method: "DELETE", match: matchPath(/^\/api\/meal-entry-drafts\/(?<entryId>[^/]+)$/), handler: stateController.discardMealEntryDraft },
         { method: "PATCH", match: matchPath(/^\/api\/meal-entries\/(?<entryId>[^/]+)$/), handler: stateController.updateMealEntry },
+        { method: "PUT", match: matchPath(/^\/api\/meal-intake-drafts\/(?<draftId>[^/]+)$/), handler: stateController.saveMealIntakeDraft },
+        { method: "DELETE", match: matchPath(/^\/api\/meal-intake-drafts\/(?<draftId>[^/]+)$/), handler: stateController.discardMealIntakeDraft },
         { method: "POST", pathname: "/api/meal/product-intake", handler: stateController.addProductIntake },
         {
           method: "DELETE",

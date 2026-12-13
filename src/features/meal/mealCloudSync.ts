@@ -12,8 +12,8 @@ import {
   syncRemoteMealState,
   type ProductIntakePayload,
 } from "@shared/api/auth";
-import { createRemoteProfileSaveScope, isCurrentMealMutationResult, mutateRemoteMealEntry, type RemoteProfileSaveScope } from "@shared/api/authRemote";
-import type { MealEntryDraftCommandBody } from "../../../contracts/mealEntryDraft.mjs";
+import { createRemoteProfileSaveScope, isCurrentMealMutationResult, mutateRemoteMealEntry, mutateRemoteMealIntakeDraft, type RemoteProfileSaveScope } from "@shared/api/authRemote";
+import type { MealEntryDraftCommandBody, MealIntakeDraftCommandBody } from "../../../contracts/mealEntryDraft.mjs";
 import { captureRemoteStateOwner, readCachedRemoteSnapshot } from "@shared/lib/remoteStateCache";
 import { resolveCloudSyncFailureMessage } from "@shared/lib/cloudSyncErrors";
 import type { MealEntry } from "@domain/meal/types";
@@ -44,6 +44,20 @@ export const mutateMealEntryDraftInCloud = async (
   baseVersion: string
 ) => {
   try { return await runMealMutation(dispatch, (scope) => mutateRemoteMealEntry(operation, entryId, body, baseVersion, scope)); }
+  catch (error) {
+    if (error instanceof Error && [MEAL_SYNC_CONFLICT_MESSAGE, MEAL_SYNC_RECOVERY_FAILED_MESSAGE].includes(error.message)) throw new MealEntryChangedError(error.message);
+    throw error;
+  }
+};
+
+export const mutateMealIntakeDraftInCloud = async (
+  dispatch: AppDispatch,
+  operation: "save" | "discard",
+  draftId: string,
+  body: MealIntakeDraftCommandBody,
+  baseVersion: string
+) => {
+  try { return await runMealMutation(dispatch, (scope) => mutateRemoteMealIntakeDraft(operation, draftId, body, baseVersion, scope)); }
   catch (error) {
     if (error instanceof Error && [MEAL_SYNC_CONFLICT_MESSAGE, MEAL_SYNC_RECOVERY_FAILED_MESSAGE].includes(error.message)) throw new MealEntryChangedError(error.message);
     throw error;

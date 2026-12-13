@@ -1,6 +1,6 @@
 import { lazy, Suspense, useRef, useState } from "react";
 import { motion } from "framer-motion";
-import { ChevronDown } from "lucide-react";
+import { ChevronDown, Save, Trash2 } from "lucide-react";
 import { useDispatch, useSelector } from "react-redux";
 import {
   Alert,
@@ -46,6 +46,9 @@ import {
 } from "./mealCloudSync";
 import { useMealActionFeedback } from "./useMealActionFeedback";
 import type { AppLanguage } from "../../shared/types/i18n";
+import type { MealIntakeDraft } from "../../../contracts/mealEntryDraft.mjs";
+import { useProductIntakeDraft } from "./hooks/useProductIntakeDraft";
+import { getMealEntryDraftCopy } from "./mealEntryDraftCopy";
 
 const CatalogContributionCard = lazy(() =>
   import("@features/platform/CatalogContributionCard").then((module) => ({
@@ -59,6 +62,8 @@ interface Props {
   origin?: "manual" | "barcode" | "recipe";
   allowSave?: boolean;
   compact?: boolean;
+  intakeDraft?: MealIntakeDraft;
+  onDraftResolved?: () => void;
 }
 
 const getProductKey = (product: Product) =>
@@ -192,8 +197,11 @@ export const ProductCard = ({
   origin = "manual",
   allowSave = true,
   compact = false,
+  intakeDraft,
+  onDraftResolved,
 }: Props) => {
-  const [qty, setQty] = useState("");
+  const [qty, setQty] = useState(intakeDraft?.quantityInput ?? "");
+  const [intakeActive, setIntakeActive] = useState(Boolean(intakeDraft));
   const [quantityError, setQuantityError] = useState<string | null>(null);
   const [detailsOpen, setDetailsOpen] = useState(false);
   const [correctionOpen, setCorrectionOpen] = useState(false);
@@ -203,6 +211,9 @@ export const ProductCard = ({
   const savedProducts = useSelector((state: RootState) => selectSavedProducts(state));
   const { t, appLanguage } = useLanguage();
   const copy = getProductCardCopy(appLanguage);
+  const draftCopy = getMealEntryDraftCopy(appLanguage);
+  const intake = useProductIntakeDraft({ product, quantityInput: qty, mealType, origin, initialDraft: intakeDraft,
+    resetInput: () => { setQty(""); setIntakeActive(false); }, onResolved: onDraftResolved });
   const displayName = getProductDisplayName(product, appLanguage);
   const sourceLabel = getProductSourceLabel(product.source, appLanguage);
   const categoryKey = getProductCategoryKey(product);
@@ -251,7 +262,7 @@ export const ProductCard = ({
   });
   const addActionId = `product-add-${savedKey}-${mealType}`;
   const saveActionId = `product-save-${savedKey}`;
-  const saving = isSavingAction(addActionId) || isSavingAction(saveActionId);
+  const saving = intake.pending || isSavingAction(addActionId) || isSavingAction(saveActionId);
 
   const createAddIdempotencyKey = () => {
     idempotencySequenceRef.current += 1;
@@ -269,10 +280,7 @@ export const ProductCard = ({
     }
 
     const idempotencyKey = createAddIdempotencyKey();
-    const saved = await runMealAction({
-      actionId: addActionId,
-      kind: "add",
-      action: async () => {
+    const action = intake.prepareIntake(clearInput, async (completion) => {
         const result = await addProductIntakeToCloud(dispatch, {
           source: origin === "barcode" ? "barcode" : "search",
           product,
@@ -280,6 +288,7 @@ export const ProductCard = ({
           quantity,
           mealType,
           idempotencyKey,
+          ...completion,
           options: {
             saveToLibrary: false,
             submitToCatalog: false,
@@ -289,15 +298,12 @@ export const ProductCard = ({
         if (!result.outcomes?.mealAdded) {
           throw new Error("Backend did not confirm the meal entry.");
         }
-      },
     });
+    const saved = await runMealAction({ actionId: addActionId, kind: "add", action });
 
     if (saved) {
       setQuantityError(null);
 
-      if (clearInput) {
-        setQty("");
-      }
     }
   };
 
@@ -466,7 +472,8 @@ export const ProductCard = ({
             value={qty}
             error={Boolean(quantityError)}
             helperText={quantityError}
-            onFocus={(event) => selectInputValue(event.target)}
+            disabled={saving}
+            onFocus={(event) => { setIntakeActive(true); selectInputValue(event.target); }}
             onClick={(event) => selectInputValue(event.currentTarget)}
             onChange={(event) => {
               setQty(event.target.value);
@@ -521,6 +528,19 @@ export const ProductCard = ({
               {t("dashboard.carbs")}: {estimatedCarbs.toFixed(1)} {t("common.g")}
             </Typography>
           </Box>
+
+          {intake.available && (intakeActive || qty !== "" || detailsOpen || intake.hasSavedDraft || intakeDraft) ? (
+            <Stack spacing={0.75} sx={{ minWidth: 0 }}>
+              {intakeDraft && !intake.savedHere ? <Typography variant="body2" color="text.secondary">{draftCopy.intakeRestored}</Typography> : null}
+              {intake.savedHere ? <Alert severity="success">{draftCopy.saved}</Alert> : null}
+              {intake.error ? <Alert severity="error">{intake.error === "changed" ? draftCopy.intakeChanged : draftCopy.intakeFailed}</Alert> : null}
+              {intake.limitReached ? <Typography variant="body2" color="text.secondary">{draftCopy.limit}</Typography> : null}
+              <Stack direction="row" spacing={1} useFlexGap flexWrap="wrap">
+                <Button startIcon={<Save size={18} />} sx={{ minHeight: 44 }} disabled={saving || intake.limitReached || intake.confirmed} onClick={() => void intake.save()}>{draftCopy.save}</Button>
+                {intake.hasSavedDraft ? <Button color="error" startIcon={<Trash2 size={18} />} sx={{ minHeight: 44 }} disabled={saving} onClick={() => void intake.discard()}>{draftCopy.discard}</Button> : null}
+              </Stack>
+            </Stack>
+          ) : null}
 
           {!compact ? (
             <Stack direction="row" spacing={0.75} useFlexGap flexWrap="wrap">

@@ -1,7 +1,7 @@
 import crypto from "node:crypto";
 import { normalizeOnboardingDraft } from "../../contracts/onboardingDraft.mjs";
 import { normalizeMealDraftState } from "../../contracts/mealEntryDraft.mjs";
-import { applyMealEntryCommand, preserveMealDraftState } from "../lib/mealEntryDrafts.mjs";
+import { applyMealEntryCommand, preserveMealDraftState, stampMealEntryFingerprints } from "../lib/mealEntryDrafts.mjs";
 import { createPostgresSupportRepository } from "./supportPostgres.mjs";
 import { SUPPORT_SQL_V1, SUPPORT_POSTGRES_DELETE_TRIGGER } from "./supportSql.mjs";
 import { createPostgresCommunityRepository } from "./communityPostgres.mjs";
@@ -207,7 +207,7 @@ const normalizeMealState = (value, ownerUserId) => {
   const record = value && typeof value === "object" && !Array.isArray(value) ? value : {};
   const items = normalizeMealEntries(record.items);
 
-  return {
+  return stampMealEntryFingerprints({
     ...fallback,
     ...record,
     items,
@@ -217,7 +217,7 @@ const normalizeMealState = (value, ownerUserId) => {
     recentProducts: normalizeProductCollection(record.recentProducts, "recent"),
     personalBarcodeProducts: normalizeProductCollection(record.personalBarcodeProducts, "barcode"),
     ...normalizeMealDraftState(record, ownerUserId),
-  };
+  });
 };
 
 const normalizeProfileState = (value, user) => {
@@ -2281,6 +2281,11 @@ export const createPostgresStorage = async ({
       (await withCurrentSnapshot(userId, syncContext, null,
         (updatedAt) => command.operation === "apply" ? { mealUpdatedAt: updatedAt } : {},
         "meal-entry", command))?.meal ?? null,
+
+    mutateMealIntakeDraft: async (userId, command, syncContext) =>
+      (await withCurrentSnapshot(userId, syncContext, null,
+        (updatedAt) => command.operation === "apply" ? { mealUpdatedAt: updatedAt } : {},
+        "meal-state", command))?.meal ?? null,
 
     upsertWaterState: async (userId, waterState, syncContext = undefined) =>
       (

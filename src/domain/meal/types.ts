@@ -5,6 +5,7 @@ type MealOrigin = "manual" | "barcode" | "recipe";
 
 export interface MealEntry {
   id: string;
+  draftFingerprint?: string;
   product: Product;
   quantity: number;
   mealType: MealType;

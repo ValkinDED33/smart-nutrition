@@ -52,6 +52,86 @@ const createMealState = (entries = [], savedProducts = []) => ({
 });
 
 describe("stateService", () => {
+  it("delegates D2 save/discard commands without a second writer or validation of discarded input", async () => {
+    const repository = { ...createStateRepositoryFixture(), mutateMealIntakeDraft: vi.fn(async () => ({ items: [] })) };
+    const service = createStateService({ stateRepository: repository }), version = "2026-12-13T10:00:00.000Z";
+    const request = { requestId: "save", expectedRevision: null,
+      input: { product: createProduct(), quantityInput: "", mealType: "lunch", origin: "manual" } };
+    await service.saveMealIntakeDraft({ id: "A" }, "draft", request, { baseVersion: version });
+    expect(repository.mutateMealIntakeDraft).toHaveBeenCalledWith("A", expect.objectContaining({ kind: "intake", operation: "save", draftId: "draft" }), { baseVersion: version });
+    await service.discardMealIntakeDraft({ id: "A" }, "draft", { requestId: "discard", expectedRevision: version, input: { invalid: true } }, { baseVersion: version });
+    expect(repository.mutateMealIntakeDraft.mock.calls.at(-1)[1]).not.toHaveProperty("input");
+    expect(repository.getMealStateByUserId).not.toHaveBeenCalled();
+    expect(repository.upsertMealState).not.toHaveBeenCalled(); expect(repository.addMealEntries).not.toHaveBeenCalled();
+  });
+
+  it.each(["saveMealIntakeDraft", "discardMealIntakeDraft"])("%s fails recoverably without atomic capability or confirmed write", async (method) => {
+    const version = "2026-12-13T10:00:00.000Z", request = { requestId: "command", expectedRevision: method === "saveMealIntakeDraft" ? null : version,
+      input: { product: createProduct(), quantityInput: "", mealType: "lunch", origin: "manual" } };
+    for (const extra of [{}, { mutateMealIntakeDraft: async () => null }]) {
+      const repository = { ...createStateRepositoryFixture(), ...extra };
+      await expect(createStateService({ stateRepository: repository })[method]({ id: "A" }, "draft", request, { baseVersion: version }))
+        .rejects.toMatchObject({ code: "STATE_SYNC_UNAVAILABLE" });
+      expect(repository.upsertMealState).not.toHaveBeenCalled(); expect(repository.addMealEntries).not.toHaveBeenCalled();
+    }
+  });
+
+  it("builds one D2 apply command with bounded full facts and no generated eatenAt in its retry hash", async () => {
+    const product = createProduct({ imageUrl: "private-image", facts: { ingredientsText: "milk ".repeat(300),
+      allergens: Array.from({ length: 20 }, (_, index) => `allergen-${index}`) } });
+    const version = "2026-12-13T10:00:00.000Z";
+    const canonicalEntry = { id: "meal-intake-apply", quantity: 42, product, mealType: "dinner", eatenAt: version, origin: "barcode" };
+    const repository = { ...createStateRepositoryFixture(), mutateMealIntakeDraft: vi.fn(async () => createMealState([canonicalEntry])) };
+    const service = createStateService({ stateRepository: repository });
+    const request = { source: "barcode", product, quantity: 42, mealType: "dinner", idempotencyKey: "apply",
+      draftCompletion: { draftId: "draft", expectedRevision: version, baseVersion: version } };
+    const result = await service.addProductIntake({ id: "A" }, request, undefined, { baseVersion: null, deviceId: "qa" });
+    const command = repository.mutateMealIntakeDraft.mock.calls[0][1];
+    expect(command).toMatchObject({ kind: "intake", operation: "apply", draftId: "draft", requestId: "apply", expectedRevision: version,
+      entry: { id: "meal-intake-apply" }, input: { product: { facts: product.facts }, quantityInput: "42", mealType: "dinner", origin: "barcode" } });
+    expect(command.entry).not.toHaveProperty("eatenAt"); expect(command.input.product).not.toHaveProperty("imageUrl");
+    expect(repository.mutateMealIntakeDraft.mock.calls[0][2]).toEqual({ baseVersion: version, deviceId: "qa" });
+    expect(result.entry).toEqual(canonicalEntry);
+    await service.addProductIntake({ id: "A" }, request);
+    expect(repository.mutateMealIntakeDraft.mock.calls[1][1]).toEqual(command);
+    await service.addProductIntake({ id: "A" }, { ...request, eatenAt: version });
+    expect(repository.mutateMealIntakeDraft.mock.calls[2][1].entry.eatenAt).toBe(version);
+    expect(repository.addMealEntries).not.toHaveBeenCalled(); expect(repository.upsertMealState).not.toHaveBeenCalled();
+  });
+
+  it.each([null, {}, { draftId: "draft" }, { draftId: "draft", expectedRevision: null, baseVersion: "2026-12-13T10:00:00.000Z" }])(
+    "refuses malformed D2 completion before any write: %j", async (draftCompletion) => {
+      const repository = { ...createStateRepositoryFixture(), mutateMealIntakeDraft: vi.fn() };
+      await expect(createStateService({ stateRepository: repository }).addProductIntake({ id: "A" }, {
+        source: "manual", product: createProduct(), quantity: 100, idempotencyKey: "apply", draftCompletion,
+      })).rejects.toMatchObject({ code: "INVALID_MEAL_DRAFT" });
+      expect(repository.mutateMealIntakeDraft).not.toHaveBeenCalled(); expect(repository.addMealEntries).not.toHaveBeenCalled();
+    }
+  );
+
+  it.each([null, { items: [] }])("does not report a meal or attempt secondary writes without confirmation: %j", async (meal) => {
+    const repository = { ...createStateRepositoryFixture(), addMealEntries: vi.fn(async () => meal) };
+    const catalog = vi.fn();
+    await expect(createStateService({ stateRepository: repository }).addProductIntake({ id: "A" }, {
+      source: "manual", product: createProduct(), quantity: 100, idempotencyKey: "apply", options: { saveToLibrary: true, submitToCatalog: true },
+    }, { submitCatalog: catalog })).rejects.toMatchObject({ code: "STATE_SYNC_UNAVAILABLE" });
+    expect(repository.upsertMealProduct).not.toHaveBeenCalled(); expect(catalog).not.toHaveBeenCalled();
+  });
+
+  it.each(["ordinary", "draft"])("keeps confirmed %s intake after secondary library and refresh failures", async (kind) => {
+    const version = "2026-12-13T10:00:00.000Z", product = createProduct();
+    const saved = createMealState([{ id: "meal-intake-apply", product, quantity: 100, mealType: "snack", eatenAt: version }]);
+    const repository = { ...createStateRepositoryFixture(), addMealEntries: vi.fn(async () => saved),
+      mutateMealIntakeDraft: vi.fn(async () => saved), upsertMealProduct: vi.fn(async () => { throw new Error("Private library failure"); }),
+      getMealStateByUserId: vi.fn(async () => { throw new Error("Read failure"); }) };
+    const request = { source: "manual", product, quantity: 100, idempotencyKey: "apply", options: { saveToLibrary: true, submitToCatalog: true },
+      ...(kind === "draft" ? { draftCompletion: { draftId: "draft", expectedRevision: version, baseVersion: version } } : {}) };
+    const result = await createStateService({ stateRepository: repository }).addProductIntake({ id: "A" }, request,
+      { submitCatalog: async () => { throw new Error("Private catalog failure"); } });
+    expect(result.ok).toBe(true); expect(result.meal).toBe(saved);
+    expect(result.outcomes).toMatchObject({ mealAdded: true, librarySaved: false, catalogFailedRetryable: true });
+    expect(JSON.stringify(result)).not.toContain("Private");
+  });
   it("delegates validated owner-bound draft commands only to capable storage", async () => {
     const repository = { ...createStateRepositoryFixture(), mutateMealEntry: vi.fn(async () => ({ items: [] })) };
     const service = createStateService({ stateRepository: repository });

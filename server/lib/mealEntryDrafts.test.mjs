@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { normalizeMealDraftProduct, normalizeMealDraftState, normalizeMealEntryDraftInput } from "../../contracts/mealEntryDraft.mjs";
-import { applyMealEntryCommand, mealEntryFingerprint, preserveMealDraftState, requireMealEntryCommand } from "./mealEntryDrafts.mjs";
+import { normalizeMealDraftProduct, normalizeMealDraftState, normalizeMealEntryDraftInput, normalizeMealIntakeDraftInput } from "../../contracts/mealEntryDraft.mjs";
+import { applyMealEntryCommand, mealEntryFingerprint, preserveMealDraftState, requireMealEntryCommand, requireMealIntakeCommand } from "./mealEntryDrafts.mjs";
 import { calculateMealTotalNutrients } from "./domain.mjs";
 import { collectCompanionClaims } from "../services/companionProgressPolicy.mjs";
 
@@ -90,6 +90,92 @@ describe("meal draft commands within the canonical writer", () => {
   it("never trusts draft fields supplied by legacy whole-meal/snapshot writers", () => {
     const saved = applyMealEntryCommand(meal, command(), "A", NEXT);
     expect(preserveMealDraftState({ items: [], entryDrafts: [], entryDraftReceipts: [] }, saved, "A").entryDrafts).toEqual(saved.entryDrafts);
-    expect(normalizeMealDraftState(saved, "B")).toEqual({ entryDrafts: [], entryDraftReceipts: [] });
+    expect(normalizeMealDraftState(saved, "B")).toEqual({ entryDrafts: [], entryDraftReceipts: [], intakeDrafts: [], intakeDraftReceipts: [] });
+  });
+});
+
+const intakeInput = { product, quantityInput: "", mealType: "lunch", origin: "barcode" };
+const intakeCommand = (operation = "save", changes = {}) => requireMealIntakeCommand(operation, "new-intake", {
+  requestId: "intake-request", expectedRevision: null, input: intakeInput, ...changes,
+}, { baseVersion: VERSION });
+
+describe("selected-product intake drafts use the canonical meal writer", () => {
+  it("keeps complete food facts and empty quantity, but not media, result lists or arbitrary metadata", () => {
+    const normalized = normalizeMealIntakeDraftInput({ ...intakeInput, privateNote: "private", searchResults: [product],
+      product: { ...product, imageUrl: "private", rawFile: "private" } });
+    expect(normalized.quantityInput).toBe("");
+    expect(normalized.product.facts).toEqual(product.facts);
+    expect(normalized.product.nutrients).toMatchObject(product.nutrients);
+    expect(Object.keys(normalized.product.nutrients)).toHaveLength(44);
+    expect(JSON.stringify(normalized)).not.toContain("private");
+    expect(normalized).not.toHaveProperty("searchResults");
+  });
+  it.each([undefined, "photo", "unknown"])("rejects unsupported origin %s", (origin) => {
+    expect(normalizeMealIntakeDraftInput({ ...intakeInput, origin })).toBeNull();
+  });
+  it("does not log food, alter totals or issue rewards when saved or discarded", () => {
+    const saved = applyMealEntryCommand(meal, intakeCommand(), "A", NEXT);
+    expect(saved.items).toBe(meal.items);
+    expect(calculateMealTotalNutrients(saved.items)).toEqual(calculateMealTotalNutrients(meal.items));
+    expect(collectCompanionClaims({ snapshot: { meal: saved } }, NEXT)).toEqual(collectCompanionClaims({ snapshot: { meal } }, NEXT));
+    expect(saved.intakeDrafts[0]).toMatchObject({ draftId: "new-intake", ownerUserId: "A", quantityInput: "", revision: NEXT });
+    const discarded = applyMealEntryCommand(saved, intakeCommand("discard", { requestId: "intake-discard", expectedRevision: NEXT, input: null }), "A", NEXT);
+    expect(discarded.intakeDrafts).toEqual([]);
+    expect(discarded.items).toBe(meal.items);
+  });
+  it("adds exactly one canonical entry while consuming only the expected intake draft", () => {
+    const entryDraftMeal = applyMealEntryCommand(meal, command(), "A", NEXT);
+    const saved = applyMealEntryCommand(entryDraftMeal, intakeCommand(), "A", NEXT);
+    const other = { ...saved.intakeDrafts[0], draftId: "other-intake" };
+    const apply = intakeCommand("apply", { requestId: "intake-apply", expectedRevision: NEXT,
+      input: { ...intakeInput, quantityInput: "42,5" }, entry: { id: "logged-intake" } });
+    const applied = applyMealEntryCommand({ ...saved, intakeDrafts: [...saved.intakeDrafts, other] }, apply, "A", NEXT);
+    expect(applied.items).toHaveLength(2);
+    expect(applied.items[1]).toMatchObject({ id: "logged-intake", quantity: 42.5, mealType: "lunch", eatenAt: NEXT, origin: "barcode" });
+    expect(applied.items[1].product.facts).toEqual(product.facts);
+    expect(applied.intakeDrafts).toEqual([other]);
+    expect(applied.entryDrafts).toEqual(saved.entryDrafts);
+    expect(applyMealEntryCommand(applied, apply, "A", VERSION)).toBe(applied);
+    expect(() => applyMealEntryCommand(applied, { ...apply, input: { ...apply.input, quantityInput: "43" } }, "A", NEXT)).toThrow();
+  });
+  it("replays save without a new revision and refuses reused identity with different input", () => {
+    const saved = applyMealEntryCommand(meal, intakeCommand(), "A", NEXT);
+    expect(applyMealEntryCommand(saved, intakeCommand(), "A", VERSION)).toBe(saved);
+    expect(() => applyMealEntryCommand(saved, intakeCommand("save", { input: { ...intakeInput, quantityInput: "42" } }), "A", NEXT)).toThrow();
+  });
+  it("refuses stale, deleted and other-owner drafts without modifying any food", () => {
+    const saved = applyMealEntryCommand(meal, intakeCommand(), "A", NEXT);
+    const apply = intakeCommand("apply", { requestId: "intake-apply", expectedRevision: NEXT,
+      input: { ...intakeInput, quantityInput: "42" }, entry: { id: "logged-intake" } });
+    const before = structuredClone(saved);
+    expect(() => applyMealEntryCommand(saved, apply, "B", NEXT)).toThrow();
+    expect(() => applyMealEntryCommand(saved, { ...apply, expectedRevision: VERSION }, "A", NEXT)).toThrow();
+    expect(() => applyMealEntryCommand({ ...saved, intakeDrafts: [] }, apply, "A", NEXT)).toThrow();
+    expect(saved).toEqual(before);
+  });
+  it("rejects invalid apply commands and missing frozen versions", () => {
+    expect(() => requireMealIntakeCommand("save", "new-intake", { requestId: "x", expectedRevision: null, input: intakeInput })).toThrow();
+    expect(() => intakeCommand("save", { expectedRevision: undefined })).toThrow();
+    expect(() => intakeCommand("discard")).toThrow();
+    expect(() => intakeCommand("apply", { expectedRevision: NEXT, entry: { id: "logged-intake" } })).toThrow();
+    expect(() => intakeCommand("apply", { expectedRevision: NEXT, input: { ...intakeInput, quantityInput: "42" }, entry: { id: "logged-intake", eatenAt: "bad" } })).toThrow();
+  });
+  it("keeps at most ten pending intents without evicting user work and bounds acknowledgements", () => {
+    const saved = applyMealEntryCommand(meal, intakeCommand(), "A", NEXT);
+    const full = { ...saved, intakeDrafts: Array.from({ length: 10 }, (_, index) => ({ ...saved.intakeDrafts[0], draftId: `pending-${index}` })) };
+    expect(() => applyMealEntryCommand(full, intakeCommand("save", { requestId: "eleventh-intake" }), "A", NEXT)).toThrow("at most ten");
+    expect(full.intakeDrafts).toHaveLength(10);
+    const state = normalizeMealDraftState({ ...saved, intakeDraftReceipts: Array.from({ length: 70 }, (_, index) => ({ ...saved.intakeDraftReceipts[0], requestId: `ack-${index}` })) }, "A");
+    expect(state.intakeDraftReceipts).toHaveLength(64);
+    expect(normalizeMealDraftState(saved, "B").intakeDrafts).toEqual([]);
+  });
+  it("preserves both draft kinds against omitted, cleared and forged legacy payloads", () => {
+    const saved = applyMealEntryCommand(applyMealEntryCommand(meal, command(), "A", NEXT), intakeCommand(), "A", NEXT);
+    for (const payload of [{ items: [] }, { items: [], intakeDrafts: [] }, { items: [], intakeDrafts: [{ forged: true }] }]) {
+      const preserved = preserveMealDraftState(payload, saved, "A");
+      expect(preserved.intakeDrafts).toEqual(saved.intakeDrafts);
+      expect(preserved.intakeDraftReceipts).toEqual(saved.intakeDraftReceipts);
+      expect(preserved.entryDrafts).toEqual(saved.entryDrafts);
+    }
   });
 });

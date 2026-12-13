@@ -1,7 +1,7 @@
 import { MongoClient } from "mongodb";
 import { normalizeOnboardingDraft } from "../../contracts/onboardingDraft.mjs";
 import { normalizeMealDraftState } from "../../contracts/mealEntryDraft.mjs";
-import { applyMealEntryCommand, preserveMealDraftState } from "../lib/mealEntryDrafts.mjs";
+import { applyMealEntryCommand, preserveMealDraftState, stampMealEntryFingerprints } from "../lib/mealEntryDrafts.mjs";
 import { createMongoCommunityRepository } from "./communityMongo.mjs";
 import { createMongoSupportRepository } from "./supportMongo.mjs";
 import { createMongoAssistantMemoryStorage } from "./assistantMemoryMongo.mjs";
@@ -482,7 +482,7 @@ const normalizeMealState = (value, ownerUserId) => {
   const record = isRecord(value) ? value : {};
   const items = normalizeMealEntries(record.items);
 
-  return {
+  return stampMealEntryFingerprints({
     ...fallback,
     ...record,
     items,
@@ -492,7 +492,7 @@ const normalizeMealState = (value, ownerUserId) => {
     recentProducts: normalizeProductCollection(record.recentProducts, "recent"),
     personalBarcodeProducts: normalizeProductCollection(record.personalBarcodeProducts, "barcode"),
     ...normalizeMealDraftState(record, ownerUserId),
-  };
+  });
 };
 
 const normalizeProfileState = (value, user) => {
@@ -1955,6 +1955,11 @@ export const createMongoStorage = async (config) => {
     },
 
     mutateMealEntry: async (userId, command, syncContext) => {
+      const user = await getResolvedUser(userId);
+      return user ? upsertMealStateInternal(userId, user, null, syncContext, { command, draftOnly: command.operation !== "apply" }) : null;
+    },
+
+    mutateMealIntakeDraft: async (userId, command, syncContext) => {
       const user = await getResolvedUser(userId);
       return user ? upsertMealStateInternal(userId, user, null, syncContext, { command, draftOnly: command.operation !== "apply" }) : null;
     },
