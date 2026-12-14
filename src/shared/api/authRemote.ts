@@ -158,6 +158,8 @@ export interface ProductIntakeResult extends RemoteSyncResult {
     catalogFailedRetryable: boolean;
   };
   catalog?: {
+    requestId?: string | null;
+    acknowledgedRequestId?: string;
     requested: boolean;
     accepted: boolean;
     failed: boolean;
@@ -1559,6 +1561,14 @@ export const addRemoteProductIntake = async (
     );
 
     mutationScope.assertCurrent();
+    if (command.options?.submitToCatalog && (data.catalog?.accepted || data.outcomes?.catalogAccepted) &&
+      (data.catalog?.requested !== true || data.catalog.requestId !== command.idempotencyKey ||
+        data.catalog.acknowledgedRequestId !== command.idempotencyKey || data.outcomes?.catalogAccepted !== true)) {
+      // An uncertain catalog receipt must not undo the separately confirmed meal.
+      data.catalog = { requested: true, requestId: command.idempotencyKey, accepted: false, failed: true, retryable: true,
+        message: "Catalog submission could not be confirmed." };
+      if (data.outcomes) data.outcomes = { ...data.outcomes, catalogAccepted: false, catalogFailedRetryable: true };
+    }
     if (completion) assertMealIntakeCompletionReceipt(data, command, completion, mutationScope.expectedUserId, expectedOrigin);
     cacheMealMutationResult(data);
 

@@ -79,6 +79,45 @@ const createController = (stateService) =>
     broadcastStateMeta: vi.fn(async () => undefined),
   });
 
+describe("catalog form request ownership", () => {
+  it.each(["listOwnFoodSubmissions", "findFoodDuplicates"])("%s returns a no-store viewer-bound list", async (method) => {
+    const platformService = { listOwnCatalogProducts: vi.fn(async () => []), findCatalogDuplicates: vi.fn(async () => []) };
+    const controller = createStateController({ platformService }); const response = new MemoryResponse();
+    await controller[method]({ response, auth: { user: { id: "A" } }, url: new URL("http://local/api/foods/submissions?expectedUserId=A") });
+    expect(JSON.parse(response.body)).toEqual({ viewerUserId: "A", items: [] }); expect(response.headers["Cache-Control"]).toBe("no-store");
+  });
+  it.each(["listOwnFoodSubmissions", "findFoodDuplicates"])("%s refuses a changed owner before reading private data", async (method) => {
+    const platformService = { listOwnCatalogProducts: vi.fn(), findCatalogDuplicates: vi.fn() };
+    await expect(createStateController({ platformService })[method]({ response: new MemoryResponse(), auth: { user: { id: "B" } },
+      url: new URL("http://local/api/foods/submissions?expectedUserId=A") })).rejects.toMatchObject({ code: "FORBIDDEN" });
+    expect(platformService.listOwnCatalogProducts).not.toHaveBeenCalled(); expect(platformService.findCatalogDuplicates).not.toHaveBeenCalled();
+  });
+  it("refuses missing/mismatched submission owners before consuming the body", async () => {
+    const platformService = { submitCatalogProduct: vi.fn() }, read = vi.fn(() => { throw new Error("Body must not be read"); });
+    const controller = createStateController({ platformService, bodyLimitBytes: 1024 });
+    for (const suffix of ["", "?expectedUserId=B"]) await expect(controller.submitFoodSubmission({ request: { [Symbol.asyncIterator]: read },
+      response: new MemoryResponse(), auth: { user: { id: "A" } }, url: new URL(`http://local/api/foods/submissions${suffix}`) }))
+      .rejects.toMatchObject({ code: "FORBIDDEN" });
+    expect(read).not.toHaveBeenCalled(); expect(platformService.submitCatalogProduct).not.toHaveBeenCalled();
+  });
+  it.each([undefined, "B"])("refuses a mismatched body owner: %s", async (expectedUserId) => {
+    const platformService = { submitCatalogProduct: vi.fn() };
+    await expect(createStateController({ platformService, bodyLimitBytes: 1024 }).submitFoodSubmission({
+      request: createJsonRequest({ name: "Catalog QA", expectedUserId }), response: new MemoryResponse(), auth: { user: { id: "A" } },
+      url: new URL("http://local/api/foods/submissions?expectedUserId=A") })).rejects.toMatchObject({ code: "FORBIDDEN" });
+    expect(platformService.submitCatalogProduct).not.toHaveBeenCalled();
+  });
+  it("returns the confirmed receipt with the authenticated viewer", async () => {
+    const saved = { item: { id: "confirmed-product", ownerUserId: "A" }, possibleDuplicates: [] };
+    const platformService = { submitCatalogProduct: vi.fn(async () => saved) }, response = new MemoryResponse();
+    const body = { name: "Catalog QA", expectedUserId: "A" };
+    await createStateController({ platformService, bodyLimitBytes: 1024 }).submitFoodSubmission({ request: createJsonRequest(body), response,
+      auth: { user: { id: "A" } }, url: new URL("http://local/api/foods/submissions?expectedUserId=A") });
+    expect(response.statusCode).toBe(201); expect(JSON.parse(response.body)).toEqual({ ...saved, viewerUserId: "A" });
+    expect(response.headers["Cache-Control"]).toBe("no-store"); expect(platformService.submitCatalogProduct).toHaveBeenCalledWith({ id: "A" }, body);
+  });
+});
+
 describe("state controller meal mutation contracts", () => {
   it.each(["saveMealIntakeDraft", "discardMealIntakeDraft"])("%s returns a canonical no-store receipt without reward reconciliation", async (method) => {
     const stateService = createStateService(createMealState());

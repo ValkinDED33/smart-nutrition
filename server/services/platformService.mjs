@@ -9,6 +9,7 @@ import {
 } from "../lib/domain.mjs";
 import { catalogRecipeId, assertCatalogRecipeActor, requireCatalogRecipeCommand, projectCatalogRecipe } from "../lib/catalogRecipes.mjs";
 import { isCatalogRecipeId, isCatalogRecipeRecord } from "../../contracts/catalogRecipe.mjs";
+import { requireCatalogRequestId, prepareCatalogSubmission, confirmCatalogSubmission } from "../lib/catalogSubmissions.mjs";
 
 const isRecord = (value) => Boolean(value) && typeof value === "object" && !Array.isArray(value);
 
@@ -381,6 +382,24 @@ export const createPlatformService = ({
     return nextValue;
   };
 
+  const findCatalogDuplicates = async (currentUser, query = {}, { fresh = false } = {}) => {
+    const options = {
+      viewerUserId: currentUser.id,
+      name: normalizeSearchQuery(query.name ?? query.search),
+      barcode: normalizeSearchQuery(query.barcode),
+      limit: readListLimit(query.limit, { fallback: 6, max: 12 }),
+      ...(query.excludeProductId ? { excludeProductId: query.excludeProductId } : {}),
+    };
+    const read = () => platformRepository.findCatalogDuplicateCandidates(options);
+    const candidates = await (fresh ? read() : withCache(
+      `catalog:duplicates:${JSON.stringify(options)}`,
+      config.catalogCacheTtlSeconds ?? 60,
+      read
+    ));
+    return candidates.filter((product) => !isCatalogRecipeRecord(product) &&
+      (product.status === "approved" || product.ownerUserId === currentUser.id)).slice(0, options.limit);
+  };
+
   const writeAuditLog = async ({
     actorUserId = null,
     actorRole = "USER",
@@ -512,68 +531,26 @@ export const createPlatformService = ({
         limit: readListLimit(query.limit),
       }),
 
-    findCatalogDuplicates: async (currentUser, query = {}) => {
-      const options = {
-        name: normalizeSearchQuery(query.name ?? query.search),
-        barcode: normalizeSearchQuery(query.barcode),
-        limit: readListLimit(query.limit, { fallback: 6, max: 12 }),
-      };
-      const candidates = await withCache(
-        `catalog:duplicates:${JSON.stringify(options)}`,
-        config.catalogCacheTtlSeconds ?? 60,
-        () => platformRepository.findCatalogDuplicateCandidates(options)
-      );
-
-      return candidates.filter(
-        (product) =>
-          product.status === "approved" || product.ownerUserId === currentUser.id
-      );
-    },
+    findCatalogDuplicates: (currentUser, query = {}) => findCatalogDuplicates(currentUser, query),
 
     submitCatalogProduct: async (currentUser, payload) => {
-      const dayStart = new Date();
-      dayStart.setUTCHours(0, 0, 0, 0);
-
-      const submissionsToday = await platformRepository.countCatalogProductsByOwnerSince(
-        currentUser.id,
-        dayStart.toISOString()
-      );
-
-      if (submissionsToday >= config.productSubmissionDailyLimit) {
-        throw new PlatformApiError(
-          "SUBMISSION_LIMIT_REACHED",
-          "You reached the daily product submission limit."
-        );
-      }
-
-      const product = buildCatalogProduct(payload, currentUser);
-      const possibleDuplicates = await platformRepository.findCatalogDuplicateCandidates({
-        name: product.name,
-        barcode: product.barcode ?? "",
+      if (payload?.expectedUserId !== undefined && payload.expectedUserId !== currentUser.id) throw new PlatformApiError("FORBIDDEN", "Account changed.");
+      const requestId = requireCatalogRequestId(payload?.requestId);
+      const command = prepareCatalogSubmission(requestId, buildCatalogProduct(payload, currentUser));
+      if (typeof platformRepository.createCatalogSubmission !== "function") throw new StateApiError("STATE_SYNC_UNAVAILABLE", "Product submission is unavailable.");
+      const possibleDuplicates = await findCatalogDuplicates(currentUser, {
+        name: command.product.name,
+        barcode: command.product.barcode ?? "",
+        excludeProductId: command.product.id,
         limit: 6,
-      });
-
-      await platformRepository.insertCatalogProduct(product);
-      await platformRepository.createCatalogProductVersion(
-        createCatalogVersionEntry(product, currentUser.id, "submitted")
-      );
-
-      await writeAuditLog({
-        actorUserId: currentUser.id,
-        actorRole: currentUser.role,
-        action: "catalog.product_submitted",
-        targetType: "catalog_product",
-        targetId: product.id,
-        details: createAuditDetails({
-          duplicateCount: possibleDuplicates.length,
-          status: product.status,
-        }),
-      });
-
-      return {
-        item: product,
-        possibleDuplicates,
-      };
+      }, { fresh: true });
+      try {
+        const saved = await platformRepository.createCatalogSubmission(currentUser.id, { ...command, duplicateCount: possibleDuplicates.length }, config.productSubmissionDailyLimit);
+        return { ...confirmCatalogSubmission(saved, command), possibleDuplicates };
+      } catch (error) {
+        if (error instanceof PlatformApiError || error instanceof StateApiError) throw error;
+        throw new StateApiError("STATE_SYNC_UNAVAILABLE", "Product submission could not be confirmed.");
+      }
     },
 
     listModerationQueue: async (currentUser, query = {}) => {

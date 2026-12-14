@@ -132,6 +132,19 @@ describe("stateService", () => {
     expect(result.outcomes).toMatchObject({ mealAdded: true, librarySaved: false, catalogFailedRetryable: true });
     expect(JSON.stringify(result)).not.toContain("Private");
   });
+  it.each(["matches", "wrong-request", "wrong-owner", "missing"])("acknowledges only the same owner/catalog intent, preserving food: %s", async (kind) => {
+    const product = createProduct(), meal = createMealState([{ id: "meal-intake-apply", product, quantity: 100, mealType: "snack" }]);
+    const repository = { ...createStateRepositoryFixture(), addMealEntries: vi.fn(async () => meal), getMealStateByUserId: vi.fn(async () => meal) };
+    const submitCatalog = vi.fn(async () => kind === "missing" ? undefined : {
+      item: { ownerUserId: kind === "wrong-owner" ? "B" : "A" }, acknowledgedRequestId: kind === "wrong-request" ? "other" : "apply" });
+    const result = await createStateService({ stateRepository: repository }).addProductIntake({ id: "A" }, {
+      source: "manual", product, quantity: 100, idempotencyKey: "apply", options: { submitToCatalog: true },
+    }, { submitCatalog });
+    expect(submitCatalog).toHaveBeenCalledWith(expect.objectContaining({ id: product.id }), "apply");
+    expect(result.outcomes.mealAdded).toBe(true); expect(result.catalog.requestId).toBe("apply");
+    expect(result.catalog.accepted).toBe(kind === "matches"); expect(result.catalog.failed).toBe(kind !== "matches");
+    expect(repository.addMealEntries).toHaveBeenCalledOnce();
+  });
   it("delegates validated owner-bound draft commands only to capable storage", async () => {
     const repository = { ...createStateRepositoryFixture(), mutateMealEntry: vi.fn(async () => ({ items: [] })) };
     const service = createStateService({ stateRepository: repository });

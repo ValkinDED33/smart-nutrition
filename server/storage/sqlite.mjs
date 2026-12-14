@@ -4,6 +4,8 @@ import { normalizeOnboardingDraft } from "../../contracts/onboardingDraft.mjs";
 import { normalizeMealDraftState } from "../../contracts/mealEntryDraft.mjs";
 import { isCatalogRecipeRecord } from "../../contracts/catalogRecipe.mjs";
 import { transitionCatalogRecipe } from "../lib/catalogRecipes.mjs";
+import { transitionCatalogSubmission } from "../lib/catalogSubmissions.mjs";
+import { createCatalogDuplicateMatcher } from "../lib/catalogProductDuplicates.mjs";
 import { applyMealEntryCommand, preserveMealDraftState, stampMealEntryFingerprints } from "../lib/mealEntryDrafts.mjs";
 import { createSqliteSupportRepository } from "./supportSqlite.mjs";
 import { createSqliteCommunityRepository } from "./communitySqlite.mjs";
@@ -2616,7 +2618,7 @@ export const createSqliteStorage = async ({
     statuses = [],
     search = "",
     limit = 60,
-  } = {}) => {
+  } = {}, matchesProduct = null) => {
     const normalizedStatuses = Array.isArray(statuses)
       ? statuses.filter(isProductModerationStatus)
       : [];
@@ -2645,7 +2647,7 @@ export const createSqliteStorage = async ({
           return false;
         }
 
-        return matchesCatalogSearch(product, search);
+        return matchesCatalogSearch(product, search) && (!matchesProduct || matchesProduct(product));
       })
       .slice(0, Math.max(Number(limit) || 0, 1));
   };
@@ -2655,43 +2657,16 @@ export const createSqliteStorage = async ({
     barcode = "",
     excludeProductId = null,
     limit = 5,
+    viewerUserId = null,
   }) => {
-    const normalizedName = normalizeToken(name);
-    const normalizedBarcode = String(barcode ?? "").replace(/\D/g, "");
-    const queryTokens = normalizedName
-      .replace(/[^\p{Letter}\p{Number}\s]+/gu, " ")
-      .split(/\s+/)
-      .filter(Boolean);
-
-    if (!normalizedName && !normalizedBarcode) {
-      return [];
-    }
-
+    const matchesProduct = createCatalogDuplicateMatcher({ name, barcode, excludeProductId });
+    if (!matchesProduct) return [];
     return listCatalogProductsInternal({
-      includeUnapproved: true,
-      statuses: ["pending", "approved", "rejected"],
-      limit: 250,
-    })
-      .filter((product) => product.id !== excludeProductId)
-      .filter((product) => {
-        const productBarcode = String(product.barcode ?? "").replace(/\D/g, "");
-        const productName = normalizeToken(product.name);
-        const productTokens = productName
-          .replace(/[^\p{Letter}\p{Number}\s]+/gu, " ")
-          .split(/\s+/)
-          .filter(Boolean);
-        const overlap = queryTokens.filter((token) => productTokens.includes(token)).length;
-        const tokenThreshold = Math.min(2, queryTokens.length, productTokens.length);
-
-        return (
-          (normalizedBarcode && productBarcode && productBarcode === normalizedBarcode) ||
-          productName === normalizedName ||
-          (normalizedName.length >= 4 &&
-            (productName.includes(normalizedName) || normalizedName.includes(productName))) ||
-          (tokenThreshold > 0 && overlap >= tokenThreshold)
-        );
-      })
-      .slice(0, Math.max(Number(limit) || 0, 1));
+      viewerUserId,
+      includeUnapproved: false,
+      statuses: viewerUserId ? [] : ["approved"],
+      limit,
+    }, matchesProduct);
   };
 
   const commitMealState = (userId, resolvedUser, nextMealState, updatedAt, draftOnly) => {
@@ -3434,6 +3409,25 @@ export const createSqliteStorage = async ({
       }
       return database.prepare(`SELECT * FROM catalog_products WHERE ${where.join(" AND ")} ORDER BY id LIMIT ?`)
         .all(...values, limit).map(mapCatalogProductRow);
+    },
+
+    createCatalogSubmission: (actorId, command, dailyLimit) => {
+      database.exec("BEGIN IMMEDIATE");
+      try {
+        const current = mapCatalogProductRow(database.prepare("SELECT * FROM catalog_products WHERE id = ?").get(command.product.id));
+        const initial = database.prepare("SELECT snapshot_json FROM catalog_product_versions WHERE product_id = ? AND version = 1").get(command.product.id);
+        const dayStart = new Date(); dayStart.setUTCHours(0, 0, 0, 0);
+        const count = current ? 0 : Number(database.prepare("SELECT COUNT(*) AS count FROM catalog_products WHERE owner_user_id = ? AND created_at >= ?").get(actorId, dayStart.toISOString()).count);
+        const result = transitionCatalogSubmission({ actor: getResolvedUser(actorId), command, current,
+          initialSnapshot: initial ? parseJson(initial.snapshot_json, null) : null, count, dailyLimit });
+        if (!result.replay) {
+          storage.insertCatalogProduct(result.item);
+          storage.createCatalogProductVersion(result.versionEntry);
+          storage.createAuditLog(result.audit);
+        }
+        database.exec("COMMIT");
+        return { item: result.item, acknowledgedRequestId: result.acknowledgedRequestId };
+      } catch (error) { database.exec("ROLLBACK"); throw error; }
     },
 
     mutateCatalogRecipe: (actorId, publicationId, command) => {

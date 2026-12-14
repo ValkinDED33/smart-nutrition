@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { createPlatformService } from "./platformService.mjs";
 
-const createPlatformFixture = ({ productLookupService = null } = {}) => {
+const createPlatformFixture = ({ productLookupService = null, cacheRepository = null } = {}) => {
   let targetUser = {
     id: "target-user-1",
     email: "target@example.com",
@@ -33,6 +33,7 @@ const createPlatformFixture = ({ productLookupService = null } = {}) => {
     countCatalogProductsByOwnerSince: vi.fn(() => 0),
     findCatalogDuplicateCandidates: vi.fn(() => []),
     insertCatalogProduct: vi.fn(),
+    createCatalogSubmission: vi.fn(async (_actorId, command) => ({ item: command.product, acknowledgedRequestId: command.requestId })),
     createCatalogProductVersion: vi.fn(),
     createAuditLog: vi.fn(),
   };
@@ -44,7 +45,7 @@ const createPlatformFixture = ({ productLookupService = null } = {}) => {
 
   return {
     platformRepository,
-    service: createPlatformService({ platformRepository, config, productLookupService }),
+    service: createPlatformService({ platformRepository, config, productLookupService, cacheRepository }),
   };
 };
 
@@ -231,6 +232,7 @@ describe("platformService", () => {
     const { platformRepository, service } = createPlatformFixture();
 
     const result = await service.submitCatalogProduct(user, {
+      requestId: "submit-bowl",
       name: "Protein bowl",
       imageUrl: "javascript:alert(1)",
       calories: 99999999,
@@ -242,12 +244,53 @@ describe("platformService", () => {
 
     expect(result.item.imageUrl).toBeNull();
     expect(result.item.nutrients.calories).toBe(100000);
-    expect(platformRepository.insertCatalogProduct).toHaveBeenCalledWith(
-      expect.objectContaining({
+    expect(platformRepository.createCatalogSubmission).toHaveBeenCalledWith(user.id,
+      expect.objectContaining({ product: expect.objectContaining({
         imageUrl: null,
         nutrients: expect.objectContaining({ calories: 100000 }),
-      })
+      }) }), 10
     );
+  });
+
+  it("binds and clamps duplicate lookups before calling storage", async () => {
+    const { platformRepository, service } = createPlatformFixture();
+    await service.findCatalogDuplicates(user, { name: "  shared   oats  ", barcode: " 012345 ", limit: "99999" });
+    expect(platformRepository.findCatalogDuplicateCandidates).toHaveBeenCalledWith({
+      viewerUserId: user.id, name: "shared oats", barcode: "012345", limit: 12,
+    });
+  });
+  it("rejects an explicit old-owner catalog command before reading or writing storage", async () => {
+    const { platformRepository, service } = createPlatformFixture();
+    await expect(service.submitCatalogProduct(user, { expectedUserId: owner.id })).rejects.toMatchObject({ code: "FORBIDDEN" });
+    expect(platformRepository.countCatalogProductsByOwnerSince).not.toHaveBeenCalled();
+    expect(platformRepository.findCatalogDuplicateCandidates).not.toHaveBeenCalled(); expect(platformRepository.insertCatalogProduct).not.toHaveBeenCalled();
+  });
+
+  it("defensively filters private and recipe records from both duplicate response paths", async () => {
+    const { platformRepository, service } = createPlatformFixture();
+    const publicProduct = { id: "shared", ownerUserId: owner.id, status: "approved" };
+    const ownProduct = { id: "mine", ownerUserId: user.id, status: "pending" };
+    platformRepository.findCatalogDuplicateCandidates.mockResolvedValue([
+      { id: "private-pending", ownerUserId: owner.id, status: "pending" },
+      { id: "private-rejected", ownerUserId: owner.id, status: "rejected" },
+      { id: "shared-recipe-not-a-product", ownerUserId: owner.id, status: "approved" }, publicProduct, ownProduct,
+    ]);
+    expect(await service.findCatalogDuplicates(user, { name: "Shared oats" })).toEqual([publicProduct, ownProduct]);
+    expect((await service.submitCatalogProduct(user, { requestId: "submit-oats", name: "Shared oats", calories: 100, protein: 4, fat: 2, carbs: 16.5 })).possibleDuplicates)
+      .toEqual([publicProduct, ownProduct]);
+  });
+
+  it("reads fresh duplicate candidates for submission even when a preview cached an empty result", async () => {
+    const values = new Map();
+    const cacheRepository = { enabled: true, getJson: async (key) => values.get(key) ?? null,
+      setJson: async (key, value) => { values.set(key, value); return true; } };
+    const { platformRepository, service } = createPlatformFixture({ cacheRepository });
+    const publicProduct = { id: "newly-approved", ownerUserId: owner.id, status: "approved" };
+    platformRepository.findCatalogDuplicateCandidates.mockResolvedValueOnce([]).mockResolvedValueOnce([publicProduct]);
+    expect(await service.findCatalogDuplicates(user, { name: "Shared oats" })).toEqual([]);
+    expect((await service.submitCatalogProduct(user, { requestId: "submit-oats", name: "Shared oats", calories: 100, protein: 4, fat: 2, carbs: 16.5 })).possibleDuplicates)
+      .toEqual([publicProduct]);
+    expect(platformRepository.findCatalogDuplicateCandidates).toHaveBeenCalledTimes(2);
   });
 
   it.each([user, helper, nutritionist, moderator])(

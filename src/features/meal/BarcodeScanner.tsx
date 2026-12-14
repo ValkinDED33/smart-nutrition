@@ -431,6 +431,7 @@ export const BarcodeScanner = ({ mealType, onOpenProductSearch }: Props) => {
   const lookupRevisionRef = useRef(0);
   const manualPhotoRef = useRef<FileReader | null>(null);
   const manualSaveRef = useRef(false);
+  const catalogSubmissionPendingRef = useRef(false);
   const cameraPendingRef = useRef(false);
   const cameraRevisionRef = useRef(0);
   const [owner] = useState(captureRemoteStateOwner);
@@ -738,11 +739,12 @@ export const BarcodeScanner = ({ mealType, onOpenProductSearch }: Props) => {
 
   const submitManualProductToCatalog = useCallback(
     async (payload: Parameters<typeof submitCatalogSubmission>[0]) => {
-      if (!isCurrentView()) return;
+      if (!isCurrentView() || catalogSubmissionPendingRef.current) return;
+      catalogSubmissionPendingRef.current = true;
       setCatalogSubmissionState({ status: "submitting", payload });
 
       try {
-        await submitCatalogSubmission(payload);
+        await submitCatalogSubmission(payload, owner);
         if (!isCurrentView()) return;
         setCatalogSubmissionState({ status: "confirmed" });
       } catch {
@@ -752,9 +754,11 @@ export const BarcodeScanner = ({ mealType, onOpenProductSearch }: Props) => {
           payload,
           message: copy.catalogRetry,
         });
+      } finally {
+        catalogSubmissionPendingRef.current = false;
       }
     },
-    [copy.catalogRetry, isCurrentView]
+    [copy.catalogRetry, isCurrentView, owner]
   );
 
   const handleLookup = useCallback(
@@ -1125,6 +1129,7 @@ export const BarcodeScanner = ({ mealType, onOpenProductSearch }: Props) => {
         `manual-barcode-${normalizedBarcodeForId || Date.now()}`,
     });
     const { catalogImageUrl, category, normalizedBarcode, product } = manualProduct;
+    const idempotencyKey = pendingManualIntakeKeyRef.current ?? createIntakeIdempotencyKey("manual", normalizedBarcode || product.id);
     const catalogPayload = createManualCatalogSubmissionPayload({
       catalogImageUrl,
       category,
@@ -1133,6 +1138,7 @@ export const BarcodeScanner = ({ mealType, onOpenProductSearch }: Props) => {
       normalizedBarcode,
       product,
     });
+    catalogPayload.requestId = idempotencyKey;
 
     setSaveError(null);
     manualSaveRef.current = true;
@@ -1140,9 +1146,6 @@ export const BarcodeScanner = ({ mealType, onOpenProductSearch }: Props) => {
     let intakeCatalog = null as Awaited<ReturnType<typeof addProductIntakeToCloud>>["catalog"] | null;
 
     try {
-      const idempotencyKey =
-        pendingManualIntakeKeyRef.current ??
-        createIntakeIdempotencyKey("manual", normalizedBarcode || product.id);
       pendingManualIntakeKeyRef.current = idempotencyKey;
       const intakeResult = await addProductIntakeToCloud(dispatch, {
         source: "manual",

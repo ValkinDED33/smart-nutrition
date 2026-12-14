@@ -33,7 +33,7 @@ it("keeps the approved catalog shared while isolating pending submissions and pe
     const createCatalog = () => createPlatformService({ platformRepository: createPlatformRepository(storage),
       config: { productSubmissionDailyLimit: 10, catalogCacheTtlSeconds: 0 } });
     let catalog = createCatalog();
-    const submitted = await catalog.submitCatalogProduct(author, { name: "QA shared oats", unit: "g",
+    const submitted = await catalog.submitCatalogProduct(author, { requestId: "visibility-submit", name: "QA shared oats", unit: "g",
       calories: 100, protein: 4, fat: 2, carbs: 16.5 });
     const productId = submitted.item.id;
     const visible = (actor) => catalog.listVisibleCatalogProducts(actor, { search: "QA shared oats" });

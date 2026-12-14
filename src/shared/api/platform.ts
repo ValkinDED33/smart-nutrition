@@ -15,8 +15,8 @@ import type { AssignableUserRole } from "@domain/user/roles";
 import { getRemoteAuthBaseUrl } from "./auth";
 import { createRemoteProfileSaveScope, RemoteRequestError, requestRemote, type RemoteProfileSaveScope } from "./authRemote";
 import { AuthApiError } from "./authProvider";
-import type { captureRemoteStateOwner } from "../lib/remoteStateCache";
-import { isCatalogRecipeId, normalizeCatalogRecipeItem, type CatalogRecipeItem, type CatalogRecipePage, type CatalogRecipeCommand, type CatalogRecipeReceipt } from "../../../contracts/catalogRecipe.mjs";
+import { captureRemoteStateOwner } from "../lib/remoteStateCache";
+import { isCatalogRecipeId, isCatalogRecipeRecord, normalizeCatalogRecipeItem, type CatalogRecipeItem, type CatalogRecipePage, type CatalogRecipeCommand, type CatalogRecipeReceipt } from "../../../contracts/catalogRecipe.mjs";
 
 export class PlatformApiError extends Error {
   code: string;
@@ -149,8 +149,35 @@ const buildPlatformUrl = (baseUrl: string, pathname: string) => {
 export const getPlatformAccessOverview = () =>
   requestPlatform<AccessOverview>("/api/access");
 
-export const listOwnCatalogSubmissions = async () =>
-  (await requestPlatform<{ items: CatalogProductItem[] }>("/api/foods/submissions")).items;
+const isCatalogProductItem = (value: unknown): value is CatalogProductItem => {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const item = value as Partial<CatalogProductItem>;
+  return Boolean(typeof item.id === "string" && item.id.length > 0 && !isCatalogRecipeRecord(item) &&
+    typeof item.ownerUserId === "string" && item.ownerUserId.length > 0 && typeof item.name === "string" && item.name.trim() &&
+    ["pending", "approved", "rejected"].includes(item.status ?? "") && ["g", "ml", "piece"].includes(item.unit ?? "") &&
+    ["Manual", "Recipe", "USDA", "OpenFoodFacts"].includes(item.source ?? "") &&
+    typeof item.version === "number" && Number.isSafeInteger(item.version) && item.version > 0 &&
+    typeof item.createdAt === "string" && Number.isFinite(Date.parse(item.createdAt)) &&
+    typeof item.updatedAt === "string" && Number.isFinite(Date.parse(item.updatedAt)) && item.nutrients &&
+    [item.nutrients.calories, item.nutrients.protein, item.nutrients.fat, item.nutrients.carbs]
+      .every((number) => typeof number === "number" && Number.isFinite(number) && number >= 0));
+};
+const assertCatalogViewer = (viewerUserId: unknown, owner: PlatformOwner) => {
+  if (!owner.isCurrent() || !owner.ownerUserId || viewerUserId !== owner.ownerUserId) throw invalidPlatformReceipt();
+};
+const readCatalogItems = (items: unknown, owner: PlatformOwner, ownOnly = false): CatalogProductItem[] => {
+  if (!Array.isArray(items) || !items.every(isCatalogProductItem) || items.some((item) =>
+    ownOnly ? item.ownerUserId !== owner.ownerUserId : item.status !== "approved" && item.ownerUserId !== owner.ownerUserId) ||
+    new Set(items.map((item) => item.id)).size !== items.length) throw invalidPlatformReceipt();
+  return items;
+};
+
+export const listOwnCatalogSubmissions = async (owner = captureRemoteStateOwner(), signal?: AbortSignal) => {
+  const data = await requestReport<{ viewerUserId: string; items: unknown }>(
+    ownerBoundPlatformPath("/foods/submissions", owner), { signal }, platformOwnerScope(owner, signal));
+  assertCatalogViewer(data?.viewerUserId, owner);
+  return readCatalogItems(data.items, owner, true);
+};
 
 export const findCatalogDuplicateCandidates = async ({
   name,
@@ -160,27 +187,37 @@ export const findCatalogDuplicateCandidates = async ({
   name: string;
   barcode?: string;
   limit?: number;
-}) => {
+}, owner = captureRemoteStateOwner(), signal?: AbortSignal) => {
   const params = new URLSearchParams({
     name,
     barcode,
     limit: String(limit),
   });
 
-  return (
-    await requestPlatform<{ items: CatalogProductItem[] }>(
-      `/api/foods/duplicates?${params.toString()}`
-    )
-  ).items;
+  const data = await requestReport<{ viewerUserId: string; items: unknown }>(
+    ownerBoundPlatformPath("/foods/duplicates", owner, Object.fromEntries(params)), { signal }, platformOwnerScope(owner, signal));
+  assertCatalogViewer(data?.viewerUserId, owner);
+  return readCatalogItems(data.items, owner);
 };
 
-export const submitCatalogSubmission = (
-  payload: CatalogProductSubmissionPayload
-) =>
-  requestPlatform<CatalogSubmissionResponse>("/api/foods/submissions", {
-    method: "POST",
-    body: JSON.stringify(payload),
-  });
+export const submitCatalogSubmission = async (
+  payload: CatalogProductSubmissionPayload,
+  owner = captureRemoteStateOwner()
+): Promise<CatalogSubmissionResponse> => {
+  const frozen = JSON.parse(JSON.stringify(payload)) as CatalogProductSubmissionPayload;
+  if (typeof frozen.requestId !== "string" || !frozen.requestId.trim() || frozen.requestId.length > 200 ||
+    [...frozen.requestId].some((character) => character.codePointAt(0)! < 32)) throw invalidPlatformReceipt();
+  const data = await requestReport<CatalogSubmissionResponse & { viewerUserId: string }>(ownerBoundPlatformPath("/foods/submissions", owner), {
+    method: "POST", body: JSON.stringify({ ...frozen, expectedUserId: owner.ownerUserId }),
+  }, platformOwnerScope(owner));
+  assertCatalogViewer(data?.viewerUserId, owner);
+  const item = data.item, clamp = (value: number) => Math.min(Math.max(value, 0), 100000);
+  if (data.acknowledgedRequestId !== frozen.requestId || !isCatalogProductItem(item) || item.ownerUserId !== owner.ownerUserId ||
+    item.name !== frozen.name.trim().replace(/\s+/g, " ").slice(0, 160) || item.unit !== (frozen.unit ?? "g") ||
+    item.nutrients.calories !== clamp(frozen.calories) || item.nutrients.protein !== clamp(frozen.protein) ||
+    item.nutrients.fat !== clamp(frozen.fat) || item.nutrients.carbs !== clamp(frozen.carbs)) throw invalidPlatformReceipt();
+  return { item, acknowledgedRequestId: frozen.requestId, possibleDuplicates: readCatalogItems(data.possibleDuplicates, owner) };
+};
 
 export const listModerationQueue = async () =>
   (
@@ -270,49 +307,49 @@ export const reviewCommunityReport = async (id: string, payload: { expectedUserI
   return report;
 };
 
-type RecipeOwner = ReturnType<typeof captureRemoteStateOwner>;
+type PlatformOwner = ReturnType<typeof captureRemoteStateOwner>;
 type RecipeMode = "public" | "own" | "moderation";
-const invalidRecipeReceipt = () => new PlatformApiError("REMOTE_API_UNAVAILABLE", PLATFORM_ERROR_MESSAGES.REMOTE_API_UNAVAILABLE, 503);
-const recipeScope = (owner: RecipeOwner, signal?: AbortSignal) => {
-  if (!owner.ownerUserId || !owner.isCurrent()) throw invalidRecipeReceipt();
+const invalidPlatformReceipt = () => new PlatformApiError("REMOTE_API_UNAVAILABLE", PLATFORM_ERROR_MESSAGES.REMOTE_API_UNAVAILABLE, 503);
+const platformOwnerScope = (owner: PlatformOwner, signal?: AbortSignal) => {
+  if (!owner.ownerUserId || !owner.isCurrent()) throw invalidPlatformReceipt();
   return createRemoteProfileSaveScope(owner.ownerUserId, signal, owner.isCurrent);
 };
-const recipePath = (path: string, owner: RecipeOwner, query: Record<string, string> = {}) =>
+const ownerBoundPlatformPath = (path: string, owner: PlatformOwner, query: Record<string, string> = {}) =>
   `${path}?${new URLSearchParams({ ...query, expectedUserId: owner.ownerUserId ?? "" })}`;
 
 export const catalogRecipesApi = {
-  list: async (mode: RecipeMode, owner: RecipeOwner, search = "", after = "", signal?: AbortSignal): Promise<CatalogRecipePage> => {
+  list: async (mode: RecipeMode, owner: PlatformOwner, search = "", after = "", signal?: AbortSignal): Promise<CatalogRecipePage> => {
     const path = mode === "moderation" ? "/admin/foods/recipes" : mode === "own" ? "/foods/recipes/submissions" : "/foods/recipes";
-    const data = await requestReport<CatalogRecipePage>(recipePath(path, owner, { q: search, after }), { signal }, recipeScope(owner, signal));
+    const data = await requestReport<CatalogRecipePage>(ownerBoundPlatformPath(path, owner, { q: search, after }), { signal }, platformOwnerScope(owner, signal));
     if (!data || data.viewerUserId !== owner.ownerUserId || !Array.isArray(data.items) || data.items.length > 20 ||
-      (data.nextCursor !== null && !isCatalogRecipeId(data.nextCursor))) throw invalidRecipeReceipt();
+      (data.nextCursor !== null && !isCatalogRecipeId(data.nextCursor))) throw invalidPlatformReceipt();
     const items: CatalogRecipeItem[] = [];
     for (const raw of data.items) {
       const item = normalizeCatalogRecipeItem(raw, mode);
-      if (!item || (mode === "own" && item.ownerUserId !== owner.ownerUserId) || items.some((other) => other.id === item.id)) throw invalidRecipeReceipt();
+      if (!item || (mode === "own" && item.ownerUserId !== owner.ownerUserId) || items.some((other) => other.id === item.id)) throw invalidPlatformReceipt();
       items.push(item);
     }
     return { ...data, items };
   },
-  own: async (sourceTemplateId: string, owner: RecipeOwner, signal?: AbortSignal): Promise<CatalogRecipeItem | null> => {
-    const data = await requestReport<{ viewerUserId: string; item: unknown }>(recipePath(`/foods/recipes/submissions/${encodeURIComponent(sourceTemplateId)}`, owner), { signal }, recipeScope(owner, signal));
-    if (!data || data.viewerUserId !== owner.ownerUserId) throw invalidRecipeReceipt();
+  own: async (sourceTemplateId: string, owner: PlatformOwner, signal?: AbortSignal): Promise<CatalogRecipeItem | null> => {
+    const data = await requestReport<{ viewerUserId: string; item: unknown }>(ownerBoundPlatformPath(`/foods/recipes/submissions/${encodeURIComponent(sourceTemplateId)}`, owner), { signal }, platformOwnerScope(owner, signal));
+    if (!data || data.viewerUserId !== owner.ownerUserId) throw invalidPlatformReceipt();
     if (data.item === null) return null;
     const item = normalizeCatalogRecipeItem(data.item, "own");
-    if (!item || item.ownerUserId !== owner.ownerUserId || item.sourceTemplateId !== sourceTemplateId) throw invalidRecipeReceipt();
+    if (!item || item.ownerUserId !== owner.ownerUserId || item.sourceTemplateId !== sourceTemplateId) throw invalidPlatformReceipt();
     return item;
   },
-  mutate: async (owner: RecipeOwner, command: CatalogRecipeCommand, id?: string): Promise<CatalogRecipeReceipt> => {
+  mutate: async (owner: PlatformOwner, command: CatalogRecipeCommand, id?: string): Promise<CatalogRecipeReceipt> => {
     const submit = command.operation === "submit", withdraw = command.operation === "withdraw";
-    if (!submit && !isCatalogRecipeId(id)) throw invalidRecipeReceipt();
+    if (!submit && !isCatalogRecipeId(id)) throw invalidPlatformReceipt();
     const path = submit ? "/foods/recipes/submissions" : withdraw ? `/foods/recipes/submissions/${id}` : `/admin/foods/recipes/${id}`;
-    const data = await requestReport<CatalogRecipeReceipt>(recipePath(path, owner), { method: submit ? "POST" : withdraw ? "DELETE" : "PATCH",
+    const data = await requestReport<CatalogRecipeReceipt>(ownerBoundPlatformPath(path, owner), { method: submit ? "POST" : withdraw ? "DELETE" : "PATCH",
       body: JSON.stringify({ ...command, expectedUserId: owner.ownerUserId, ...(!submit && !withdraw ? { decision: command.operation } : {}) }),
-    }, recipeScope(owner));
+    }, platformOwnerScope(owner));
     const item = normalizeCatalogRecipeItem(data?.item, "own");
     if (!item || data.viewerUserId !== owner.ownerUserId || data.acknowledgedRequestId !== command.requestId ||
       item.version <= (command.expectedVersion ?? 0) || (withdraw && item.ownerUserId !== owner.ownerUserId) ||
-      (submit ? item.sourceTemplateId !== command.sourceTemplateId || item.ownerUserId !== owner.ownerUserId : item.id !== id)) throw invalidRecipeReceipt();
+      (submit ? item.sourceTemplateId !== command.sourceTemplateId || item.ownerUserId !== owner.ownerUserId : item.id !== id)) throw invalidPlatformReceipt();
     return { ...data, item };
   },
 };

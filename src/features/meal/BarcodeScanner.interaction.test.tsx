@@ -225,6 +225,26 @@ describe("scanner camera and draft ownership", () => {
     expect(input(GRAMS).value).toBe("175"); expect(fixture.intake).not.toHaveBeenCalled();
   });
 
+  it("locks catalog retries to one owner-bound request without logging food again", async () => {
+    fixture.lookup.mockResolvedValueOnce(null);
+    fixture.intake.mockResolvedValueOnce({ outcomes: { mealAdded: true }, catalog: { failed: true } });
+    await render(); await type(GRAMS, "100"); await type("Barcode", FIRST_CODE); await click(SEARCH);
+    await type(PRODUCT_NAME, FIRST_NAME); await click(CREATE);
+    const pending = deferred<void>(); fixture.catalog.mockReturnValueOnce(pending.promise);
+    const retry = button("Try again"); await act(async () => { retry.click(); retry.click(); });
+    expect(fixture.catalog).toHaveBeenCalledOnce(); expect(fixture.catalog.mock.calls[0]![1]).toMatchObject({ ownerUserId: OWNER });
+    expect(fixture.catalog.mock.calls[0]![0].requestId).toBe(fixture.intake.mock.calls[0]![1].idempotencyKey);
+    expect(fixture.intake).toHaveBeenCalledOnce(); await act(async () => pending.resolve(undefined));
+    expect(container.textContent).toContain("Shared catalog accepted the product for moderation.");
+  });
+  it.each([false, true])("refuses an old catalog retry without replaying intake (relogin=%s)", async (same) => {
+    fixture.lookup.mockResolvedValueOnce(null);
+    fixture.intake.mockResolvedValueOnce({ outcomes: { mealAdded: true }, catalog: { failed: true } });
+    await render(); await type(GRAMS, "100"); await type("Barcode", FIRST_CODE); await click(SEARCH);
+    await type(PRODUCT_NAME, FIRST_NAME); await click(CREATE); transitionOwner(same); await click("Try again");
+    expect(fixture.catalog).not.toHaveBeenCalled(); expect(fixture.intake).toHaveBeenCalledOnce();
+  });
+
   it.each([false, true])("refuses an old manual draft before intake (relogin=%s)", async (same) => {
     fixture.lookup.mockResolvedValueOnce(null);
     await render(); await type(GRAMS, "100"); await type("Barcode", FIRST_CODE); await click(SEARCH);

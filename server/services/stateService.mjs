@@ -337,6 +337,7 @@ export const createStateService = ({ stateRepository }) => {
 
     let catalogStatus = {
       requested: intake.options.submitToCatalog,
+      requestId: intake.options.submitToCatalog ? intake.idempotencyKey : null,
       accepted: false,
       failed: false,
       retryable: false,
@@ -371,9 +372,14 @@ export const createStateService = ({ stateRepository }) => {
 
     if (intake.options.submitToCatalog && submitCatalog) {
       try {
-        await submitCatalog(product);
+        const receipt = await submitCatalog(product, intake.idempotencyKey);
+        if (receipt?.acknowledgedRequestId !== intake.idempotencyKey || receipt.item?.ownerUserId !== user.id) {
+          throw new StateApiError("STATE_SYNC_UNAVAILABLE", "Catalog submission could not be confirmed.");
+        }
         catalogStatus = {
           requested: true,
+          requestId: intake.idempotencyKey,
+          acknowledgedRequestId: receipt.acknowledgedRequestId,
           accepted: true,
           failed: false,
           retryable: false,
@@ -382,6 +388,7 @@ export const createStateService = ({ stateRepository }) => {
       } catch {
         catalogStatus = {
           requested: true,
+          requestId: intake.idempotencyKey,
           accepted: false,
           failed: true,
           retryable: true,

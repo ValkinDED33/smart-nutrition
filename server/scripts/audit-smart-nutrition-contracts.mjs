@@ -702,6 +702,17 @@ addCheck(
 
 const productIntakeDraftHookSource = readSource("src/features/meal/hooks/useProductIntakeDraft.ts");
 addCheck(
+  "product creation requires atomic owner-bound catalog receipts and stable retries",
+  ["sqlite", "mongo", "postgres"].every((adapter) => readSource(`server/storage/${adapter}.mjs`).includes("createCatalogSubmission:")) &&
+    readSource("server/lib/catalogSubmissions.mjs").includes("catalogSubmissionReceipt") &&
+    readSource("server/lib/catalogSubmissions.mjs").includes("receipt.commandHash !== command.commandHash") &&
+    platformServiceSource.includes("platformRepository.createCatalogSubmission") &&
+    readSource("src/shared/api/platform.ts").includes("data.acknowledgedRequestId !== frozen.requestId") &&
+    barcodeScannerSource.includes("catalogPayload.requestId = idempotencyKey") &&
+    stateServiceSource.includes("submitCatalog(product, intake.idempotencyKey)"),
+  "Product, initial version and audit must commit together; a catalog-only retry must acknowledge the original owner/request without replaying food intake."
+);
+addCheck(
   "shared recipe publications use catalog transactions and separate approved snapshots",
   ["sqlite", "mongo", "postgres"].every((adapter) => readSource(`server/storage/${adapter}.mjs`).includes("mutateCatalogRecipe:")) &&
     readSource("server/lib/catalogRecipes.mjs").includes("next.approved?.content ?? next.content") &&
@@ -2169,9 +2180,9 @@ addCheck(
     humanAuthPlatformCopySources.includes("Лист підтвердження не вдалося відправити. Спробуйте ще раз") &&
     humanAuthPlatformCopySources.includes("Nie udało się wysłać emaila potwierdzającego. Spróbuj ponownie") &&
     humanAuthPlatformCopySources.includes("confirmation email could not be sent. Try again shortly") &&
-    humanAuthPlatformCopySources.includes("Хмарний каталог тимчасово недоступний") &&
-    humanAuthPlatformCopySources.includes("Katalog w chmurze jest chwilowo niedostępny") &&
-    humanAuthPlatformCopySources.includes("cloud catalog is temporarily unavailable") &&
+    humanAuthPlatformCopySources.includes("Не вдалося завантажити ваші відправки.") &&
+    humanAuthPlatformCopySources.includes("Nie udało się wczytać Twoich zgłoszeń.") &&
+    humanAuthPlatformCopySources.includes("Your submissions could not be loaded.") &&
     !/Cloud backend|Backend cloud|backend-сесію|backendową|backend session|API key|адресу API|address or try/.test(
       humanAuthPlatformCopySources
     ),
@@ -2199,7 +2210,11 @@ addCheck(
     !platformApiSource.includes("payload.message ??") &&
     !platformApiSource.includes("new PlatformApiError(\n      payload.code") &&
     adminCenterCardSource.includes("nextError instanceof PlatformApiError") &&
-    catalogContributionCardSource.includes("setLoadError(copy.backendUnavailable)"),
+    catalogContributionCardSource.includes("ownQuery.isError") &&
+    catalogContributionCardSource.includes("{copy.backendUnavailable}") &&
+    catalogContributionCardSource.includes("{copy.duplicatesUnavailable}") &&
+    !catalogContributionCardSource.includes("ownQuery.error.message") &&
+    !catalogContributionCardSource.includes("duplicatesQuery.error.message"),
   "Platform API callers may preserve error codes/status, but visible admin/catalog surfaces must receive safe product-language messages instead of raw backend/provider payload text."
 );
 

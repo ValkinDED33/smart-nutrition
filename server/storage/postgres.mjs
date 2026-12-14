@@ -3,6 +3,8 @@ import { normalizeOnboardingDraft } from "../../contracts/onboardingDraft.mjs";
 import { normalizeMealDraftState } from "../../contracts/mealEntryDraft.mjs";
 import { isCatalogRecipeRecord } from "../../contracts/catalogRecipe.mjs";
 import { transitionCatalogRecipe } from "../lib/catalogRecipes.mjs";
+import { transitionCatalogSubmission } from "../lib/catalogSubmissions.mjs";
+import { createCatalogDuplicateMatcher } from "../lib/catalogProductDuplicates.mjs";
 import { applyMealEntryCommand, preserveMealDraftState, stampMealEntryFingerprints } from "../lib/mealEntryDrafts.mjs";
 import { createPostgresSupportRepository } from "./supportPostgres.mjs";
 import { SUPPORT_SQL_V1, SUPPORT_POSTGRES_DELETE_TRIGGER } from "./supportSql.mjs";
@@ -76,13 +78,6 @@ const isAiUsageEventType = (value) =>
 const isUnit = (value) => value === "g" || value === "ml" || value === "piece";
 const isSource = (value) =>
   value === "USDA" || value === "OpenFoodFacts" || value === "Manual" || value === "Recipe";
-
-const normalizeTextToken = (value) =>
-  String(value ?? "")
-    .trim()
-    .toLowerCase()
-    .normalize("NFD")
-    .replace(/\p{Diacritic}/gu, "");
 
 const normalizeProduct = (value, fallbackIdPrefix = "product") => {
   const record = value && typeof value === "object" && !Array.isArray(value) ? value : {};
@@ -1166,7 +1161,7 @@ export const createPostgresStorage = async ({
     statuses = [],
     search = "",
     limit = 60,
-  } = {}) => {
+  } = {}, matchesProduct = null) => {
     const normalizedStatuses = Array.isArray(statuses)
       ? statuses.filter(isProductModerationStatus)
       : [];
@@ -1195,7 +1190,7 @@ export const createPostgresStorage = async ({
           return false;
         }
 
-        return matchesCatalogSearch(product, search);
+        return matchesCatalogSearch(product, search) && (!matchesProduct || matchesProduct(product));
       })
       .slice(0, Math.max(Number(limit) || 0, 1));
   };
@@ -1205,45 +1200,16 @@ export const createPostgresStorage = async ({
     barcode = "",
     excludeProductId = null,
     limit = 5,
+    viewerUserId = null,
   }) => {
-    const normalizedName = normalizeTextToken(name);
-    const normalizedBarcode = String(barcode ?? "").replace(/\D/g, "");
-    const queryTokens = normalizedName
-      .replace(/[^\p{Letter}\p{Number}\s]+/gu, " ")
-      .split(/\s+/)
-      .filter(Boolean);
-
-    if (!normalizedName && !normalizedBarcode) {
-      return [];
-    }
-
-    const products = await listCatalogProductsInternal({
-      includeUnapproved: true,
-      statuses: ["pending", "approved", "rejected"],
-      limit: 250,
-    });
-
-    return products
-      .filter((product) => product.id !== excludeProductId)
-      .filter((product) => {
-        const productBarcode = String(product.barcode ?? "").replace(/\D/g, "");
-        const productName = normalizeTextToken(product.name);
-        const productTokens = productName
-          .replace(/[^\p{Letter}\p{Number}\s]+/gu, " ")
-          .split(/\s+/)
-          .filter(Boolean);
-        const overlap = queryTokens.filter((token) => productTokens.includes(token)).length;
-        const tokenThreshold = Math.min(2, queryTokens.length, productTokens.length);
-
-        return (
-          (normalizedBarcode && productBarcode && productBarcode === normalizedBarcode) ||
-          productName === normalizedName ||
-          (normalizedName.length >= 4 &&
-            (productName.includes(normalizedName) || normalizedName.includes(productName))) ||
-          (tokenThreshold > 0 && overlap >= tokenThreshold)
-        );
-      })
-      .slice(0, Math.max(Number(limit) || 0, 1));
+    const matchesProduct = createCatalogDuplicateMatcher({ name, barcode, excludeProductId });
+    if (!matchesProduct) return [];
+    return listCatalogProductsInternal({
+      viewerUserId,
+      includeUnapproved: false,
+      statuses: viewerUserId ? [] : ["approved"],
+      limit,
+    }, matchesProduct);
   };
 
   const publicPostgresInfo = getPublicPostgresInfo(postgresUrl);
@@ -1925,6 +1891,34 @@ export const createPostgresStorage = async ({
       }
       values.push(limit);
       return (await queryMany(`SELECT * FROM catalog_products WHERE ${where.join(" AND ")} ORDER BY id LIMIT $${values.length}`, values)).map(mapCatalogProductRow);
+    },
+
+    createCatalogSubmission: async (actorId, command, dailyLimit) => {
+      const connection = await pool.connect();
+      try {
+        await connection.query("BEGIN");
+        // The account row serializes this owner's new intents, including the daily limit.
+        const actor = mapUserRow(await queryOne("SELECT * FROM users WHERE id = $1 FOR UPDATE", [actorId], connection));
+        const current = mapCatalogProductRow(await queryOne("SELECT * FROM catalog_products WHERE id = $1", [command.product.id], connection));
+        const initial = await queryOne("SELECT snapshot_json FROM catalog_product_versions WHERE product_id = $1 AND version = 1", [command.product.id], connection);
+        const dayStart = new Date(); dayStart.setUTCHours(0, 0, 0, 0);
+        const count = current ? 0 : Number((await queryOne("SELECT COUNT(*) AS count FROM catalog_products WHERE owner_user_id = $1 AND created_at >= $2", [actorId, dayStart.toISOString()], connection)).count);
+        const result = transitionCatalogSubmission({ actor, command, current, initialSnapshot: initial ? parseJsonValue(initial.snapshot_json, null) : null, count, dailyLimit });
+        if (!result.replay) {
+          const item = result.item, version = result.versionEntry, audit = result.audit;
+          await connection.query(`INSERT INTO catalog_products (id, owner_user_id, name, brand, barcode, category, image_url, unit, source,
+            nutrients_json, facts_json, status, created_at, updated_at, version) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10::jsonb,$11::jsonb,$12,$13,$14,$15)`,
+          [item.id, item.ownerUserId, item.name, item.brand, item.barcode, item.category, item.imageUrl, item.unit, item.source,
+            toJsonParam(item.nutrients), toJsonParam(item.facts ?? null), item.status, item.createdAt, item.updatedAt, item.version]);
+          await connection.query(`INSERT INTO catalog_product_versions (id, product_id, version, editor_user_id, note, snapshot_json, created_at)
+            VALUES ($1,$2,$3,$4,$5,$6::jsonb,$7)`, [version.id, version.productId, version.version, version.editorUserId, version.note, toJsonParam(version.snapshot), version.createdAt]);
+          await connection.query(`INSERT INTO audit_logs (id, actor_user_id, actor_role, action, target_type, target_id, details_json, created_at)
+            VALUES ($1,$2,$3,$4,$5,$6,$7::jsonb,$8)`, [audit.id, audit.actorUserId, audit.actorRole, audit.action, audit.targetType, audit.targetId, toJsonParam(audit.details), audit.createdAt]);
+        }
+        await connection.query("COMMIT");
+        return { item: result.item, acknowledgedRequestId: result.acknowledgedRequestId };
+      } catch (error) { await connection.query("ROLLBACK"); throw error; }
+      finally { connection.release(); }
     },
 
     mutateCatalogRecipe: async (actorId, publicationId, command) => {

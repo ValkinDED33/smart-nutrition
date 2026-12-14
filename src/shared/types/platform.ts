@@ -32,6 +32,7 @@ export interface CatalogProductItem extends Product {
 }
 
 export interface CatalogProductSubmissionPayload {
+  requestId?: string;
   name: string;
   calories: number;
   protein: number;
@@ -45,6 +46,7 @@ export interface CatalogProductSubmissionPayload {
 }
 
 export interface CatalogSubmissionResponse {
+  acknowledgedRequestId: string;
   item: CatalogProductItem;
   possibleDuplicates: CatalogProductItem[];
 }

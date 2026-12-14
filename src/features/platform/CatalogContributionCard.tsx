@@ -1,4 +1,7 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useSelector } from "react-redux";
+import { nanoid } from "@reduxjs/toolkit";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Alert,
   Button,
@@ -10,7 +13,8 @@ import {
   TextField,
   Typography,
 } from "@mui/material";
-import type { CatalogProductItem } from "../../shared/types/platform";
+import type { CatalogProductItem, CatalogProductSubmissionPayload } from "../../shared/types/platform";
+import type { RootState } from "@app/store";
 import type { Product } from "@domain/products/types";
 import {
   findCatalogDuplicateCandidates,
@@ -21,6 +25,7 @@ import { selectInputValue } from "../../shared/lib/inputSelection";
 import { useLanguage } from "../../shared/language";
 import type { AppLanguage } from "../../shared/types/i18n";
 import { getKnownProductCategoryOptions } from "@domain/products/productCategory";
+import { captureRemoteStateOwner } from "@shared/lib/remoteStateCache";
 import {
   buildCatalogContributionPayload,
   canSubmitCatalogContribution,
@@ -28,6 +33,7 @@ import {
   createInitialCatalogContributionForm,
   createInitialCatalogContributionSubmissionState,
   resolveCatalogContributionNotice,
+  type CatalogContributionForm,
   type CatalogContributionSubmissionState,
 } from "./catalogContributionModel";
 
@@ -57,10 +63,12 @@ const catalogCopy = {
       "це блюдо вже є. Краще використати готове або перевірити дубль перед створенням нового.",
     submitting: "Відправляю продукт у спільну базу...",
     accepted: "Спільна база прийняла продукт на модерацію.",
-    failed: "Спільна база зараз не прийняла зміни.",
+    failed: "Не вдалося підтвердити відправку продукту.",
     retry: "Спробувати ще раз",
+    loading: "Завантажую відправки...",
+    duplicatesUnavailable: "Не вдалося перевірити можливі дублікати.",
     backendUnavailable:
-      "Хмарний каталог тимчасово недоступний, тому модерація зараз не зможе прийняти зміни.",
+      "Не вдалося завантажити ваші відправки.",
     status: {
       pending: "Очікує",
       approved: "Підтверджено",
@@ -92,10 +100,12 @@ const catalogCopy = {
       "to danie już istnieje. Lepiej użyć gotowego wpisu albo sprawdzić duplikat przed utworzeniem nowego.",
     submitting: "Wysyłam produkt do wspólnej bazy...",
     accepted: "Wspólna baza przyjęła produkt do moderacji.",
-    failed: "Wspólna baza nie przyjęła teraz zmian.",
+    failed: "Nie udało się potwierdzić wysłania produktu.",
     retry: "Spróbuj ponownie",
+    loading: "Wczytuję zgłoszenia...",
+    duplicatesUnavailable: "Nie udało się sprawdzić możliwych duplikatów.",
     backendUnavailable:
-      "Katalog w chmurze jest chwilowo niedostępny, więc moderacja nie może teraz przyjąć zmian.",
+      "Nie udało się wczytać Twoich zgłoszeń.",
     status: {
       pending: "Oczekuje",
       approved: "Zatwierdzono",
@@ -127,10 +137,12 @@ const catalogCopy = {
       "this dish already exists. It is better to use the existing item or check the duplicate before creating a new one.",
     submitting: "Sending product to the shared catalog...",
     accepted: "Shared catalog accepted the product for moderation.",
-    failed: "Shared catalog did not accept the changes right now.",
+    failed: "The product submission could not be confirmed.",
     retry: "Try again",
+    loading: "Loading submissions...",
+    duplicatesUnavailable: "Possible duplicates could not be checked.",
     backendUnavailable:
-      "The cloud catalog is temporarily unavailable, so moderation cannot accept changes right now.",
+      "Your submissions could not be loaded.",
     status: {
       pending: "Pending",
       approved: "Approved",
@@ -140,6 +152,7 @@ const catalogCopy = {
 } as const;
 
 type CatalogCopy = (typeof catalogCopy)[AppLanguage];
+const SUBMISSIONS_QUERY_KEY = "catalog-submissions";
 
 const getCatalogCopy = (language: AppLanguage): CatalogCopy => {
   switch (language) {
@@ -202,6 +215,13 @@ export const CatalogContributionCard = ({
 }: CatalogContributionCardProps) => {
   const { appLanguage } = useLanguage();
   const copy = getCatalogCopy(appLanguage);
+  const [owner] = useState(captureRemoteStateOwner);
+  const userId = useSelector((state: RootState) => state.auth.user?.id);
+  const client = useQueryClient();
+  const mounted = useRef(false), busy = useRef(false);
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
+  const isCurrentView = useCallback(() => mounted.current && Boolean(owner.ownerUserId) && owner.isCurrent() && userId === owner.ownerUserId, [owner, userId]);
+  const hasOwner = Boolean(owner.ownerUserId) && owner.isCurrent() && userId === owner.ownerUserId;
   const categoryOptions = useMemo(
     () => getKnownProductCategoryOptions(appLanguage),
     [appLanguage]
@@ -211,11 +231,9 @@ export const CatalogContributionCard = ({
       ? createCatalogContributionFormFromProduct(initialProduct, initialName)
       : createInitialCatalogContributionForm(initialName)
   );
-  const [submissions, setSubmissions] = useState<CatalogProductItem[]>([]);
-  const [duplicates, setDuplicates] = useState<CatalogProductItem[]>([]);
   const [showOptionalDetails, setShowOptionalDetails] = useState(!compact);
   const [showSubmissions, setShowSubmissions] = useState(!compact);
-  const [loadError, setLoadError] = useState<string | null>(null);
+  const attemptRef = useRef<{ payload: CatalogProductSubmissionPayload; form: CatalogContributionForm } | null>(null);
   const [submissionState, setSubmissionState] =
     useState<CatalogContributionSubmissionState>(
       createInitialCatalogContributionSubmissionState
@@ -225,78 +243,54 @@ export const CatalogContributionCard = ({
     [copy, submissionState]
   );
 
-  const loadSubmissions = useCallback(async () => {
-    try {
-      const items = await listOwnCatalogSubmissions();
-      setSubmissions(items);
-      setLoadError(null);
-    } catch {
-      setSubmissions([]);
-      setLoadError(copy.backendUnavailable);
-    }
-  }, [copy.backendUnavailable]);
-
+  const submissionsKey = [SUBMISSIONS_QUERY_KEY, owner.ownerUserId, owner.epoch];
+  const ownQuery = useQuery({ queryKey: submissionsKey, queryFn: ({ signal }) => listOwnCatalogSubmissions(owner, signal),
+    enabled: hasOwner, retry: false, staleTime: 0 });
+  const submissions = ownQuery.isError ? [] : ownQuery.data ?? [];
+  const lookupName = form.name.trim(), lookupBarcode = form.barcode.replace(/\D/g, "");
+  const [lookup, setLookup] = useState({ name: "", barcode: "" });
   useEffect(() => {
-    queueMicrotask(() => {
-      void loadSubmissions();
-    });
-  }, [loadSubmissions]);
-
-  useEffect(() => {
-    const name = form.name.trim();
-
-    if (name.length < 3) {
-      const timer = window.setTimeout(() => setDuplicates([]), 0);
-
-      return () => window.clearTimeout(timer);
-    }
-
-    let active = true;
-    const timer = window.setTimeout(() => {
-      void findCatalogDuplicateCandidates({
-        name,
-        barcode: form.barcode.replace(/\D/g, ""),
-      })
-        .then((items) => {
-          if (active) {
-            setDuplicates(items);
-          }
-        })
-        .catch(() => {
-          if (active) {
-            setDuplicates([]);
-          }
-        });
-    }, 280);
-
-    return () => {
-      active = false;
-      window.clearTimeout(timer);
-    };
-  }, [form.barcode, form.name]);
+    if (!hasOwner || lookupName.length < 3) return;
+    const timer = window.setTimeout(() => setLookup({ name: lookupName, barcode: lookupBarcode }), 280);
+    return () => window.clearTimeout(timer);
+  }, [hasOwner, lookupBarcode, lookupName]);
+  const lookupReady = hasOwner && lookupName.length >= 3 && lookup.name === lookupName && lookup.barcode === lookupBarcode;
+  const duplicatesQuery = useQuery({ queryKey: ["catalog-duplicates", owner.ownerUserId, owner.epoch, lookup.name, lookup.barcode],
+    queryFn: ({ signal }) => findCatalogDuplicateCandidates(lookup, owner, signal), enabled: lookupReady, retry: false, staleTime: 0 });
+  const duplicates = lookupReady && !duplicatesQuery.isError ? duplicatesQuery.data ?? [] : [];
 
   const canSubmit = useMemo(() => canSubmitCatalogContribution(form), [form]);
 
   const submitCatalogPayload = useCallback(
     async (payload: NonNullable<ReturnType<typeof buildCatalogContributionPayload>>) => {
-      setSubmissionState({ status: "submitting", payload });
+      if (!isCurrentView() || busy.current) return;
+      const previous = attemptRef.current;
+      const attempt = previous && (previous.payload === payload || previous.form === form)
+        ? previous : { payload: { ...payload, requestId: nanoid() }, form };
+      attemptRef.current = attempt; busy.current = true;
+      setSubmissionState({ status: "submitting", payload: attempt.payload });
 
       try {
-        const response = await submitCatalogSubmission(payload);
-
-        setDuplicates(response.possibleDuplicates);
-        setForm(createInitialCatalogContributionForm());
+        const response = await submitCatalogSubmission(attempt.payload, owner);
+        if (!isCurrentView()) return;
+        client.setQueryData<CatalogProductItem[]>([SUBMISSIONS_QUERY_KEY, owner.ownerUserId, owner.epoch], (previous) =>
+          [response.item, ...(previous ?? []).filter((item) => item.id !== response.item.id)]);
+        setForm((current) => current === attempt.form ? createInitialCatalogContributionForm() : current);
         setSubmissionState({ status: "accepted" });
-        await loadSubmissions();
+        // A follow-up read failure must not make a confirmed creation retryable.
+        void client.invalidateQueries({ queryKey: [SUBMISSIONS_QUERY_KEY, owner.ownerUserId, owner.epoch] }).catch(() => undefined);
       } catch {
+        if (!isCurrentView()) return;
         setSubmissionState({
           status: "failed",
-          payload,
+          payload: attempt.payload,
           message: copy.retry,
         });
+      } finally {
+        busy.current = false;
       }
     },
-    [copy.retry, loadSubmissions]
+    [client, copy.retry, form, isCurrentView, owner]
   );
 
   const handleSubmit = async () => {
@@ -309,6 +303,8 @@ export const CatalogContributionCard = ({
     await submitCatalogPayload(payload);
   };
 
+  if (!hasOwner) return null;
+
   return (
     <Paper
       elevation={0}
@@ -316,6 +312,7 @@ export const CatalogContributionCard = ({
         p: { xs: compact ? 1.5 : 2.5, md: compact ? 2 : 3 },
         borderRadius: 1,
         border: "1px solid var(--sn-border-soft)",
+        minWidth: 0,
         backgroundColor: "var(--sn-surface-glass)",
       }}
     >
@@ -333,9 +330,9 @@ export const CatalogContributionCard = ({
           </Typography>
         </Stack>
 
-        {loadError && (
-          <Alert severity="warning" onClose={() => setLoadError(null)}>
-            {loadError}
+        {ownQuery.isError && (
+          <Alert severity="warning" action={<Button onClick={() => void ownQuery.refetch()} sx={{ minHeight: 44 }}>{copy.retry}</Button>}>
+            {copy.backendUnavailable}
           </Alert>
         )}
         {submissionNotice ? (
@@ -347,7 +344,7 @@ export const CatalogContributionCard = ({
                   color="inherit"
                   size="small"
                   onClick={() => void submitCatalogPayload(submissionState.payload)}
-                  sx={{ fontWeight: 800, textTransform: "none" }}
+                  sx={{ minHeight: 44, fontWeight: 800, textTransform: "none" }}
                 >
                   {copy.retry}
                 </Button>
@@ -388,7 +385,7 @@ export const CatalogContributionCard = ({
         <Button
           variant="text"
           onClick={() => setShowOptionalDetails((current) => !current)}
-          sx={{ alignSelf: "flex-start", textTransform: "none", fontWeight: 800, px: 0 }}
+          sx={{ alignSelf: "flex-start", minHeight: 44, maxWidth: "100%", whiteSpace: "normal", textTransform: "none", fontWeight: 800, px: 0 }}
         >
           {showOptionalDetails ? copy.hideOptionalDetails : copy.optionalDetails}
         </Button>
@@ -494,11 +491,13 @@ export const CatalogContributionCard = ({
             alignSelf: { xs: "stretch", sm: "flex-start" },
             textTransform: "none",
             fontWeight: 700,
+            minHeight: 44,
           }}
         >
           {copy.submit}
         </Button>
 
+        {lookupReady && duplicatesQuery.isError && <Alert severity="warning" action={<Button onClick={() => void duplicatesQuery.refetch()} sx={{ minHeight: 44 }}>{copy.retry}</Button>}>{copy.duplicatesUnavailable}</Alert>}
         {duplicates.length > 0 && (
           <Stack spacing={1}>
             <Typography sx={{ fontWeight: 700 }}>{copy.duplicates}</Typography>
@@ -512,14 +511,14 @@ export const CatalogContributionCard = ({
         )}
 
         <Stack spacing={1}>
-          <Stack direction="row" spacing={1} alignItems="center" justifyContent="space-between">
+          <Stack direction="row" spacing={1} useFlexGap flexWrap="wrap" alignItems="center" justifyContent="space-between">
             <Typography sx={{ fontWeight: 700 }}>{copy.ownSubmissions}</Typography>
             {compact ? (
               <Button
                 size="small"
                 variant="text"
                 onClick={() => setShowSubmissions((current) => !current)}
-                sx={{ textTransform: "none", fontWeight: 800 }}
+                sx={{ minHeight: 44, maxWidth: "100%", whiteSpace: "normal", textTransform: "none", fontWeight: 800 }}
               >
                 {showSubmissions ? copy.hideSubmissions : copy.showSubmissions}
               </Button>
@@ -537,8 +536,8 @@ export const CatalogContributionCard = ({
                     flexWrap="wrap"
                   >
                     <Stack spacing={0.4}>
-                      <Typography sx={{ fontWeight: 700 }}>{item.name}</Typography>
-                      <Typography color="text.secondary" variant="body2">
+                      <Typography sx={{ fontWeight: 700, overflowWrap: "anywhere" }}>{item.name}</Typography>
+                      <Typography color="text.secondary" variant="body2" sx={{ overflowWrap: "anywhere" }}>
                         {getSubmissionCategoryLabel({ item, categoryOptions, copy })}
                       </Typography>
                     </Stack>
@@ -556,7 +555,7 @@ export const CatalogContributionCard = ({
                   </Stack>
                 </Paper>
               ))}
-              {submissions.length === 0 ? (
+              {ownQuery.isPending ? <Typography role="status" variant="body2">{copy.loading}</Typography> : submissions.length === 0 && !ownQuery.isError ? (
                 <Typography color="text.secondary" variant="body2">
                   -
                 </Typography>

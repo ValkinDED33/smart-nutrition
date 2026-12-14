@@ -494,8 +494,8 @@ export const createStateController = ({
 
             return products[0] ?? null;
           },
-          submitCatalog: (product) =>
-            platformService.submitCatalogProduct(auth.user, toCatalogPayloadFromProduct(product)),
+          submitCatalog: (product, requestId) =>
+            platformService.submitCatalogProduct(auth.user, { ...toCatalogPayloadFromProduct(product), requestId, expectedUserId: auth.user.id }),
         },
         getSyncContext(request)
       );
@@ -579,7 +579,9 @@ export const createStateController = ({
     },
 
     listOwnFoodSubmissions: async ({ response, auth, url }) => {
+      assertStateRequestOwner(auth, url); response.setHeader("Cache-Control", "no-store");
       sendJson(response, 200, {
+        viewerUserId: auth.user.id,
         items: await platformService.listOwnCatalogProducts(auth.user, {
           status: url.searchParams.get("status"),
           search: url.searchParams.get("search") ?? "",
@@ -589,7 +591,9 @@ export const createStateController = ({
     },
 
     findFoodDuplicates: async ({ response, auth, url }) => {
+      assertStateRequestOwner(auth, url); response.setHeader("Cache-Control", "no-store");
       sendJson(response, 200, {
+        viewerUserId: auth.user.id,
         items: await platformService.findCatalogDuplicates(auth.user, {
           name: url.searchParams.get("name") ?? "",
           barcode: url.searchParams.get("barcode") ?? "",
@@ -598,9 +602,12 @@ export const createStateController = ({
       });
     },
 
-    submitFoodSubmission: async ({ request, response, auth }) => {
+    submitFoodSubmission: async ({ request, response, auth, url }) => {
+      assertStateRequestOwner(auth, url, true);
       const body = await readJsonBody(request, bodyLimitBytes);
-      sendJson(response, 201, await platformService.submitCatalogProduct(auth.user, body));
+      if (body?.expectedUserId !== auth.user.id) throw new AuthApiError("FORBIDDEN", "Account changed. Reopen this action.");
+      response.setHeader("Cache-Control", "no-store");
+      sendJson(response, 201, { ...await platformService.submitCatalogProduct(auth.user, body), viewerUserId: auth.user.id });
     },
   };
 };

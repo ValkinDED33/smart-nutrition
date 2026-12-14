@@ -3,6 +3,8 @@ import { normalizeOnboardingDraft } from "../../contracts/onboardingDraft.mjs";
 import { normalizeMealDraftState } from "../../contracts/mealEntryDraft.mjs";
 import { isCatalogRecipeRecord } from "../../contracts/catalogRecipe.mjs";
 import { transitionCatalogRecipe } from "../lib/catalogRecipes.mjs";
+import { transitionCatalogSubmission } from "../lib/catalogSubmissions.mjs";
+import { createCatalogDuplicateMatcher } from "../lib/catalogProductDuplicates.mjs";
 import { applyMealEntryCommand, preserveMealDraftState, stampMealEntryFingerprints } from "../lib/mealEntryDrafts.mjs";
 import { createMongoCommunityRepository } from "./communityMongo.mjs";
 import { createMongoSupportRepository } from "./supportMongo.mjs";
@@ -146,13 +148,6 @@ const createMongoRoleQuery = (role) => {
     ],
   };
 };
-
-const normalizeTextToken = (value) =>
-  String(value ?? "")
-    .trim()
-    .toLowerCase()
-    .normalize("NFD")
-    .replace(/\p{Diacritic}/gu, "");
 
 const stripUndefined = (value) => {
   if (Array.isArray(value)) {
@@ -1064,7 +1059,7 @@ export const createMongoStorage = async (config) => {
     statuses = [],
     search = "",
     limit = 60,
-  } = {}) => {
+  } = {}, matchesProduct = null) => {
     const normalizedStatuses = Array.isArray(statuses)
       ? statuses.filter(isProductModerationStatus)
       : [];
@@ -1097,6 +1092,7 @@ export const createMongoStorage = async (config) => {
         }
 
         if (!matchesCatalogSearch(product, search)) continue;
+        if (matchesProduct && !matchesProduct(product)) continue;
         products.push(product);
         if (products.length >= resultLimit) break;
       }
@@ -1111,45 +1107,16 @@ export const createMongoStorage = async (config) => {
     barcode = "",
     excludeProductId = null,
     limit = 5,
+    viewerUserId = null,
   }) => {
-    const normalizedName = normalizeTextToken(name);
-    const normalizedBarcode = String(barcode ?? "").replace(/\D/g, "");
-    const queryTokens = normalizedName
-      .replace(/[^\p{Letter}\p{Number}\s]+/gu, " ")
-      .split(/\s+/)
-      .filter(Boolean);
-
-    if (!normalizedName && !normalizedBarcode) {
-      return [];
-    }
-
-    return (
-      await listCatalogProductsInternal({
-        includeUnapproved: true,
-        statuses: ["pending", "approved", "rejected"],
-        limit: 250,
-      })
-    )
-      .filter((product) => product.id !== excludeProductId)
-      .filter((product) => {
-        const productBarcode = String(product.barcode ?? "").replace(/\D/g, "");
-        const productName = normalizeTextToken(product.name);
-        const productTokens = productName
-          .replace(/[^\p{Letter}\p{Number}\s]+/gu, " ")
-          .split(/\s+/)
-          .filter(Boolean);
-        const overlap = queryTokens.filter((token) => productTokens.includes(token)).length;
-        const tokenThreshold = Math.min(2, queryTokens.length, productTokens.length);
-
-        return (
-          (normalizedBarcode && productBarcode && productBarcode === normalizedBarcode) ||
-          productName === normalizedName ||
-          (normalizedName.length >= 4 &&
-            (productName.includes(normalizedName) || normalizedName.includes(productName))) ||
-          (tokenThreshold > 0 && overlap >= tokenThreshold)
-        );
-      })
-      .slice(0, Math.max(Number(limit) || 0, 1));
+    const matchesProduct = createCatalogDuplicateMatcher({ name, barcode, excludeProductId });
+    if (!matchesProduct) return [];
+    return listCatalogProductsInternal({
+      viewerUserId,
+      includeUnapproved: false,
+      statuses: viewerUserId ? [] : ["approved"],
+      limit,
+    }, matchesProduct);
   };
 
   const upsertMealStateInternal = async (
@@ -1712,6 +1679,30 @@ export const createMongoStorage = async (config) => {
       const tokens = search.toLowerCase().split(/\s+/).filter(Boolean);
       if (tokens.length) query.$and = tokens.map((token) => ({ "facts.catalogRecipe.searchTitle": { $regex: token.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") } }));
       return (await collections.catalogProducts.find(query).sort({ id: 1 }).limit(limit).toArray()).map(mapCatalogProductDoc);
+    },
+
+    createCatalogSubmission: async (actorId, command, dailyLimit) => {
+      const session = client.startSession();
+      let saved;
+      try {
+        await session.withTransaction(async () => {
+          // A real write lock prevents two intents from both passing the same quota snapshot.
+          const locked = await collections.users.updateOne({ id: actorId }, { $inc: { catalogSubmissionRevision: 1 } }, { session });
+          const actor = locked.matchedCount === 1 ? await getResolvedUser(actorId, session) : null;
+          const current = mapCatalogProductDoc(await collections.catalogProducts.findOne({ id: command.product.id }, { session }));
+          const initial = await collections.catalogProductVersions.findOne({ productId: command.product.id, version: 1 }, { session });
+          const dayStart = new Date(); dayStart.setUTCHours(0, 0, 0, 0);
+          const count = current ? 0 : await collections.catalogProducts.countDocuments({ ownerUserId: actorId, createdAt: { $gte: dayStart.toISOString() } }, { session });
+          const result = transitionCatalogSubmission({ actor, command, current, initialSnapshot: initial?.snapshot ?? null, count, dailyLimit });
+          if (!result.replay) {
+            await collections.catalogProducts.insertOne(stripUndefined(result.item), { session });
+            await collections.catalogProductVersions.insertOne(stripUndefined(result.versionEntry), { session });
+            await collections.auditLogs.insertOne(stripUndefined(result.audit), { session });
+          }
+          saved = { item: result.item, acknowledgedRequestId: result.acknowledgedRequestId };
+        }, { readConcern: { level: "snapshot" }, writeConcern: { w: "majority" } });
+        return saved;
+      } finally { await session.endSession(); }
     },
 
     mutateCatalogRecipe: async (actorId, publicationId, command) => {

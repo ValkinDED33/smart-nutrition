@@ -303,6 +303,23 @@ const runNativeStorageAcceptance = async (target) => {
       pair: { ...pair, lastSequence: pair.lastSequence + 1 }, message: { ...sent[0], sequence: pair.lastSequence + 1, clientMessageId: "rollback-failure" }, result: {},
     })));
     assert.equal((await peer.listMessages(b, connection.id)).items.length, 12);
+    step = "catalog-submission-concurrency-and-replay";
+    const catalogFor = (adapter) => createPlatformService({ platformRepository: createPlatformRepository(adapter),
+      config: { productSubmissionDailyLimit: 1 } });
+    const catalogBody = { expectedUserId: a.id, requestId: `native-catalog-${randomUUID()}`, name: "Synthetic native catalog oats",
+      unit: "g", calories: 100, protein: 4, fat: 2, carbs: 16.5 };
+    const catalogResults = await Promise.all(Array.from({ length: 6 }, (_, index) =>
+      catalogFor(index % 2 ? first : second).submitCatalogProduct(a, catalogBody)));
+    const catalogItem = catalogResults[0].item;
+    assert.ok(catalogResults.every((receipt) => receipt.item.id === catalogItem.id && receipt.acknowledgedRequestId === catalogBody.requestId));
+    assert.equal((await catalogFor(second).listOwnCatalogProducts(a)).length, 1);
+    assert.equal((await second.listAuditLogs(200)).filter((audit) => audit.targetId === catalogItem.id && audit.action === "catalog.product_submitted").length, 1);
+    await assert.rejects(() => catalogFor(second).submitCatalogProduct(a, { ...catalogBody, name: "Changed native command" }), { code: "STATE_CONFLICT" });
+    await assert.rejects(() => catalogFor(second).submitCatalogProduct(a, { ...catalogBody, requestId: `native-quota-${randomUUID()}` }), { code: "SUBMISSION_LIMIT_REACHED" });
+    const catalogQuota = await Promise.allSettled([first, second].map((adapter) => catalogFor(adapter).submitCatalogProduct(b,
+      { ...catalogBody, expectedUserId: b.id, requestId: `native-distinct-${randomUUID()}` })));
+    assert.equal(catalogQuota.filter((receipt) => receipt.status === "fulfilled").length, 1);
+    assert.equal(catalogQuota.find((receipt) => receipt.status === "rejected")?.reason?.code, "SUBMISSION_LIMIT_REACHED");
     step = "moderation-and-export";
     const reported = await peer.reportContent(b, { conversationId: connection.id, messageId: sent[0].id, reason: "Synthetic QA report", clientMessageId: "native-report-0001" });
     const platform = createPlatformService({ platformRepository: createPlatformRepository(first), communityModeration: first.communityModeration, config: {} });
@@ -312,6 +329,7 @@ const runNativeStorageAcceptance = async (target) => {
     step = "restart-and-forget-preservation";
     await first.close(); first = undefined;
     first = await createStorage({ ...config, communityV2Enabled: false });
+    assert.equal((await catalogFor(first).submitCatalogProduct(a, catalogBody)).item.id, catalogItem.id);
     assert.equal(first.community, undefined);
     assert.equal((await first.assistantMemory.find(b.id)).enabled, false);
     assert.equal((await first.companionProgress.find(a.id)).state.coins, 9);
@@ -350,6 +368,7 @@ const runNativeStorageAcceptance = async (target) => {
     result = { provider: target.provider, passed: true, independentConnections: 2, concurrentMemoryWrites: 12, concurrentMessages: 12,
       rollback: true, restart: true, forgetting: true, deletionRace: true, companionRewards: true, companionConcurrentPurchase: true,
       mealConflicts: true, mealReceipts: true, mealIdempotency: true,
+      catalogConcurrentRequests: 6, catalogReplay: true, catalogDailyLimit: true, catalogRestart: true,
       supportConcurrentReplies: 6, supportReadPersistence: true, supportDeletion: true, productionUsed: false };
   } catch (error) {
     const safe = new Error(`NATIVE_ACCEPTANCE_FAILED at ${step}`);

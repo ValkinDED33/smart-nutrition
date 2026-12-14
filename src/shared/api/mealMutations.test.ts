@@ -238,6 +238,18 @@ describe("D2 owner-bound product draft transport", () => {
     expect(await addRemoteProductIntake(completionPayload())).toMatchObject({ ok: true, outcomes: { mealAdded: true, catalogFailedRetryable: true } });
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
+  it.each(["matches", "missing", "wrong-request"])("keeps food confirmed while checking the catalog acknowledgment: %s", async (kind) => {
+    const payload = { ...completionPayload(), options: { submitToCatalog: true } };
+    const confirmed = { ...completionResponse(), catalog: { requested: true, accepted: true, failed: false, retryable: false, message: null,
+      requestId: payload.idempotencyKey, acknowledgedRequestId: kind === "matches" ? payload.idempotencyKey : kind === "missing" ? "" : "other-request" } };
+    confirmed.outcomes.catalogAccepted = true;
+    fetchMock.mockResolvedValueOnce(new Response(JSON.stringify(confirmed)));
+    const result = await addRemoteProductIntake(payload);
+    expect(result.ok).toBe(true); expect(result.outcomes?.mealAdded).toBe(true);
+    expect(result.outcomes?.catalogAccepted).toBe(kind === "matches");
+    expect(result.outcomes?.catalogFailedRetryable).toBe(kind !== "matches");
+    expect(result.catalog?.requestId).toBe(payload.idempotencyKey); expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
 
   it.each(["barcode", "recipe"] as const)("accepts canonical %s origin without requiring client intake time", async (origin) => {
     const payload = completionPayload(), confirmed = completionResponse();

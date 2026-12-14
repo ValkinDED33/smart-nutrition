@@ -1,4 +1,5 @@
 export const createPlatformRepository = (storage) => ({
+  ...(typeof storage.createCatalogSubmission === "function" ? { createCatalogSubmission: (actorId, command, dailyLimit) => storage.createCatalogSubmission(actorId, command, dailyLimit) } : {}),
   ...(typeof storage.listCatalogRecipes === "function" ? { listCatalogRecipes: (query) => storage.listCatalogRecipes(query) } : {}),
   ...(typeof storage.mutateCatalogRecipe === "function" ? { mutateCatalogRecipe: (actorId, publicationId, command) => storage.mutateCatalogRecipe(actorId, publicationId, command) } : {}),
   findUserById: (userId) => storage.findUserById(userId),

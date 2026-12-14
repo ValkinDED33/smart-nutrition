@@ -702,12 +702,164 @@ is authorized by this package. Earlier approved roadmap goals remain active.
   architecture (868 modules/3697 dependencies, 0 violations), contracts 184/184.
   Frontend bundle remains unchanged: 1131.91 KiB, 3 initial assets, 166 JS chunks;
   the two existing Zod annotation warnings remain. No UI/AI/dependency changes.
-- Existing duplicate suggestions still independently preselect 250 candidate
-  products in all three adapters. Their completeness is the next scoped catalog
-  audit/fix, not covered by this search-read acceptance. Native DB performance,
+- At this checkpoint, duplicate suggestions still independently preselected 250
+  candidate products in all three adapters. The next checkpoint addresses that
+  separate path; it was not covered by search-read acceptance. Native DB performance,
   production, real-device/PWA/WebView and live Telegram checks remain unverified.
 - Previous local publication/session work is preserved. No production data was
   used; isolated temporary test folders were removed. No commit/push/deploy.
+
+### Shared Catalog Follow-Up: Complete And Private Duplicate Suggestions
+
+- Continuation started from clean master `2b1fb10`, with the prior package pushed
+  by the owner. No new GitHub Actions/deployment result was verified in this pass.
+- Failing regressions confirmed a separate 250-product preselection cap in all
+  adapters. Visibility also ran after the final match limit, so another author's
+  private candidates could hide valid shared/owned matches. More importantly,
+  successful product submissions returned raw duplicate candidates, including
+  another author's pending/rejected products, without the lookup's privacy filter.
+- SQLite, PostgreSQL and Mongo now use one existing-heuristic matcher extracted
+  from the three identical implementations. Visibility, recipe/source exclusion
+  and matching run before the requested result limit. Mongo keeps the existing
+  streaming cursor/cleanup behavior; no unbounded Mongo result array is introduced.
+  SQL still uses its existing read path; native DB/load performance is not certified.
+- Duplicate lookup and submission share the same viewer-bound query and defensive
+  response filtering. Preview-cache keys include userId; submission always reads
+  fresh storage instead of reusing an older preview. No viewer means approved-only
+  candidates. UK/PL/EN, diacritics, literal punctuation, substring/token matching,
+  barcode normalization and leading zeroes retain their previous semantics.
+- Added 52 regressions: isolated SQLite plus Mongo/PostgreSQL driver contracts,
+  older records, private-result starvation, independent user caches, exclusions,
+  empty queries, cursor stop/failure cleanup, submission privacy, fresh reads and
+  failed-read-before-write ordering. Real local HTTP lookup/submission responses
+  and SQLite restart preserve the results without creating diary intake.
+- Full `npm run quality` passed: lint 0/0, 3408 tests in 305 files, build, bundle,
+  SEO 19/19, dependencies/security (0 vulnerabilities), cycles, dead-code,
+  architecture (870 modules/3714 dependencies, 0 violations), contracts 184/184.
+  Frontend bundle is unchanged: 1131.91 KiB, 3 initial assets, 166 JS chunks;
+  the two pre-existing Zod annotation warnings remain. No UI, AI, dependency,
+  schema, endpoint or environment changes, and no existing quality check weakened.
+- These are advisory duplicate suggestions, not a new uniqueness constraint or
+  proof of exactly-once product creation. At this checkpoint, contribution-form
+  session continuity and write/retry recovery remained separate work. Native Mongo/Postgres,
+  production, device/PWA/WebView and Telegram acceptance remain open; earlier
+  product goals stay active. No production data was used. Temporary SQLite/test
+  directories were removed, with no tracked private/generated artifacts. No agent
+  commit, push or deployment; the implementation remains local and uncommitted.
+
+### Catalog Contribution Form: Local Session And Receipt Safety
+
+- Reproduced immediate duplicate submissions, old-account retries, lost newer
+  working inputs and unscoped responses. The form now captures the existing owner
+  epoch, checks the authenticated user and mounted view, synchronously locks writes,
+  retries the frozen payload, and clears only the unchanged submitted form.
+- Own submissions and duplicate hints use the existing React Query cache with
+  owner/epoch keys and cancellation. The existing 280ms input debounce remains;
+  obsolete hints hide immediately, with honest read errors and read-only retry.
+  A failed follow-up list read cannot turn a confirmed creation into a failed write.
+- Catalog API calls reuse the existing scoped requestRemote transport, disable
+  automatic POST replay, send expectedUserId and require viewer-bound, structurally
+  valid catalog responses. Confirmation checks the returned owner, normalized name,
+  unit and macros. Wrong/private/malformed responses fail closed instead of showing
+  an empty catalog or success. No second transport/cache or browser draft storage.
+- POST /api/foods/submissions requires matching query/body ownership before the
+  service runs; the query is checked before body reading. List/hint responses carry
+  viewerUserId and no-store headers. The scanner's existing catalog-only retry also
+  passes its captured owner and has a synchronous lock, without repeating intake.
+  Frontend/backend must deploy together; old unbound POSTs are refused, not replayed.
+- Added 42 regressions (form, transport, controller/service and scanner caller).
+  Local Chromium passed 18 combinations: 320/390/1280px, light/dark, UK/PL/EN,
+  real local authentication/HTTP/SQLite, old shared duplicate -> controlled refusal
+  before write -> one retry -> retained newer fields -> F5 -> late private reply
+  after owner change. Each case created one catalog record and no diary food.
+  Keyboard focus, 44px primary controls and no horizontal overflow passed; four
+  screenshots were inspected, with no browser runtime errors or external requests.
+  This is component-flow evidence, not live login, real camera or device acceptance.
+- Full npm run quality passed: lint 0/0, 3450 tests in 307 files, build, bundle,
+  SEO 19/19, dependencies/security (0 vulnerabilities), cycles, dead-code,
+  architecture (872 modules/3732 dependencies, 0 violations), contracts 184/184.
+  Updated two audit source anchors to the new safe copy/query states, retaining
+  the infrastructure-message bans and adding raw-query-message exclusions.
+  Initial bundle: 1131.91 KiB, 3 assets, 166 JS chunks; two existing Zod warnings.
+- **Open at this checkpoint: atomic catalog creation / uncertain retry.** An isolated SQLite
+  probe forced an audit failure: the failed command left one product, and retry
+  created a second. Current product/version/audit writes are separate; UI locks
+  do not prove idempotency after a committed write and lost response. The browser
+  failure above was deliberately BEFORE writing, not proof of this missing guarantee.
+- Temporary browser/probe files, screenshots and isolated databases were removed.
+  Earlier local changes are preserved. No production data, new dependency, AI,
+  schema, commit, push, deployment or new CI result. Native Mongo/Postgres, PWA,
+  device/WebView and live Telegram checks remain open. No full release verdict.
+
+### Atomic Catalog Creation: Approved Package
+
+Status: owner approved on 2026-12-14; implemented and verified locally in the
+separate package below. Not a production/native-database acceptance verdict.
+
+1. Keep the existing POST/catalog boundary. Bind a stable requestId to the owner
+   and normalized command; preserve it across retries of that same intent. Carry
+   the same catalog intent through form, scanner retry and existing intake outcomes
+   without logging food twice or adding another writer/endpoint.
+2. Store the immutable request/hash receipt in existing catalog version data;
+   bind the product ID to owner/request. An identical replay returns confirmation;
+   changed content under the same identity conflicts. Do not overwrite moderation.
+3. Write product, initial version and audit atomically through SQLite transactions,
+   one PostgreSQL connection or one Mongo session. Fail unavailable capabilities
+   explicitly; no fallback to the old separate writes and no new tables/services.
+4. Preserve permissions, existing limits, shared visibility and advisory matching.
+   Replays must not create another product/version/audit or count as a new submission.
+   Do not add a blanket name/barcode uniqueness policy or browser-stored private inputs.
+5. Bind both client callers and receipt validation to the acknowledged request.
+   Preserve corrected/new working forms, owner epochs and honest recovery; never
+   resolve an uncertain save by inventing a success or automatically creating a new intent.
+6. Prove rollback, committed-but-lost response/retry, concurrent commands, changed
+   payload/owner, restart and scanner/intake separation on isolated SQLite and driver
+   contracts. Native DB acceptance needs dedicated QA targets. Run full quality and
+   local browser acceptance, remove temporary artifacts. No commit/push/deploy.
+
+Local implementation and evidence:
+
+- The existing submitCatalogProduct path now requires a requestId, derives an
+  owner/request-bound product ID, and calls the existing platform repository's
+  capability-checked atomic catalog operation. No fallback to separate writes.
+  The shared catalog submission policy owns command normalization hashes and
+  immutable receipts inside the initial catalog_product_versions snapshot, not
+  public product facts or a second receipt table. Old records are not rewritten.
+- SQLite uses BEGIN IMMEDIATE; PostgreSQL locks the fresh owner row and writes
+  through one connection; Mongo uses a real owner revision write lock and required
+  snapshot/majority transaction. Eligibility and daily quota are checked inside
+  these transactions. An identical replay returns the original accepted snapshot
+  before the quota check; changed content conflicts. Current moderation is not
+  rewritten. Own/public lists remain authoritative for the latest review state.
+- Form retries retain one requestId and frozen command; submitting an unchanged
+  failed form again also retains it. New edited intents get a new identity.
+  Scanner intake and catalog-only retry share the intake idempotency key. Both
+  server and browser validate the catalog acknowledgment, while unconfirmed
+  catalog receipt metadata cannot undo a separately confirmed meal.
+- Added 54 regressions: isolated SQLite rollback after each of the three writes,
+  post-commit response loss and retry, concurrent requests/quotas, restart,
+  owner/command/receipt mismatches, fresh bans/unverified/deleted accounts,
+  moderation preservation, missing capabilities, form/API/scanner intent binding
+  and intake/catalog separation. Mongo/Postgres tests are driver contracts only.
+  The existing guarded native QA script now includes two-connection catalog
+  concurrency, quota, restart and replay cases; no dedicated targets were used.
+- Local Chromium passed 18 cases: 320/390/1280px, light/dark, UK/PL/EN, using
+  real local AuthService, HTTP routes and isolated SQLite. Each initial submission
+  actually committed before a synthetic 503; retry acknowledged the same product
+  and request, kept newer working inputs, restored the one record after F5 and
+  created no diary food. Four screenshots reviewed; focus, >=44px primary action,
+  no horizontal overflow, no runtime errors and no external browser requests.
+  This verifies the component flow, not full-app or real-device acceptance.
+- Full npm run quality passed: lint 0/0, 3504 tests in 309 files, build, bundle,
+  SEO 19/19, dependencies/security (0 vulnerabilities), cycles, dead-code,
+  architecture (875 modules/3760 dependencies, 0 violations), contracts 185/185.
+  Initial payload 1132.37 KiB, 3 assets, 166 JS chunks; two existing Zod annotation
+  warnings remain. One new contract check protects atomic catalog receipts.
+- Temporary browser sources, screenshots and isolated databases were removed.
+  No new tables, services, dependencies, env variables, browser private-data store,
+  commits, push or deployment. Frontend/backend must deploy together; stale clients
+  without requestId fail closed. Native MongoDB replica-set/PostgreSQL, live
+  production, real-device/camera, PWA, WebView and Telegram checks remain open.
 
 ## Retained Product Depth And Ecosystem Backlog
 
