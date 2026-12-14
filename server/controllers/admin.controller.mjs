@@ -100,6 +100,18 @@ export const createAdminController = ({
     });
   },
 
+  listRecipeModeration: async ({ response, auth, url }) => {
+    response.setHeader("Cache-Control", "no-store");
+    sendJson(response, 200, await platformService.listRecipePublications(auth.user, "moderation", {
+      expectedUserId: url.searchParams.get("expectedUserId"), afterId: url.searchParams.get("after") ?? "",
+    }));
+  },
+  reviewRecipePublication: async ({ request, response, auth, url, params }) => {
+    if (url.searchParams.get("expectedUserId") !== auth.user.id) throw new PlatformApiError("FORBIDDEN", "Account changed.");
+    const body = await readJsonBody(request, bodyLimitBytes); response.setHeader("Cache-Control", "no-store");
+    sendJson(response, 200, await platformService.reviewRecipePublication(auth.user, params.publicationId, body));
+  },
+
   reviewCatalogProduct: async (context) => {
     const body = await readJsonBody(context.request, bodyLimitBytes);
 

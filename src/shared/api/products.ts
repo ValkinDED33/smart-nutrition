@@ -1,4 +1,5 @@
 import type { NutrientKey, Product } from "@domain/products/types";
+import { captureRemoteStateOwner } from "../lib/remoteStateCache";
 import {
   createEmptyNutrients,
   setNutrientValue,
@@ -322,7 +323,8 @@ export const fetchProductByBarcode = async (
   );
 };
 
-export const searchProducts = async (query: string): Promise<Product[]> => {
+export const searchProducts = async (query: string, owner = captureRemoteStateOwner()): Promise<Product[]> => {
+  if (!owner.isCurrent()) throw new ProductLookupError("PRODUCT_LOOKUP_AUTH_REQUIRED", 401);
   const normalizedQuery = query.trim();
   const limit = normalizedQuery ? PRODUCT_SEARCH_LIMIT : FEATURED_PRODUCT_LIMIT;
   const backendProducts = await fetchBackendProducts({
@@ -330,5 +332,6 @@ export const searchProducts = async (query: string): Promise<Product[]> => {
     limit,
   });
 
+  if (!owner.isCurrent()) throw new ProductLookupError("PRODUCT_LOOKUP_AUTH_REQUIRED", 401);
   return mergeProductsByIdentity(backendProducts).slice(0, limit);
 };

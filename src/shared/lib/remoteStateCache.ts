@@ -25,7 +25,7 @@ let activeOwnerUserId: string | null = null;
 let ownerEpoch = 0;
 export const captureRemoteStateOwner = () => {
   const ownerUserId = activeOwnerUserId, epoch = ownerEpoch;
-  return { ownerUserId, isCurrent: () => ownerUserId === activeOwnerUserId && epoch === ownerEpoch };
+  return { ownerUserId, epoch, isCurrent: () => ownerUserId === activeOwnerUserId && epoch === ownerEpoch };
 };
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>

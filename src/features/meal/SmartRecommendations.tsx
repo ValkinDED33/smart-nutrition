@@ -1,4 +1,4 @@
-import { useEffect, useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useCurrentDate } from "@shared/lib/useCurrentDate";
 import { Link } from "react-router-dom";
 import { ArrowUpRight, BookOpen } from "lucide-react";
@@ -33,6 +33,7 @@ import { calculateMacroTargets } from "@domain/profile/macroTargets";
 import { buildDailyContext } from "@domain/meal/dailyContext";
 import { buildAssistantPersonalizationPlan } from "@core/assistant/personalizationPlan";
 import { searchProducts } from "../../shared/api/products";
+import { captureRemoteStateOwner } from "@shared/lib/remoteStateCache";
 import { useMealActionFeedback } from "./useMealActionFeedback";
 import { trackRuntimeEvent } from "@integration/runtime/analyticsEvent";
 import { getFridgeRecipeSuggestions } from "../fridge/fridgeRecipeModel";
@@ -482,11 +483,12 @@ export const SmartRecommendations = () => {
     () => getRecommendationProductRequests(preferences, profile.goal),
     [preferences, profile.goal],
   );
+  const [lookupOwner] = useState(captureRemoteStateOwner);
   const recommendationProductQueries = useQueries({
     queries: recommendationProductRequests.map((request) => ({
-      queryKey: ["smart-recommendation-products", request.kind, request.query],
-      queryFn: () => searchProducts(request.query),
-      enabled: Boolean(user),
+      queryKey: ["smart-recommendation-products", lookupOwner.ownerUserId, lookupOwner.epoch, request.kind, request.query],
+      queryFn: () => searchProducts(request.query, lookupOwner),
+      enabled: Boolean(user && lookupOwner.ownerUserId) && lookupOwner.isCurrent(),
       staleTime: 10 * 60 * 1000,
       gcTime: 30 * 60 * 1000,
     })),
@@ -728,6 +730,8 @@ export const SmartRecommendations = () => {
     nextStep?.id,
     user,
   ]);
+
+  if (!lookupOwner.isCurrent()) return null;
 
   return (
     <Box

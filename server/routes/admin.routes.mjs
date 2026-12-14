@@ -9,6 +9,8 @@ const matchPath = (pattern) => (pathname) => {
 };
 
 export const createAdminRoutes = ({ adminController }) => [
+  { method: "GET", pathname: "/api/admin/foods/recipes", handler: adminController.listRecipeModeration },
+  { method: "PATCH", match: matchPath(/^\/api\/admin\/foods\/recipes\/(?<publicationId>[^/]+)$/), handler: adminController.reviewRecipePublication },
   {
     method: "GET",
     pathname: "/api/admin/users",

@@ -1,11 +1,14 @@
 import {
   PlatformApiError,
+  StateApiError,
   createId,
   hasRoleAtLeast,
   isOwnerRole,
   isUserRole,
   toPublicUser,
 } from "../lib/domain.mjs";
+import { catalogRecipeId, assertCatalogRecipeActor, requireCatalogRecipeCommand, projectCatalogRecipe } from "../lib/catalogRecipes.mjs";
+import { isCatalogRecipeId, isCatalogRecipeRecord } from "../../contracts/catalogRecipe.mjs";
 
 const isRecord = (value) => Boolean(value) && typeof value === "object" && !Array.isArray(value);
 
@@ -270,6 +273,34 @@ export const createPlatformService = ({
   productLookupService = null,
   communityModeration = null,
 }) => {
+  const recipeActor = async (user, expectedUserId, review = false) => {
+    if (!user?.id || expectedUserId !== user.id) throw new PlatformApiError("FORBIDDEN", "Account changed.");
+    const actor = await platformRepository.findUserById(user.id);
+    assertCatalogRecipeActor(actor, review); return actor;
+  };
+  const mutateRecipe = async (user, publicationId, operation, body) => {
+    const actor = await recipeActor(user, body?.expectedUserId, operation === "approve" || operation === "reject");
+    const command = requireCatalogRecipeCommand(operation, body);
+    const id = operation === "submit" ? catalogRecipeId(actor.id, command.sourceTemplateId) : publicationId;
+    if (!isCatalogRecipeId(id)) throw new PlatformApiError("INVALID_FOOD_SUBMISSION", "Invalid publication.");
+    if (typeof platformRepository.mutateCatalogRecipe !== "function") throw new StateApiError("STATE_SYNC_UNAVAILABLE", "Recipe publication is unavailable.");
+    if (operation === "submit" && command.expectedVersion === null && !await platformRepository.findCatalogProductById(id)) {
+      const start = new Date(); start.setUTCHours(0, 0, 0, 0);
+      if (await platformRepository.countCatalogProductsByOwnerSince(actor.id, start.toISOString()) >= config.productSubmissionDailyLimit) {
+        throw new PlatformApiError("SUBMISSION_LIMIT_REACHED", "Submission limit reached.");
+      }
+    }
+    try {
+      const saved = await platformRepository.mutateCatalogRecipe(actor.id, id, command);
+      if (!saved?.facts?.catalogRecipe?.receipts?.some((receipt) => receipt.requestId === command.requestId)) throw new Error("Missing publication receipt");
+      const item = projectCatalogRecipe(saved, "own");
+      if (!item) throw new Error("Missing publication");
+      return { viewerUserId: actor.id, acknowledgedRequestId: command.requestId, item };
+    } catch (error) {
+      if (error instanceof PlatformApiError || error instanceof StateApiError) throw error;
+      throw new StateApiError("STATE_SYNC_UNAVAILABLE", "Recipe publication could not be confirmed.");
+    }
+  };
   const freshReportActor = async (currentUser) => {
     const user = await platformRepository.findUserById(currentUser.id);
     if (!user || user.bannedAt || user.emailVerified === false) {
@@ -438,6 +469,39 @@ export const createPlatformService = ({
       });
     },
 
+    listRecipePublications: async (user, mode, query = {}) => {
+      const actor = await recipeActor(user, query.expectedUserId, mode === "moderation");
+      if (!["public", "own", "moderation"].includes(mode) || (query.afterId && !isCatalogRecipeId(query.afterId)) ||
+        typeof (query.search ?? "") !== "string" || (query.search?.length ?? 0) > 160) throw new PlatformApiError("INVALID_FOOD_SUBMISSION", "Invalid recipe search.");
+      if (typeof platformRepository.listCatalogRecipes !== "function") throw new StateApiError("STATE_SYNC_UNAVAILABLE", "Recipe catalog is unavailable.");
+      try {
+        const rows = await platformRepository.listCatalogRecipes({ mode, ownerId: actor.id, afterId: query.afterId ?? "", search: (query.search ?? "").trim(), limit: 21 });
+        const selected = rows.slice(0, 20);
+        return { viewerUserId: actor.id, items: selected.map((row) => projectCatalogRecipe(row, mode)).filter(Boolean),
+          nextCursor: rows.length > 20 ? selected.at(-1).id : null };
+      } catch (error) {
+        if (error instanceof PlatformApiError || error instanceof StateApiError) throw error;
+        throw new StateApiError("STATE_SYNC_UNAVAILABLE", "Recipe catalog is unavailable.");
+      }
+    },
+    submitRecipePublication: (user, body) => mutateRecipe(user, null, "submit", body),
+    getOwnRecipePublication: async (user, sourceTemplateId, expectedUserId) => {
+      const actor = await recipeActor(user, expectedUserId);
+      if (typeof sourceTemplateId !== "string" || !sourceTemplateId.trim() || sourceTemplateId.length > 160) throw new PlatformApiError("INVALID_FOOD_SUBMISSION", "Invalid source dish.");
+      try {
+        const saved = await platformRepository.findCatalogProductById(catalogRecipeId(actor.id, sourceTemplateId));
+        return { viewerUserId: actor.id, item: saved ? projectCatalogRecipe(saved, "own") : null };
+      } catch (error) {
+        if (error instanceof PlatformApiError || error instanceof StateApiError) throw error;
+        throw new StateApiError("STATE_SYNC_UNAVAILABLE", "Recipe catalog is unavailable.");
+      }
+    },
+    withdrawRecipePublication: (user, id, body) => mutateRecipe(user, id, "withdraw", body),
+    reviewRecipePublication: async (user, id, body) => {
+      if (!["approve", "reject"].includes(body?.decision)) throw new PlatformApiError("INVALID_FOOD_SUBMISSION", "Invalid review decision.");
+      return mutateRecipe(user, id, body.decision, body);
+    },
+
     listOwnCatalogProducts: async (currentUser, query = {}) =>
       platformRepository.listCatalogProducts({
         viewerUserId: currentUser.id,
@@ -533,6 +597,8 @@ export const createPlatformService = ({
       if (!existingProduct) {
         throw new PlatformApiError("FOOD_NOT_FOUND", "Product submission was not found.");
       }
+
+      if (isCatalogRecipeRecord(existingProduct)) throw new PlatformApiError("INVALID_FOOD_SUBMISSION", "Use recipe review.");
 
       const decision = payload?.decision === "reject" ? "reject" : "approve";
       const now = new Date().toISOString();

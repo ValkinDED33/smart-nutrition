@@ -49,7 +49,7 @@ export const buildQuickMealEntryDrafts = (
     quantity: number;
     mealType: MealType;
     origin: MealEntry["origin"];
-  }) => MealEntry
+  }, rowId: string) => MealEntry
 ): MealEntry[] =>
   rows
     .map((row) => {
@@ -64,7 +64,7 @@ export const buildQuickMealEntryDrafts = (
         quantity,
         mealType,
         origin: "manual",
-      });
+      }, row.id);
     })
     .filter((entry): entry is MealEntry => entry !== null);
 

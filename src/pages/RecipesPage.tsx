@@ -17,6 +17,8 @@ import type { MealType } from "@domain/meal/types";
 import type { AppLanguage } from "../shared/types/i18n";
 import { EcosystemPulse } from "@features/assistant/EcosystemPulse";
 import { getAssistantDisplayName } from "@features/assistant/assistantDisplayName";
+import { getCatalogRecipeCopy } from "@features/meal/catalogRecipeCopy";
+const CatalogRecipesPanel = lazy(() => import("@features/meal/CatalogRecipesPanel").then((module) => ({ default: module.CatalogRecipesPanel })));
 
 const FridgeRecipePlanner = lazy(() =>
   import("../features/fridge/FridgeRecipePlanner").then((module) => ({
@@ -36,7 +38,7 @@ const SmartRecommendations = lazy(() =>
 );
 
 const mealTypes: MealType[] = ["breakfast", "lunch", "dinner", "snack"];
-type RecipesSection = "library" | "saved" | "recipes" | "fridge" | "recommendations";
+type RecipesSection = "library" | "saved" | "recipes" | "fridge" | "recommendations" | "shared";
 
 const sectionCopy = {
   uk: {
@@ -180,7 +182,7 @@ const RecipesPage = () => {
     next.set("mealType", value);
     return next;
   });
-  const activeSection = ["saved", "recipes", "fridge", "recommendations"].includes(searchParams.get("section") ?? "") ? searchParams.get("section") as RecipesSection : "library";
+  const activeSection = ["saved", "recipes", "fridge", "recommendations", "shared"].includes(searchParams.get("section") ?? "") ? searchParams.get("section") as RecipesSection : "library";
   const setActiveSection = (section: RecipesSection) => setSearchParams((current) => {
     const next = new URLSearchParams(current); next.set("section", section); return next;
   });
@@ -293,6 +295,7 @@ const RecipesPage = () => {
           { id: "saved", label: getRecipesSectionLabel(sections, "saved") },
           { id: "recipes", label: getRecipesSectionLabel(sections, "recipes") },
           { id: "fridge", label: getRecipesSectionLabel(sections, "fridge") },
+          { id: "shared", label: getCatalogRecipeCopy(appLanguage).shared },
           {
             id: "recommendations",
             label: getRecipesSectionLabel(sections, "recommendations"),
@@ -331,6 +334,7 @@ const RecipesPage = () => {
           ) : null}
 
           {activeSection === "recipes" ? <RecipeSection mealType={mealType} /> : null}
+          {activeSection === "shared" ? <CatalogRecipesPanel /> : null}
 
           {activeSection === "fridge" ? <FridgeRecipePlanner mealType={mealType} /> : null}
 

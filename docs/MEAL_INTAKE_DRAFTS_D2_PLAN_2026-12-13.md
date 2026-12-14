@@ -156,6 +156,43 @@ barcode results. It does not claim that every unsent input is automatically save
 - No D2 commit, push or deployment was performed. Earlier D1 work and the isolated
   CI repair commit remain separate; this is not a new green GitHub Actions run.
 
+## Production Acceptance Evidence: 2026-12-14
+
+- The owner pushed `7da10a8392ad889aacd27a0c6c891848983a9ecc`. GitHub Actions
+  quality run #5 succeeded:
+  https://github.com/ValkinDED33/smart-nutrition/actions/runs/49232122775.
+  Vercel reports the matching production deployment READY. No agent commit,
+  push or deployment was performed during this acceptance pass.
+- Read-only live checks passed 23/23 against the public frontend/backend chain.
+  The live audit now expects the actual Markdown H1 and canonical Markdown link
+  in llms.txt, while retaining the public-only/backend-truth checks. No discovery
+  content, application behavior, security policy or quality gate was relaxed.
+- With the owner's explicit permission, one production QA intake was created
+  through the real USER-account browser session at 390x900px. Six checks passed:
+  real login; draft save without food/intake-time changes; exact 137g restoration
+  after F5/session restore; one canonical intake with atomic draft consumption;
+  food retained after F5; and removal of only the created food/draft/recent product.
+- The initial zero-nutrient QA fixture was correctly rejected by intake validation
+  and its draft was removed before correcting the fixture. It created no food.
+  The corrected fixture created exactly one temporary food entry. Both browser
+  runs cleaned up; no pre-existing food, drafts, templates or library data changed.
+- A separate read-only receipt check confirmed one successful QA apply and zero
+  remaining QA food, drafts or recent products. Server-awarded XP and bounded
+  idempotency receipts were deliberately retained, as approved. No other user
+  mutations were attempted; the successful browser run had zero runtime errors.
+- Credentials, cookies, browser state and screenshots were not written to tracked
+  files. The temporary probe was removed. Production testing used the deployed
+  API, never a native-storage test runner or direct database writes.
+- Full local npm run quality passed again with exit 0: lint 0/0, 3268 tests in
+  297 files, build, contracts 182/182, SEO 19/19, zero vulnerabilities, and bundle,
+  dependency, cycle, dead-code and architecture audits. Initial payload stayed
+  1131.79 KiB; the two existing Zod annotation warnings remain unchanged.
+- This accepts the bounded single-product D2 production journey, not the entire
+  product or every placement on a physical device. Separate native Mongo/Postgres
+  QA databases, phone/PWA/WebView, real camera and live Telegram acceptance remain
+  open. Service workers were blocked in the isolated browser, so PWA cache/update
+  behavior is not certified by this run. The explicit deferrals below still apply.
+
 ## Explicitly Deferred
 
 - Automatic saving on every keystroke or recovery of never-confirmed inputs.

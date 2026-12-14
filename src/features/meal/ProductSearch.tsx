@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
-import { useSelector } from "react-redux";
+import { shallowEqual, useSelector } from "react-redux";
 import { useQuery } from "@tanstack/react-query";
 import { motion } from "framer-motion";
 import {
@@ -40,6 +40,7 @@ import {
 } from "./productLookupUiModel";
 import type { AppLanguage } from "@shared/types/i18n";
 import { getAssistantDisplayName } from "@features/assistant/assistantDisplayName";
+import { captureRemoteStateOwner } from "@shared/lib/remoteStateCache";
 
 const CatalogContributionCard = lazy(() =>
   import("@features/platform/CatalogContributionCard").then((module) => ({
@@ -160,22 +161,21 @@ const formatSuggestionLabel = (product: Product) => {
 };
 
 export const ProductSearch = ({ mealType, initialQuery = "" }: Props) => {
+  const [owner] = useState(captureRemoteStateOwner);
   const [query, setQuery] = useState(initialQuery);
   const [debouncedQuery, setDebouncedQuery] = useState(initialQuery);
   const previousInitialQueryRef = useRef(initialQuery);
-  const {
-    categoryFilter,
-    clearRecentQueries,
-    recentQueries,
-    rememberQuery,
-    setCategoryFilter,
-  } = useMealSearchStore();
+  const searchHistory = useMealSearchStore();
+  const historyCurrent = searchHistory.owner?.isCurrent() && owner.isCurrent();
+  const categoryFilter = historyCurrent ? searchHistory.categoryFilter : "all";
+  const recentQueries = historyCurrent ? searchHistory.recentQueries : [];
+  const { rememberQuery } = searchHistory;
   const preferences = useSelector((state: RootState) => ({
     dietStyle: state.profile.dietStyle,
     allergies: state.profile.allergies,
     excludedIngredients: state.profile.excludedIngredients,
     adaptiveMode: state.profile.adaptiveMode,
-  }));
+  }), shallowEqual);
   const savedProducts = useSelector(selectSavedProducts);
   const recentProducts = useSelector(selectRecentProducts);
   const personalBarcodeProducts = useSelector(selectPersonalBarcodeProducts);
@@ -211,9 +211,9 @@ export const ProductSearch = ({ mealType, initialQuery = "" }: Props) => {
 
   const shouldLookupProducts = shouldRunOnlineProductLookup(debouncedQuery);
   const productQuery = useQuery({
-    queryKey: ["product-search", debouncedQuery],
-    queryFn: () => searchProducts(debouncedQuery),
-    enabled: shouldLookupProducts,
+    queryKey: ["product-search", owner.ownerUserId, owner.epoch, debouncedQuery],
+    queryFn: () => searchProducts(debouncedQuery, owner),
+    enabled: shouldLookupProducts && Boolean(owner.ownerUserId) && owner.isCurrent(),
     retry: 1,
     refetchOnWindowFocus: false,
     staleTime: 60_000,
@@ -334,9 +334,9 @@ export const ProductSearch = ({ mealType, initialQuery = "" }: Props) => {
 
   useEffect(() => {
     if (debouncedQuery && (productQuery.data?.length ?? 0) > 0) {
-      rememberQuery(debouncedQuery);
+      rememberQuery(debouncedQuery, owner);
     }
-  }, [debouncedQuery, productQuery.data?.length, rememberQuery]);
+  }, [debouncedQuery, owner, productQuery.data?.length, rememberQuery]);
 
   const handleQueryChange = (value: string) => {
     setQuery(value);
@@ -359,6 +359,8 @@ export const ProductSearch = ({ mealType, initialQuery = "" }: Props) => {
           `${normalizedQuery} nutrition facts calories protein`
         )}`
       : "#";
+
+  if (!owner.isCurrent()) return null;
 
   return (
     <Paper
@@ -425,7 +427,7 @@ export const ProductSearch = ({ mealType, initialQuery = "" }: Props) => {
               alignItems="center"
             >
               <Typography sx={{ fontWeight: 700 }}>{copy.recentTitle}</Typography>
-              <Button size="small" onClick={clearRecentQueries}>
+              <Button size="small" onClick={() => searchHistory.clearRecentQueries(owner)}>
                 {copy.clearRecent}
               </Button>
             </Stack>
@@ -508,7 +510,7 @@ export const ProductSearch = ({ mealType, initialQuery = "" }: Props) => {
                 clickable
                 color={activeCategoryFilter === "all" ? "primary" : "default"}
                 variant={activeCategoryFilter === "all" ? "filled" : "outlined"}
-                onClick={() => setCategoryFilter("all")}
+                onClick={() => searchHistory.setCategoryFilter("all", owner)}
               />
               {availableCategories.map(([categoryKey, label]) => (
                 <Chip
@@ -517,7 +519,7 @@ export const ProductSearch = ({ mealType, initialQuery = "" }: Props) => {
                   clickable
                   color={activeCategoryFilter === categoryKey ? "primary" : "default"}
                   variant={activeCategoryFilter === categoryKey ? "filled" : "outlined"}
-                  onClick={() => setCategoryFilter(categoryKey)}
+                  onClick={() => searchHistory.setCategoryFilter(categoryKey, owner)}
                 />
               ))}
             </Stack>

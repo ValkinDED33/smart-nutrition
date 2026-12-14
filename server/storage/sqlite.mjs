@@ -2,6 +2,8 @@ import { isAssistantCompanionKind } from "../../contracts/assistantCompanionKind
 import { DatabaseSync } from "node:sqlite";
 import { normalizeOnboardingDraft } from "../../contracts/onboardingDraft.mjs";
 import { normalizeMealDraftState } from "../../contracts/mealEntryDraft.mjs";
+import { isCatalogRecipeRecord } from "../../contracts/catalogRecipe.mjs";
+import { transitionCatalogRecipe } from "../lib/catalogRecipes.mjs";
 import { applyMealEntryCommand, preserveMealDraftState, stampMealEntryFingerprints } from "../lib/mealEntryDrafts.mjs";
 import { createSqliteSupportRepository } from "./supportSqlite.mjs";
 import { createSqliteCommunityRepository } from "./communitySqlite.mjs";
@@ -2625,6 +2627,7 @@ export const createSqliteStorage = async ({
     return rows
       .map(mapCatalogProductRow)
       .filter(Boolean)
+      .filter((product) => !isCatalogRecipeRecord(product))
       .filter((product) => {
         if (ownerUserId && product.ownerUserId !== ownerUserId) {
           return false;
@@ -3419,6 +3422,36 @@ export const createSqliteStorage = async ({
       ),
 
     listCatalogProducts: (options = {}) => listCatalogProductsInternal(options),
+
+    listCatalogRecipes: ({ mode, ownerId, afterId = "", search = "", limit = 21 }) => {
+      const where = ["id LIKE 'shared-recipe-%'", "id > ?"];
+      const values = [afterId];
+      if (mode === "own") { where.push("owner_user_id = ?"); values.push(ownerId); }
+      if (mode === "public") where.push("status = 'approved'");
+      if (mode === "moderation") where.push("json_extract(facts_json, '$.catalogRecipe.status') = 'pending'");
+      for (const token of search.toLowerCase().split(/\s+/).filter(Boolean)) {
+        where.push("instr(json_extract(facts_json, '$.catalogRecipe.searchTitle'), ?) > 0"); values.push(token);
+      }
+      return database.prepare(`SELECT * FROM catalog_products WHERE ${where.join(" AND ")} ORDER BY id LIMIT ?`)
+        .all(...values, limit).map(mapCatalogProductRow);
+    },
+
+    mutateCatalogRecipe: (actorId, publicationId, command) => {
+      database.exec("BEGIN IMMEDIATE");
+      try {
+        const current = mapCatalogProductRow(database.prepare("SELECT * FROM catalog_products WHERE id = ?").get(publicationId));
+        const actor = getResolvedUser(actorId);
+        const template = command.operation === "submit"
+          ? buildMealStateFromRows(database, actorId).templates.find((item) => item.id === command.sourceTemplateId) : null;
+        const result = transitionCatalogRecipe(current, publicationId, command, actor, template, new Date().toISOString());
+        if (!result.replay) {
+          if (current) storage.updateCatalogProduct(result.record); else storage.insertCatalogProduct(result.record);
+          createCatalogProductVersion(result.versionEntry);
+          storage.createAuditLog(result.audit);
+        }
+        database.exec("COMMIT"); return result.record;
+      } catch (error) { database.exec("ROLLBACK"); throw error; }
+    },
 
     findCatalogDuplicateCandidates: (options = {}) =>
       findCatalogDuplicateCandidatesInternal(options),

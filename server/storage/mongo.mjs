@@ -1,6 +1,8 @@
 import { MongoClient } from "mongodb";
 import { normalizeOnboardingDraft } from "../../contracts/onboardingDraft.mjs";
 import { normalizeMealDraftState } from "../../contracts/mealEntryDraft.mjs";
+import { isCatalogRecipeRecord } from "../../contracts/catalogRecipe.mjs";
+import { transitionCatalogRecipe } from "../lib/catalogRecipes.mjs";
 import { applyMealEntryCommand, preserveMealDraftState, stampMealEntryFingerprints } from "../lib/mealEntryDrafts.mjs";
 import { createMongoCommunityRepository } from "./communityMongo.mjs";
 import { createMongoSupportRepository } from "./supportMongo.mjs";
@@ -1066,18 +1068,20 @@ export const createMongoStorage = async (config) => {
     const normalizedStatuses = Array.isArray(statuses)
       ? statuses.filter(isProductModerationStatus)
       : [];
-    const docs = await collections.catalogProducts
-      .find({})
-      .sort({ updatedAt: -1, createdAt: -1 })
-      .limit(500)
-      .toArray();
+    const query = { id: { $not: /^shared-recipe-/ } };
+    if (ownerUserId) query.ownerUserId = ownerUserId;
+    if (!includeUnapproved) query.$or = [{ status: "approved" }, { ownerUserId: viewerUserId }];
+    const cursor = collections.catalogProducts.find(query).sort({ updatedAt: -1, createdAt: -1 });
+    const products = [];
+    const resultLimit = Math.max(Math.floor(Number(limit) || 0), 1);
 
-    return docs
-      .map(mapCatalogProductDoc)
-      .filter(Boolean)
-      .filter((product) => {
+    // Limit matching results, not the first documents; retain exact Unicode/literal search semantics.
+    try {
+      for await (const doc of cursor) {
+        const product = mapCatalogProductDoc(doc);
+        if (!product || isCatalogRecipeRecord(product)) continue;
         if (ownerUserId && product.ownerUserId !== ownerUserId) {
-          return false;
+          continue;
         }
 
         if (
@@ -1085,16 +1089,21 @@ export const createMongoStorage = async (config) => {
           product.status !== "approved" &&
           product.ownerUserId !== viewerUserId
         ) {
-          return false;
+          continue;
         }
 
         if (normalizedStatuses.length > 0 && !normalizedStatuses.includes(product.status)) {
-          return false;
+          continue;
         }
 
-        return matchesCatalogSearch(product, search);
-      })
-      .slice(0, Math.max(Number(limit) || 0, 1));
+        if (!matchesCatalogSearch(product, search)) continue;
+        products.push(product);
+        if (products.length >= resultLimit) break;
+      }
+    } finally {
+      await cursor.close();
+    }
+    return products;
   };
 
   const findCatalogDuplicateCandidatesInternal = async ({
@@ -1694,6 +1703,43 @@ export const createMongoStorage = async (config) => {
       mapCatalogProductDoc(await collections.catalogProducts.findOne({ id: productId })),
 
     listCatalogProducts: (options = {}) => listCatalogProductsInternal(options),
+
+    listCatalogRecipes: async ({ mode, ownerId, afterId = "", search = "", limit = 21 }) => {
+      const query = { id: { $regex: "^shared-recipe-", $gt: afterId } };
+      if (mode === "own") query.ownerUserId = ownerId;
+      if (mode === "public") query.status = "approved";
+      if (mode === "moderation") query["facts.catalogRecipe.status"] = "pending";
+      const tokens = search.toLowerCase().split(/\s+/).filter(Boolean);
+      if (tokens.length) query.$and = tokens.map((token) => ({ "facts.catalogRecipe.searchTitle": { $regex: token.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") } }));
+      return (await collections.catalogProducts.find(query).sort({ id: 1 }).limit(limit).toArray()).map(mapCatalogProductDoc);
+    },
+
+    mutateCatalogRecipe: async (actorId, publicationId, command) => {
+      const session = client.startSession();
+      let saved;
+      try {
+        await session.withTransaction(async () => {
+          const current = mapCatalogProductDoc(await collections.catalogProducts.findOne({ id: publicationId }, { session }));
+          const actor = await getResolvedUser(actorId, session);
+          const source = command.operation === "submit" ? await collections.meals.findOne({ userId: actorId }, { session }) : null;
+          const template = normalizeMealState(source?.state, actorId).templates.find((item) => item.id === command.sourceTemplateId);
+          const result = transitionCatalogRecipe(current, publicationId, command, actor, template, new Date().toISOString());
+          if (!result.replay) {
+            if (current) {
+              const update = await collections.catalogProducts.updateOne({ id: publicationId, version: current.version }, { $set: stripUndefined(result.record) }, { session });
+              if (update.matchedCount !== 1) throw new StateApiError("STATE_CONFLICT", "Recipe changed.");
+            } else await collections.catalogProducts.insertOne(stripUndefined(result.record), { session });
+            await collections.catalogProductVersions.insertOne(stripUndefined(result.versionEntry), { session });
+            await collections.auditLogs.insertOne(stripUndefined(result.audit), { session });
+          }
+          saved = result.record;
+        });
+        return saved;
+      } catch (error) {
+        if (error?.code === 11000) throw new StateApiError("STATE_CONFLICT", "Recipe changed.");
+        throw error;
+      } finally { await session.endSession(); }
+    },
 
     findCatalogDuplicateCandidates: (options = {}) =>
       findCatalogDuplicateCandidatesInternal(options),

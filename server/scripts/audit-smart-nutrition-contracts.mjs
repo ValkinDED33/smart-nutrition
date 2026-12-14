@@ -702,6 +702,23 @@ addCheck(
 
 const productIntakeDraftHookSource = readSource("src/features/meal/hooks/useProductIntakeDraft.ts");
 addCheck(
+  "shared recipe publications use catalog transactions and separate approved snapshots",
+  ["sqlite", "mongo", "postgres"].every((adapter) => readSource(`server/storage/${adapter}.mjs`).includes("mutateCatalogRecipe:")) &&
+    readSource("server/lib/catalogRecipes.mjs").includes("next.approved?.content ?? next.content") &&
+    readSource("server/lib/catalogRecipes.mjs").includes("commandHash !== commandHash") &&
+    readSource("server/lib/catalogRecipes.mjs").includes('"OWNER", "ADMIN", "MODERATOR"') &&
+    readSource("contracts/catalogRecipe.mjs").includes("normalizeMealDraftProduct"),
+  "Recipe review must preserve an approved snapshot, reject mismatched retries, require real moderator roles, and reuse bounded food normalization."
+);
+addCheck(
+  "recipe sharing and personal copies require server receipts, not community reducers",
+  !readSource("src/features/meal/MealDayOverview.tsx").includes("publishCommunityPost") &&
+    readSource("src/features/meal/RecipePublicationDialog.tsx").includes("catalogRecipesApi.mutate") &&
+    readSource("src/features/meal/CatalogRecipesPanel.tsx").includes("saveMealTemplateToCloud") &&
+    readSource("src/shared/api/platform.ts").includes("data.acknowledgedRequestId !== command.requestId"),
+  "Publications must be explicit, verified catalog commands; saving someone else's recipe must use canonical personal templates, never fake diary or community success."
+);
+addCheck(
   "selected-product drafts remain contextual, owner-bound and cloud-confirmed",
   readSource("src/features/meal/ProductCard.tsx").includes("useProductIntakeDraft") &&
     readSource("src/features/meal/MealEntryDraftList.tsx").includes("intakeDrafts") &&

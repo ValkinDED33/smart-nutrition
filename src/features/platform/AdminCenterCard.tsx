@@ -62,6 +62,7 @@ import { LazyModuleBoundary, LoadingSkeleton } from "@shared/ui";
 import { getSupportCopy } from "@features/support/supportCopy";
 
 const AdminSupportPanel = lazy(() => import("@features/support/AdminSupportPanel").then((module) => ({ default: module.AdminSupportPanel })));
+const CatalogRecipesPanel = lazy(() => import("@features/meal/CatalogRecipesPanel").then((module) => ({ default: module.CatalogRecipesPanel })));
 const AssistantOperationsPanel = lazy(() => import("./AssistantOperationsPanel").then((module) => ({ default: module.AssistantOperationsPanel })));
 const CloudSyncStatusCard = lazy(() => import("@features/profile/CloudSyncStatusCard").then((module) => ({ default: module.CloudSyncStatusCard })));
 const AccountDataCard = lazy(() => import("@features/profile/AccountDataCard").then((module) => ({ default: module.AccountDataCard })));
@@ -922,6 +923,7 @@ const AdminCenterContent = () => {
 
         {activeTab === "queue" && access?.permissions.reviewCatalog && (
           <Stack spacing={1.2}>
+            <Suspense fallback={<LoadingSkeleton bodyRows={2} />}><CatalogRecipesPanel moderation /></Suspense>
             {queue.length === 0 ? (
               <Alert severity="info">{copy.pendingEmpty}</Alert>
             ) : (

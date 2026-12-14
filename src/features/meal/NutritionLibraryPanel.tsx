@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 import { shallowEqual, useDispatch, useSelector } from "react-redux";
 import { useQuery } from "@tanstack/react-query";
 import {
@@ -14,7 +14,7 @@ import {
   TextField,
   Typography,
 } from "@mui/material";
-import { BookOpen, Plus, Search, Star, Utensils } from "lucide-react";
+import { BookOpen, Plus, Search, Share2, Star, Utensils } from "lucide-react";
 import {
   getProductDisplayName,
   getProductSourceLabel,
@@ -35,6 +35,7 @@ import { SectionTabs } from "../../shared/ui/SectionTabs";
 import type { AppLanguage } from "../../shared/types/i18n";
 import { selectMealTemplates, selectSavedProducts } from "./selectors";
 import { searchProducts } from "../../shared/api/products";
+import { captureRemoteStateOwner } from "@shared/lib/remoteStateCache";
 import {
   normalizeProductLookupQuery,
   shouldRunOnlineProductLookup,
@@ -47,6 +48,8 @@ import {
 import { createMealEntryDraft, createTemplateEntries } from "./mealSaveModel";
 import { useMealActionFeedback } from "./useMealActionFeedback";
 import { getNutrientLabel } from "@domain/meal/nutrients";
+import { getCatalogRecipeCopy } from "./catalogRecipeCopy";
+const RecipePublicationDialog = lazy(() => import("./RecipePublicationDialog").then((module) => ({ default: module.RecipePublicationDialog })));
 
 type LibraryMode = "library" | "saved";
 type InnerTab = "products" | "dishes" | "articles";
@@ -286,6 +289,7 @@ const NutritionLibraryPanel = ({
   const dispatch = useDispatch<AppDispatch>();
   const { appLanguage, t } = useLanguage();
   const labels = getNutritionLibraryCopy(appLanguage);
+  const [publication, setPublication] = useState<MealTemplate | null>(null);
   const [activeTab, setActiveTab] = useState<InnerTab>("products");
   const [query, setQuery] = useState("");
   const [debouncedQuery, setDebouncedQuery] = useState("");
@@ -309,10 +313,11 @@ const NutritionLibraryPanel = ({
   const debouncedLookupQuery = normalizeProductLookupQuery(debouncedQuery);
   const shouldLookupOnlineProducts =
     mode === "library" && shouldRunOnlineProductLookup(debouncedLookupQuery);
+  const [lookupOwner] = useState(captureRemoteStateOwner);
   const onlineProductsQuery = useQuery({
-    queryKey: ["nutrition-library-products", debouncedLookupQuery],
-    queryFn: () => searchProducts(debouncedLookupQuery),
-    enabled: shouldLookupOnlineProducts,
+    queryKey: ["nutrition-library-products", lookupOwner.ownerUserId, lookupOwner.epoch, debouncedLookupQuery],
+    queryFn: () => searchProducts(debouncedLookupQuery, lookupOwner),
+    enabled: shouldLookupOnlineProducts && Boolean(lookupOwner.ownerUserId) && lookupOwner.isCurrent(),
     retry: 1,
     refetchOnWindowFocus: false,
     staleTime: 60_000,
@@ -533,6 +538,8 @@ const NutritionLibraryPanel = ({
       icon: <BookOpen size={18} />,
     },
   ];
+
+  if (!lookupOwner.isCurrent()) return null;
 
   return (
     <SectionCard
@@ -956,6 +963,7 @@ const NutritionLibraryPanel = ({
                         >
                           {labels.apply}
                         </Button>
+                        <Button startIcon={<Share2 size={17} />} onClick={() => setPublication(template)} sx={{ minHeight: 44 }}>{getCatalogRecipeCopy(appLanguage).share}</Button>
                       </Stack>
                     </Box>
                   ))}
@@ -1082,6 +1090,7 @@ const NutritionLibraryPanel = ({
           </Stack>
         ) : null}
       </Stack>
+      {publication && <Suspense fallback={<CircularProgress size={24} />}><RecipePublicationDialog template={publication} onClose={() => setPublication(null)} /></Suspense>}
     </SectionCard>
   );
 };

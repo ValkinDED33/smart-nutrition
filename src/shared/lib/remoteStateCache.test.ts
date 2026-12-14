@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { StorageLike } from "./remoteStateCache";
-import { createRemoteStateCache, setCachedRemoteStateOwner } from "./remoteStateCache";
+import { captureRemoteStateOwner, createRemoteStateCache, setCachedRemoteStateOwner } from "./remoteStateCache";
 
 const SNAPSHOT_UPDATED_AT = "2026-04-03T10:00:00.000Z";
 const PROFILE_UPDATED_AT = "2026-04-03T09:58:00.000Z";
@@ -151,5 +151,15 @@ describe("remoteStateCache", () => {
     setCachedRemoteStateOwner("new-user");
 
     expect(cache.readMeta({ allowStale: true })).toBeNull();
+  });
+
+  it("keeps query scope stable inside a session and changes it on same-user relogin", () => {
+    setCachedRemoteStateOwner(DEVICE_A_ID); const first = captureRemoteStateOwner();
+    setCachedRemoteStateOwner(DEVICE_A_ID); const current = captureRemoteStateOwner();
+    expect(current.epoch).toBe(first.epoch); expect(first.isCurrent()).toBe(true);
+    setCachedRemoteStateOwner(null); setCachedRemoteStateOwner(DEVICE_A_ID);
+    const restored = captureRemoteStateOwner();
+    expect(restored.ownerUserId).toBe(first.ownerUserId); expect(restored.epoch).toBeGreaterThan(first.epoch);
+    expect(first.isCurrent()).toBe(false); expect(restored.isCurrent()).toBe(true);
   });
 });

@@ -13,8 +13,10 @@ import type {
 } from "../types/platform";
 import type { AssignableUserRole } from "@domain/user/roles";
 import { getRemoteAuthBaseUrl } from "./auth";
-import { RemoteRequestError, requestRemote } from "./authRemote";
+import { createRemoteProfileSaveScope, RemoteRequestError, requestRemote, type RemoteProfileSaveScope } from "./authRemote";
 import { AuthApiError } from "./authProvider";
+import type { captureRemoteStateOwner } from "../lib/remoteStateCache";
+import { isCatalogRecipeId, normalizeCatalogRecipeItem, type CatalogRecipeItem, type CatalogRecipePage, type CatalogRecipeCommand, type CatalogRecipeReceipt } from "../../../contracts/catalogRecipe.mjs";
 
 export class PlatformApiError extends Error {
   code: string;
@@ -235,9 +237,9 @@ export const submitContentReport = (payload: ContentReportPayload) =>
     body: JSON.stringify(payload),
   });
 
-const requestReport = async <T>(path: string, options: RequestInit): Promise<T> => {
+const requestReport = async <T>(path: string, options: RequestInit, scope?: RemoteProfileSaveScope): Promise<T> => {
   try {
-    return (await requestRemote<T>(path, { ...options, cache: "no-store" }, { requireAuth: true, timeoutMs: 20_000 })).data;
+    return (await requestRemote<T>(path, { ...options, cache: "no-store" }, { requireAuth: true, timeoutMs: 20_000, scope, allowRefresh: !scope || !options.body })).data;
   } catch (error) {
     if (options.signal?.aborted) throw new DOMException("Aborted", "AbortError");
     if (error instanceof RemoteRequestError || error instanceof AuthApiError) {
@@ -266,4 +268,51 @@ export const reviewCommunityReport = async (id: string, payload: { expectedUserI
     throw new PlatformApiError("REMOTE_API_UNAVAILABLE", PLATFORM_ERROR_MESSAGES.REMOTE_API_UNAVAILABLE, 503);
   }
   return report;
+};
+
+type RecipeOwner = ReturnType<typeof captureRemoteStateOwner>;
+type RecipeMode = "public" | "own" | "moderation";
+const invalidRecipeReceipt = () => new PlatformApiError("REMOTE_API_UNAVAILABLE", PLATFORM_ERROR_MESSAGES.REMOTE_API_UNAVAILABLE, 503);
+const recipeScope = (owner: RecipeOwner, signal?: AbortSignal) => {
+  if (!owner.ownerUserId || !owner.isCurrent()) throw invalidRecipeReceipt();
+  return createRemoteProfileSaveScope(owner.ownerUserId, signal, owner.isCurrent);
+};
+const recipePath = (path: string, owner: RecipeOwner, query: Record<string, string> = {}) =>
+  `${path}?${new URLSearchParams({ ...query, expectedUserId: owner.ownerUserId ?? "" })}`;
+
+export const catalogRecipesApi = {
+  list: async (mode: RecipeMode, owner: RecipeOwner, search = "", after = "", signal?: AbortSignal): Promise<CatalogRecipePage> => {
+    const path = mode === "moderation" ? "/admin/foods/recipes" : mode === "own" ? "/foods/recipes/submissions" : "/foods/recipes";
+    const data = await requestReport<CatalogRecipePage>(recipePath(path, owner, { q: search, after }), { signal }, recipeScope(owner, signal));
+    if (!data || data.viewerUserId !== owner.ownerUserId || !Array.isArray(data.items) || data.items.length > 20 ||
+      (data.nextCursor !== null && !isCatalogRecipeId(data.nextCursor))) throw invalidRecipeReceipt();
+    const items: CatalogRecipeItem[] = [];
+    for (const raw of data.items) {
+      const item = normalizeCatalogRecipeItem(raw, mode);
+      if (!item || (mode === "own" && item.ownerUserId !== owner.ownerUserId) || items.some((other) => other.id === item.id)) throw invalidRecipeReceipt();
+      items.push(item);
+    }
+    return { ...data, items };
+  },
+  own: async (sourceTemplateId: string, owner: RecipeOwner, signal?: AbortSignal): Promise<CatalogRecipeItem | null> => {
+    const data = await requestReport<{ viewerUserId: string; item: unknown }>(recipePath(`/foods/recipes/submissions/${encodeURIComponent(sourceTemplateId)}`, owner), { signal }, recipeScope(owner, signal));
+    if (!data || data.viewerUserId !== owner.ownerUserId) throw invalidRecipeReceipt();
+    if (data.item === null) return null;
+    const item = normalizeCatalogRecipeItem(data.item, "own");
+    if (!item || item.ownerUserId !== owner.ownerUserId || item.sourceTemplateId !== sourceTemplateId) throw invalidRecipeReceipt();
+    return item;
+  },
+  mutate: async (owner: RecipeOwner, command: CatalogRecipeCommand, id?: string): Promise<CatalogRecipeReceipt> => {
+    const submit = command.operation === "submit", withdraw = command.operation === "withdraw";
+    if (!submit && !isCatalogRecipeId(id)) throw invalidRecipeReceipt();
+    const path = submit ? "/foods/recipes/submissions" : withdraw ? `/foods/recipes/submissions/${id}` : `/admin/foods/recipes/${id}`;
+    const data = await requestReport<CatalogRecipeReceipt>(recipePath(path, owner), { method: submit ? "POST" : withdraw ? "DELETE" : "PATCH",
+      body: JSON.stringify({ ...command, expectedUserId: owner.ownerUserId, ...(!submit && !withdraw ? { decision: command.operation } : {}) }),
+    }, recipeScope(owner));
+    const item = normalizeCatalogRecipeItem(data?.item, "own");
+    if (!item || data.viewerUserId !== owner.ownerUserId || data.acknowledgedRequestId !== command.requestId ||
+      item.version <= (command.expectedVersion ?? 0) || (withdraw && item.ownerUserId !== owner.ownerUserId) ||
+      (submit ? item.sourceTemplateId !== command.sourceTemplateId || item.ownerUserId !== owner.ownerUserId : item.id !== id)) throw invalidRecipeReceipt();
+    return { ...data, item };
+  },
 };

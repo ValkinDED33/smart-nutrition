@@ -1,6 +1,8 @@
 import crypto from "node:crypto";
 import { normalizeOnboardingDraft } from "../../contracts/onboardingDraft.mjs";
 import { normalizeMealDraftState } from "../../contracts/mealEntryDraft.mjs";
+import { isCatalogRecipeRecord } from "../../contracts/catalogRecipe.mjs";
+import { transitionCatalogRecipe } from "../lib/catalogRecipes.mjs";
 import { applyMealEntryCommand, preserveMealDraftState, stampMealEntryFingerprints } from "../lib/mealEntryDrafts.mjs";
 import { createPostgresSupportRepository } from "./supportPostgres.mjs";
 import { SUPPORT_SQL_V1, SUPPORT_POSTGRES_DELETE_TRIGGER } from "./supportSql.mjs";
@@ -1175,6 +1177,7 @@ export const createPostgresStorage = async ({
     return rows
       .map(mapCatalogProductRow)
       .filter(Boolean)
+      .filter((product) => !isCatalogRecipeRecord(product))
       .filter((product) => {
         if (ownerUserId && product.ownerUserId !== ownerUserId) {
           return false;
@@ -1910,6 +1913,55 @@ export const createPostgresStorage = async ({
       ),
 
     listCatalogProducts: (options = {}) => listCatalogProductsInternal(options),
+
+    listCatalogRecipes: async ({ mode, ownerId, afterId = "", search = "", limit = 21 }) => {
+      const where = ["id LIKE 'shared-recipe-%'", "id > $1"];
+      const values = [afterId];
+      if (mode === "own") { values.push(ownerId); where.push(`owner_user_id = $${values.length}`); }
+      if (mode === "public") where.push("status = 'approved'");
+      if (mode === "moderation") where.push("facts_json->'catalogRecipe'->>'status' = 'pending'");
+      for (const token of search.toLowerCase().split(/\s+/).filter(Boolean)) {
+        values.push(token); where.push(`strpos(facts_json->'catalogRecipe'->>'searchTitle', $${values.length}) > 0`);
+      }
+      values.push(limit);
+      return (await queryMany(`SELECT * FROM catalog_products WHERE ${where.join(" AND ")} ORDER BY id LIMIT $${values.length}`, values)).map(mapCatalogProductRow);
+    },
+
+    mutateCatalogRecipe: async (actorId, publicationId, command) => {
+      const connection = await pool.connect();
+      try {
+        await connection.query("BEGIN");
+        const current = mapCatalogProductRow(await queryOne("SELECT * FROM catalog_products WHERE id = $1 FOR UPDATE", [publicationId], connection));
+        const actor = await getResolvedUser(actorId, connection);
+        const source = command.operation === "submit" ? await queryOne("SELECT meal_json FROM snapshots WHERE user_id = $1", [actorId], connection) : null;
+        const template = normalizeMealState(source?.meal_json, actorId).templates.find((item) => item.id === command.sourceTemplateId);
+        const result = transitionCatalogRecipe(current, publicationId, command, actor, template, new Date().toISOString());
+        if (!result.replay) {
+          const item = result.record;
+          if (current) {
+            const updated = await connection.query(`UPDATE catalog_products SET name=$1, nutrients_json=$2::jsonb, facts_json=$3::jsonb,
+              status=$4, updated_at=$5, approved_at=$6, approved_by_user_id=$7, rejection_reason=$8, version=$9
+              WHERE id=$10 AND version=$11`, [item.name, toJsonParam(item.nutrients), toJsonParam(item.facts), item.status,
+              item.updatedAt, item.approvedAt, item.approvedByUserId, item.rejectionReason, item.version, publicationId, current.version]);
+            if (updated.rowCount !== 1) throw new StateApiError("STATE_CONFLICT", "Recipe changed.");
+          } else {
+            await connection.query(`INSERT INTO catalog_products (id, owner_user_id, name, category, unit, source, nutrients_json,
+              facts_json, status, created_at, updated_at, version) VALUES ($1,$2,$3,'recipe','g','Recipe',$4::jsonb,$5::jsonb,$6,$7,$7,$8)`,
+            [item.id, item.ownerUserId, item.name, toJsonParam(item.nutrients), toJsonParam(item.facts), item.status, item.createdAt, item.version]);
+          }
+          const version = result.versionEntry, audit = result.audit;
+          await connection.query(`INSERT INTO catalog_product_versions (id, product_id, version, editor_user_id, note, snapshot_json, created_at)
+            VALUES ($1,$2,$3,$4,$5,$6::jsonb,$7)`, [version.id, version.productId, version.version, version.editorUserId, version.note, toJsonParam(version.snapshot), version.createdAt]);
+          await connection.query(`INSERT INTO audit_logs (id, actor_user_id, actor_role, action, target_type, target_id, details_json, created_at)
+            VALUES ($1,$2,$3,$4,$5,$6,$7::jsonb,$8)`, [audit.id, audit.actorUserId, audit.actorRole, audit.action, audit.targetType, audit.targetId, toJsonParam(audit.details), audit.createdAt]);
+        }
+        await connection.query("COMMIT"); return result.record;
+      } catch (error) {
+        await connection.query("ROLLBACK");
+        if (error?.code === "23505") throw new StateApiError("STATE_CONFLICT", "Recipe changed.");
+        throw error;
+      } finally { connection.release(); }
+    },
 
     findCatalogDuplicateCandidates: (options = {}) =>
       findCatalogDuplicateCandidatesInternal(options),

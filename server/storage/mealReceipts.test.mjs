@@ -10,6 +10,7 @@ import { createPostgresStorage } from "./postgres.mjs";
 import { createMongoStorage } from "./mongo.mjs";
 import { createInitialProfileState, normalizeCompanionState } from "../lib/domain.mjs";
 import { requireMealEntryCommand, requireMealIntakeCommand } from "../lib/mealEntryDrafts.mjs";
+import { catalogRecipeId, requireCatalogRecipeCommand, transitionCatalogRecipe } from "../lib/catalogRecipes.mjs";
 
 const VERSION = "2026-12-12T12:00:00Z";
 const meal = { items: [{ id: "receipt-food", quantity: 150, mealType: "lunch", eatenAt: VERSION,
@@ -156,6 +157,54 @@ describe("consistent meal receipts (driver contracts, not native database accept
 
 const user = { id: "A", email: "meal-write@example.test", name: "QA", age: 30, weight: 70, height: 175,
   gender: "male", activity: "moderate", goal: "maintain", role: "USER" };
+const pendingRecipe = () => {
+  const template = { id: "receipt-recipe", mealType: "lunch", items: [{ product: meal.items[0].product, quantity: 150 }] };
+  const id = catalogRecipeId(user.id, template.id);
+  const command = requireCatalogRecipeCommand("submit", { expectedVersion: null, requestId: "submit-recipe", sourceTemplateId: template.id,
+    content: { title: "Recipe", description: "", steps: ["Cook."], mealType: template.mealType, items: template.items } });
+  return transitionCatalogRecipe(null, id, command, user, template, VERSION).record;
+};
+const recipeReview = () => requireCatalogRecipeCommand("approve", { requestId: "approve-recipe", expectedVersion: 1 });
+
+describe("recipe catalog transactions (driver contracts, not native database acceptance)", () => {
+  it.each([false, true])("uses one Mongo session and write-time catalog CAS, conflict=%s", async (conflict) => {
+    const { collections, session } = await mongo(); const record = pendingRecipe();
+    collections.get("users").findOne.mockResolvedValue({ ...user, role: "MODERATOR" });
+    collections.get("catalog_products").findOne.mockResolvedValue(record);
+    collections.get("catalog_products").updateOne.mockResolvedValue({ matchedCount: conflict ? 0 : 1 });
+    collections.get("catalog_product_versions").insertOne = vi.fn(); collections.get("audit_logs").insertOne = vi.fn();
+    const action = storage.mutateCatalogRecipe(user.id, record.id, recipeReview());
+    if (conflict) await expect(action).rejects.toMatchObject({ code: "STATE_CONFLICT" }); else expect((await action).version).toBe(2);
+    expect(collections.get("catalog_products").updateOne.mock.calls[0][0]).toEqual({ id: record.id, version: 1 });
+    expect(collections.get("catalog_products").updateOne.mock.calls[0].at(-1)).toEqual({ session });
+    if (conflict) expect(collections.get("audit_logs").insertOne).not.toHaveBeenCalled();
+    else for (const name of ["catalog_product_versions", "audit_logs"]) expect(collections.get(name).insertOne.mock.calls[0].at(-1)).toEqual({ session });
+    expect(session.withTransaction).toHaveBeenCalledOnce(); expect(session.endSession).toHaveBeenCalledOnce();
+  });
+  it("does not fall back to unscoped Mongo writes if recipe transactions are unavailable", async () => {
+    const { collections, session } = await mongo(); const record = pendingRecipe();
+    session.withTransaction.mockRejectedValueOnce(new Error("Transactions unavailable"));
+    await expect(storage.mutateCatalogRecipe(user.id, record.id, recipeReview())).rejects.toThrow();
+    expect(collections.get("catalog_products").updateOne).not.toHaveBeenCalled(); expect(session.endSession).toHaveBeenCalledOnce();
+  });
+  it.each([false, true])("pins PostgreSQL recipe/versions/audit to one connection and rolls back CAS refusal=%s", async (conflict) => {
+    const poolQuery = await postgres(); const record = pendingRecipe();
+    const query = vi.fn(async (sql) => {
+      if (sql.includes("SELECT") && sql.includes("FROM users")) return { rows: [{ ...user, role: "MODERATOR" }] };
+      if (sql.includes("SELECT") && sql.includes("FROM catalog_products")) return { rows: [{ id: record.id, owner_user_id: user.id, name: record.name,
+        facts_json: record.facts, nutrients_json: record.nutrients, version: 1, created_at: VERSION, updated_at: VERSION, status: "pending" }] };
+      return { rows: [], rowCount: conflict && sql.includes("UPDATE catalog_products") ? 0 : 1 };
+    });
+    const release = vi.fn(); drivers.pool.connect = async () => ({ query, release });
+    const action = storage.mutateCatalogRecipe(user.id, record.id, recipeReview());
+    if (conflict) await expect(action).rejects.toMatchObject({ code: "STATE_CONFLICT" }); else expect((await action).version).toBe(2);
+    expect(query.mock.calls.some(([sql]) => sql.includes("catalog_products") && sql.includes("FOR UPDATE"))).toBe(true);
+    expect(query.mock.calls.find(([sql]) => sql.includes("UPDATE catalog_products"))[0]).toContain("AND version=$11");
+    expect(query).toHaveBeenCalledWith(conflict ? "ROLLBACK" : "COMMIT");
+    expect(query.mock.calls.some(([sql]) => sql.includes("INSERT INTO audit_logs"))).toBe(!conflict);
+    expect(poolQuery).not.toHaveBeenCalled(); expect(release).toHaveBeenCalledOnce();
+  });
+});
 const commands = [
   { name: "add", run: () => storage.addMealEntries("A", [{ ...meal.items[0], id: "new-food" }]) },
   { name: "delete", run: () => storage.removeMealEntry("A", "receipt-food") },

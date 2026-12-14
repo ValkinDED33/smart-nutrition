@@ -1,4 +1,4 @@
-import { AuthApiError, StateApiError, calculateMealTotalNutrients } from "../lib/domain.mjs";
+import { AuthApiError, StateApiError, PlatformApiError, calculateMealTotalNutrients } from "../lib/domain.mjs";
 import { publicCompanionState } from "../services/companionProgressPolicy.mjs";
 import { readJsonBody, sendError, sendJson } from "../lib/http.mjs";
 
@@ -288,6 +288,35 @@ export const createStateController = ({
           limit: url.searchParams.get("limit") ?? undefined,
         }),
       });
+    },
+
+    listSharedRecipes: async ({ response, auth, url }) => {
+      assertStateRequestOwner(auth, url, true); response.setHeader("Cache-Control", "no-store");
+      sendJson(response, 200, await platformService.listRecipePublications(auth.user, "public", {
+        expectedUserId: url.searchParams.get("expectedUserId"), search: url.searchParams.get("q") ?? "", afterId: url.searchParams.get("after") ?? "",
+      }));
+    },
+    listOwnRecipePublications: async ({ response, auth, url }) => {
+      assertStateRequestOwner(auth, url, true); response.setHeader("Cache-Control", "no-store");
+      sendJson(response, 200, await platformService.listRecipePublications(auth.user, "own", {
+        expectedUserId: url.searchParams.get("expectedUserId"), afterId: url.searchParams.get("after") ?? "",
+      }));
+    },
+    getOwnRecipePublication: async ({ response, auth, url, params }) => {
+      assertStateRequestOwner(auth, url, true); response.setHeader("Cache-Control", "no-store");
+      let sourceId;
+      try { sourceId = decodeURIComponent(params.sourceTemplateId); } catch { throw new PlatformApiError("INVALID_FOOD_SUBMISSION", "Invalid source dish."); }
+      sendJson(response, 200, await platformService.getOwnRecipePublication(auth.user, sourceId, url.searchParams.get("expectedUserId")));
+    },
+    submitRecipePublication: async ({ request, response, auth, url }) => {
+      assertStateRequestOwner(auth, url, true); const body = await readJsonBody(request, bodyLimitBytes);
+      response.setHeader("Cache-Control", "no-store");
+      sendJson(response, 200, await platformService.submitRecipePublication(auth.user, body));
+    },
+    withdrawRecipePublication: async ({ request, response, auth, url, params }) => {
+      assertStateRequestOwner(auth, url, true); const body = await readJsonBody(request, bodyLimitBytes);
+      response.setHeader("Cache-Control", "no-store");
+      sendJson(response, 200, await platformService.withdrawRecipePublication(auth.user, params.publicationId, body));
     },
 
     getWeightHistory: async ({ response, auth }) => {

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { useSelector, useDispatch } from "react-redux";
 import {
   Alert,
@@ -12,13 +12,12 @@ import {
 } from "@mui/material";
 import type { AppDispatch } from "../../app/store";
 import type { RootState } from "../../app/store";
-import { publishCommunityPost } from "../community/communitySlice";
 import { selectMealItems } from "./selectors";
 import { useLanguage } from "../../shared/language";
 import { addDays, formatLocalDateKey, getLocalDateKey } from "../../shared/lib/date";
 import { selectInputValue } from "../../shared/lib/inputSelection";
 import { getProductDisplayName } from "@domain/products/productDisplay";
-import type { MealEntry, MealType } from "@domain/meal/types";
+import type { MealEntry, MealTemplate, MealType } from "@domain/meal/types";
 import { EmptyState, SectionCard } from "@shared/ui";
 import type { AppLanguage } from "@shared/types/i18n";
 import {
@@ -28,6 +27,7 @@ import {
 } from "./mealCloudSync";
 import { useMealActionFeedback } from "./useMealActionFeedback";
 import { captureRemoteStateOwner } from "@shared/lib/remoteStateCache";
+const RecipePublicationDialog = lazy(() => import("./RecipePublicationDialog").then((module) => ({ default: module.RecipePublicationDialog })));
 
 const mealTypeOrder: MealType[] = ["breakfast", "lunch", "dinner", "snack"];
 const COMMON_KCAL_KEY = "common.kcal";
@@ -291,6 +291,7 @@ export const MealDayOverview = () => {
   const [currentDate, setCurrentDate] = useState(() => new Date());
   const [editingItem, setEditingItem] = useState<MealEntry | null>(null);
   const [showEditPanel, setShowEditPanel] = useState(false);
+  const [publication, setPublication] = useState<MealTemplate | null>(null);
   const [owner] = useState(captureRemoteStateOwner);
   const editorRevisionRef = useRef(0);
   useEffect(() => () => { editorRevisionRef.current += 1; }, []);
@@ -443,30 +444,8 @@ export const MealDayOverview = () => {
       return;
     }
 
-    const calories = entries.reduce(
-      (sum, item) => sum + (item.product.nutrients.calories * item.quantity) / 100,
-      0
-    );
-    const protein = entries.reduce(
-      (sum, item) => sum + (item.product.nutrients.protein * item.quantity) / 100,
-      0
-    );
-    const ingredients = entries.map((item) => getProductDisplayName(item.product, appLanguage));
-
-    dispatch(
-      publishCommunityPost({
-        type: "experience",
-        title: `${getMealLabel(mealLabels, mealType)} · ${calories.toFixed(0)} ${t(
-          COMMON_KCAL_KEY
-        )}`,
-        body: `${copy.shared}: ${ingredients.join(", ")}. Protein: ${protein.toFixed(1)} ${t(
-          "common.g"
-        )}.`,
-        authorId: user.id,
-        authorName: user.name,
-        ingredients,
-      })
-    );
+    setPublication({ id: `shared-dish-${globalThis.crypto.randomUUID()}`, name: getMealLabel(mealLabels, mealType), mealType,
+      items: entries.map(({ product, quantity }) => ({ product, quantity })), createdAt: new Date().toISOString() });
   };
 
   if (!owner.isCurrent()) return null;
@@ -678,6 +657,7 @@ export const MealDayOverview = () => {
             isSavingAction(`delete-${editingItem?.id}`))
         }
       />
+      {publication && <Suspense fallback={null}><RecipePublicationDialog template={publication} requiresSave onClose={() => setPublication(null)} /></Suspense>}
     </>
   );
 };

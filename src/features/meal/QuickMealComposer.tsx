@@ -1,5 +1,5 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react";
-import { useDispatch, useSelector } from "react-redux";
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { shallowEqual, useDispatch, useSelector } from "react-redux";
 import { useQuery } from "@tanstack/react-query";
 import {
   Alert,
@@ -49,6 +49,7 @@ import {
   type QuickMealComposerRow,
 } from "./quickMealComposerModel";
 import type { MealEntry } from "@domain/meal/types";
+import { captureRemoteStateOwner } from "@shared/lib/remoteStateCache";
 
 const CatalogContributionCard = lazy(() =>
   import("@features/platform/CatalogContributionCard").then((module) => ({
@@ -63,6 +64,12 @@ const formatSummaryMacro = (
 ) => `${label} ${value.toFixed(1)} ${gramLabel}`;
 
 interface Props {
+  mealType: MealType;
+}
+
+interface ComposerSaveAttempt {
+  entries: MealEntry[];
+  rows: QuickMealComposerRow[];
   mealType: MealType;
 }
 
@@ -144,6 +151,11 @@ const getComposerStatusCopy = (language: AppLanguage): ComposerStatusCopy => {
 };
 
 export const QuickMealComposer = ({ mealType }: Props) => {
+  const [owner] = useState(captureRemoteStateOwner);
+  const mounted = useRef(false);
+  const inFlight = useRef(false);
+  const retryAttempt = useRef<ComposerSaveAttempt | null>(null);
+  const entryIntents = useRef(new Map<string, MealEntry>());
   const dispatch = useDispatch<AppDispatch>();
   const { appLanguage, t } = useLanguage();
   const copy = getComposerStatusCopy(appLanguage);
@@ -157,7 +169,7 @@ export const QuickMealComposer = ({ mealType }: Props) => {
     allergies: state.profile.allergies,
     excludedIngredients: state.profile.excludedIngredients,
     adaptiveMode: state.profile.adaptiveMode,
-  }));
+  }), shallowEqual);
   const [rows, setRows] = useState<QuickMealComposerRow[]>(() => [
     createQuickMealComposerRow(),
   ]);
@@ -167,13 +179,18 @@ export const QuickMealComposer = ({ mealType }: Props) => {
   const [saveState, setSaveState] = useState(() =>
     createInitialQuickMealSaveState()
   );
+  const workingRows = useRef(rows);
+  const currentMealType = useRef(mealType);
+  useLayoutEffect(() => { workingRows.current = rows; currentMealType.current = mealType; }, [rows, mealType]);
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
+  const isCurrentView = useCallback(() => mounted.current && Boolean(owner.ownerUserId) && owner.isCurrent(), [owner]);
   const activeRow = rows.find((row) => row.id === activeRowId) ?? rows[0] ?? null;
   const activeSearchText = activeRow?.productQuery.trim() ?? "";
   const shouldLookupProducts = debouncedSearchText.trim().length >= 2;
   const productsQuery = useQuery({
-    queryKey: ["composer-products", debouncedSearchText],
-    queryFn: () => searchProducts(debouncedSearchText),
-    enabled: shouldLookupProducts,
+    queryKey: ["composer-products", owner.ownerUserId, owner.epoch, debouncedSearchText],
+    queryFn: () => searchProducts(debouncedSearchText, owner),
+    enabled: shouldLookupProducts && Boolean(owner.ownerUserId) && owner.isCurrent(),
     retry: 1,
     refetchOnWindowFocus: false,
     staleTime: 60_000,
@@ -238,34 +255,57 @@ export const QuickMealComposer = ({ mealType }: Props) => {
     setActiveRowId(nextRow.id);
   };
 
-  const saveEntries = useCallback(async (entries: MealEntry[]) => {
-    if (entries.length === 0) {
+  const saveEntries = useCallback(async (attempt: ComposerSaveAttempt) => {
+    if (attempt.entries.length === 0 || inFlight.current || !isCurrentView()) {
       return;
     }
 
+    const { entries } = attempt;
+    inFlight.current = true;
+    retryAttempt.current = attempt;
     setSaveState({ status: "saving", entries });
 
     try {
       await addMealEntriesToCloud(dispatch, meal, entries);
+      if (!isCurrentView()) return;
+      retryAttempt.current = null;
+      for (const row of attempt.rows) entryIntents.current.delete(row.id);
+      // Remove only submitted, unchanged rows; later edits and unfinished rows stay.
+      const remaining = currentMealType.current === attempt.mealType
+        ? workingRows.current.filter((row) => !attempt.rows.includes(row))
+        : workingRows.current;
+      const nextRows = remaining.length ? remaining : [createQuickMealComposerRow()];
+      setRows(nextRows);
+      setActiveRowId((current) => nextRows.some((row) => row.id === current) ? current : nextRows[0]?.id ?? null);
+      setSaveState({ status: "saved", entryCount: entries.length });
     } catch {
+      if (!isCurrentView()) return;
       setSaveState({
         status: "failed",
         entries,
         message: copy.mealSaveFailed,
       });
-      return;
+    } finally {
+      inFlight.current = false;
     }
-
-    const nextRow = createQuickMealComposerRow();
-    setRows([nextRow]);
-    setActiveRowId(nextRow.id);
-    setSaveState({ status: "saved", entryCount: entries.length });
-  }, [copy.mealSaveFailed, dispatch, meal]);
+  }, [copy.mealSaveFailed, dispatch, isCurrentView, meal]);
 
   const handleSaveMeal = async () => {
-    const entries = buildQuickMealEntryDrafts(rows, mealType, createMealEntryDraft);
+    if (!isCurrentView() || inFlight.current) return;
+    const previous = retryAttempt.current;
+    if (previous?.mealType === mealType && previous.rows.every((row) => rows.includes(row)) &&
+      rows.filter((row) => row.product && typeof row.quantity === "number" && row.quantity > 0).length === previous.rows.length) {
+      await saveEntries(previous); return;
+    }
+    const submittedRows = rows.filter((row) => row.product && typeof row.quantity === "number" && row.quantity > 0);
+    const entries = buildQuickMealEntryDrafts(submittedRows, mealType, (input, rowId) => {
+      const previousEntry = entryIntents.current.get(rowId);
+      const entry = previousEntry ? { ...previousEntry, ...input } : createMealEntryDraft(input);
+      entryIntents.current.set(rowId, entry);
+      return entry;
+    });
 
-    await saveEntries(entries);
+    await saveEntries({ entries, rows: submittedRows, mealType });
   };
 
   const hasValidMealRows = hasValidComposerMealRows(rows);
@@ -304,6 +344,8 @@ export const QuickMealComposer = ({ mealType }: Props) => {
       productQuery: getProductLabel(product),
     });
   };
+
+  if (!owner.isCurrent()) return null;
 
   return (
     <Paper
@@ -364,7 +406,7 @@ export const QuickMealComposer = ({ mealType }: Props) => {
                 <Button
                   color="inherit"
                   size="small"
-                  onClick={() => void saveEntries(saveState.entries)}
+                  onClick={() => { if (retryAttempt.current) void saveEntries(retryAttempt.current); }}
                   sx={{ textTransform: "none", fontWeight: 900 }}
                 >
                   {copy.retryMealSave}

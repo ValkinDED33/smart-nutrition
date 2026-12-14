@@ -1,6 +1,6 @@
 # Smart Nutrition Execution Roadmap
 
-Updated: 2026-12-13. Baseline: master `b75a66c`.
+Updated: 2026-12-14. Planning baseline: master `b75a66c`.
 
 This consolidated plan incorporates the owner's full plan dated 2026-12-12.
 It extends the earlier goals; it does not cancel unfinished work. Historical
@@ -523,6 +523,191 @@ local batches alongside Stages 1-2; safety blockers take priority.
   Native DB, phone/PWA/WebView, real camera, live Telegram and deployed acceptance
   remain open. No automatic unsent-input, multi-row composer, photo/camera restore
   or raw media retention is claimed; all earlier roadmap goals are retained.
+
+### D2 Production Checkpoint: 2026-12-14
+
+- The owner's pushed commit `7da10a8392ad889aacd27a0c6c891848983a9ecc` passed
+  GitHub Actions quality run #5 (49232122775); the matching Vercel production
+  deployment is READY. Read-only live frontend/backend checks passed 23/23.
+- The approved real-account browser scenario passed six checks at 390x900px:
+  login, explicit draft save, F5/session restore with the exact quantity, one
+  canonical intake with atomic draft consumption, F5 food restore, and cleanup.
+  Only one temporary QA food entry was created. Original food/library data stayed
+  unchanged; a separate receipt read confirmed zero remaining QA records. Server
+  rewards and bounded idempotency receipts were not manually rolled back.
+- Corrected the live audit's stale plain-text canonical-link expectation to
+  require the existing llms.txt Markdown H1/link; public-only and cloud-truth
+  checks remain intact. Temporary probe removed; no tracked credentials, browser
+  state, screenshots or QA data. No agent commit, push or deploy in this pass.
+- Full local quality gate rerun passed: lint 0/0, 3268 tests in 297 files, build,
+  contracts 182/182 and every existing audit; zero security vulnerabilities.
+- Detailed evidence and the rejected initial zero-nutrient test fixture are in
+  `docs/MEAL_INTAKE_DRAFTS_D2_PLAN_2026-12-13.md`. The bounded D2 production path is
+  accepted, but this does not certify native QA databases, phone/PWA/WebView,
+  camera or Telegram. Multi-row/photo drafts and never-confirmed inputs remain
+  deferred; earlier roadmap and product goals remain active.
+
+### Food Session And Composer Local Checkpoint: 2026-12-14
+
+- Reproduced cross-session product-cache/history leaks and composer late-response,
+  duplicate-click and stale-account submissions with failing interaction tests.
+  The existing remote-state owner now exposes its session epoch, not a second
+  session store or browser persistence key.
+- All five existing food query surfaces use owner/session-scoped React Query
+  keys: search, quick composer, command center, nutrition library and smart
+  recommendations. Search rejects obsolete callbacks before transport and late
+  responses before returning products. In-memory history/category changes also
+  require their originating current session. Same-session navigation caching stays.
+- This does NOT privatize the shared catalog. Backend visibility/moderation rules
+  and approved public records are unchanged. A real isolated SQLite scenario
+  proves author submission -> moderator approval -> another user's search/intake
+  -> database restart, while the author's diary remains unchanged. Pending
+  submissions are not exposed to another ordinary user; self-approval is refused.
+- Composer keeps a synchronous pending lock, frozen explicit retries and stable
+  per-row entry identities for corrected unsuccessful submissions. A successful
+  response removes only unchanged submitted rows: newer edits, unfinished rows,
+  replacement views and a changed meal context remain intact. Success still comes
+  only from the existing cloud meal command. No new writer or backend contract.
+- Regression coverage includes other-account/same-account-relogin cache isolation,
+  all five real query surfaces, shared approved products, history, late responses,
+  correction/retry identity, duplicate clicks, unfinished/newer rows, unmount and
+  meal-context changes. This is local implementation, not a new CI/deploy verdict.
+- Full npm run quality passed with exit 0: lint 0/0, 3297 tests in 300 files,
+  build, contracts 182/182, SEO 19/19, security 0 vulnerabilities, dependency,
+  cycle, dead-code, bundle and architecture audits (859 modules, 3610 dependencies,
+  0 violations). There are 29 additional tests over the D2 acceptance baseline.
+  Initial payload: 1131.80 KiB, 3 initial assets, 161 JS chunks; no new heavy
+  vendor on the initial route. Two existing Zod annotation warnings remain.
+- No multi-row cloud draft recovery, automatic input saving, media retention,
+  product moderation bypass, new dependencies or AI/provider changes. Production
+  data was not used for this package; native DB/device/PWA/Telegram limits remain.
+- No fresh visual-browser, physical-device or production acceptance was performed
+  for these local fixes. Temporary SQLite fixtures were removed, Git diff checks
+  passed, and no credentials, attachments, logs, databases or build output are
+  tracked. No agent commit, push or deployment; CI run #5 covers the prior commit.
+
+### Shared Catalog And Recipe Publication: Approved Package
+
+Owner requirement recorded on 2026-12-14: the product database is shared, not a
+private catalog per user. A product contributed to the existing shared catalog
+must be discoverable and usable by other users under its server visibility rules.
+Personal meal history, favorites, drafts and pending submissions remain private.
+Recipe sharing is voluntary and requires admin/moderator review before publication.
+
+Gap confirmed before this package: `MealDayOverview.handleShareMealType` dispatched the legacy
+`publishCommunityPost` reducer. The current community API exposes direct messaging
+and a read-only archive, not a reviewed global recipe publication contract. A
+per-account post/status is NOT evidence that another user can find the recipe.
+The legacy action must not be certified as working public recipe sharing.
+
+Separate package approved by the owner on 2026-12-14:
+
+1. Keep the existing personal MealTemplate as the owner's reusable dish. Explicit
+   Share opens a review of the recipe contents; no automatic publication after
+   saving food, saving a template or generating an AI recipe. Do not copy health,
+   family, private diary or profile data into the publication payload.
+2. Extend the existing shared catalog/moderation boundary with a typed recipe
+   publication and version contract after inspecting its storage fields. Reuse
+   current ownership, audit, permissions and canonical food commands; never create
+   a second recipe/community catalog or write publication through a whole snapshot.
+3. Use server-owned private/pending/approved/rejected/withdrawn lifecycle semantics.
+   Only OWNER/ADMIN/MODERATOR can review; ordinary users cannot self-approve or
+   expose pending/rejected records. A refusal has an author-visible reason.
+4. Require review of changed recipe content. An approved public version does not
+   change silently while a revision is pending. An author may withdraw publication;
+   this must not delete other users' already saved personal copies or food history.
+5. Add discoverable approved recipes to the existing recipe search/library path.
+   Another user can save a personal copy using the existing template API, or
+   explicitly confirm an intake using existing meal commands. Saving a recipe
+   must never be reported as eating it or as modifying the shared original.
+6. Replace legacy Share only when the server returns a verified publication
+   receipt. Include idempotent submissions, owner/version guards, concurrent review
+   conflicts, honest pending/error/retry states, UK/PL/EN and compact phone layouts.
+7. Prove author A -> reviewer -> reader B, rejected/unauthorized access, revision,
+   withdrawal, persistence/reload and no duplicate intake in isolated tests. Run
+   the full quality gate. Do not claim native Mongo/Postgres or production
+   acceptance without the required separate environments and authorization.
+
+The preceding session/composer fix did not implement recipe publication. The
+separately approved implementation and its local evidence are recorded below.
+No voice, payment, new AI runtime, raw media storage, commit, push or deployment
+is authorized by this package. Earlier approved roadmap goals remain active.
+
+#### Local Implementation And Acceptance: 2026-12-14
+
+- Recipe publications extend the existing shared catalog's facts/version/audit
+  records; no second catalog, database table or collection was introduced.
+  A shared bounded contract removes media and unknown product/profile fields.
+- The existing diary Share and personal-dish library open an explicit publication
+  editor. A private template is saved through the canonical API when necessary;
+  only a verified server receipt confirms submission, never a community reducer.
+- Fresh server ownership/roles, optimistic versions, bounded idempotency receipts,
+  transactional publication/version/audit writes, and safe unavailable errors
+  protect submit, review and withdrawal. Only OWNER/ADMIN/MODERATOR can review;
+  rejection requires a reason. No nontransactional Mongo fallback is permitted.
+- Public readers receive only the approved snapshot. Pending/rejected edits do
+  not replace it; withdrawal hides it without deleting readers' personal copies
+  or diary entries. Recipe records are excluded from ordinary product searches
+  and cannot be reviewed through the ordinary product-review endpoint.
+- Existing Recipes now includes Shared recipes and My publications; the existing
+  admin moderation queue includes recipe review. UK/PL/EN, both themes, bounded
+  pagination, Unicode title search, pending/error/retry/conflict states and 44px
+  primary controls are implemented. Mobile tab labels wrap instead of clipping.
+- Save to my dishes uses the existing private template API, not an intake command.
+  Copy identifiers include the reader because SQL template IDs are global; two
+  readers can independently save the same approved version. Eating remains an
+  explicit action through the existing library and canonical meal-state API.
+- Tests cover private/public separation, revisions, rejection/withdrawal, fresh
+  permissions, owner binding, competing decisions, identical concurrent retries,
+  rollback, restart/restore, pagination, Unicode search and defensive receipts.
+  PostgreSQL/Mongo driver contract tests check transaction/session/CAS behavior.
+- Local Chromium component-flow acceptance passed 18 combinations: 320/390/1280px,
+  light/dark, UK/PL/EN. Synthetic accounts used real local authentication, HTTP
+  routes and isolated SQLite: submit -> F5 -> pending hidden from another reader
+  -> moderator approval -> personal copy -> explicit diary intake -> withdrawal.
+  Reader copies/history survived withdrawal; tab hit areas and arrow/Enter focus
+  passed, with no horizontal overflow, browser errors or external requests.
+  Mobile/desktop screenshots were visually inspected. This is not a full app-shell,
+  physical-device, scanner-camera, PWA-update or Telegram acceptance run.
+- Full `npm run quality` passed: lint 0 warnings/0 errors, 3345 tests in 303 files,
+  build, bundle, SEO (19), dependencies/security (0 vulnerabilities), cycles,
+  dead-code, architecture (867 modules/3690 dependencies), contracts 184/184.
+  Initial payload is 1131.91 KiB, 3 initial assets, 166 JS chunks; the existing
+  large lazy 3D chunk remains accepted. Two pre-existing Zod annotation warnings
+  remain. New recipe screens stay lazy; no dependencies/providers were changed.
+- Native Mongo replica-set/PostgreSQL acceptance and production smoke remain
+  unverified without separate test databases/deployment authorization. Deploy
+  frontend/backend together, then verify the approved synthetic-account journey;
+  previous CI run #5 does not certify these uncommitted changes. Temporary browser
+  fixtures, screenshots and isolated SQLite data were removed. No commit/push/deploy.
+
+### Shared Catalog Follow-Up: Complete Mongo Search Reads
+
+- Reproduced a false-empty lookup: Mongo selected only the newest 500 catalog
+  documents before applying search, ownership and status filters. Older approved
+  shared products, personal submissions and filtered moderation results could
+  therefore disappear even though they existed in the canonical database.
+- The existing Mongo reader now iterates its cursor until the requested number
+  of matching results or exhaustion. It pushes safe visibility/owner predicates
+  into the existing indexed query, preserves status normalization and exact
+  literal/Unicode matching, and never materializes the entire catalog array.
+  Cursor cleanup covers early completion, exhaustion and failed reads; failures
+  propagate instead of becoming successful empty results. No writer/API changed.
+- Eleven isolated driver-contract regressions cover records beyond the old cap,
+  UK/PL/EN, brand/barcode/category tokens, literal punctuation, private/rejected
+  records, legacy pending normalization, moderator permission, result limits,
+  query ownership and cursor lifecycle. They do not certify a native Mongo server.
+- Full `npm run quality` passed: lint 0/0, 3356 tests in 304 files, build, bundle,
+  SEO 19/19, dependencies/security (0 vulnerabilities), cycles, dead-code,
+  architecture (868 modules/3697 dependencies, 0 violations), contracts 184/184.
+  Frontend bundle remains unchanged: 1131.91 KiB, 3 initial assets, 166 JS chunks;
+  the two existing Zod annotation warnings remain. No UI/AI/dependency changes.
+- Existing duplicate suggestions still independently preselect 250 candidate
+  products in all three adapters. Their completeness is the next scoped catalog
+  audit/fix, not covered by this search-read acceptance. Native DB performance,
+  production, real-device/PWA/WebView and live Telegram checks remain unverified.
+- Previous local publication/session work is preserved. No production data was
+  used; isolated temporary test folders were removed. No commit/push/deploy.
 
 ## Retained Product Depth And Ecosystem Backlog
 

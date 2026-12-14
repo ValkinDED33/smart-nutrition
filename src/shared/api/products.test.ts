@@ -4,6 +4,7 @@ import {
   ProductLookupError,
   searchProducts,
 } from "./products";
+import { captureRemoteStateOwner, setCachedRemoteStateOwner } from "../lib/remoteStateCache";
 
 const authMock = vi.hoisted(() => ({
   getRemoteAuthBaseUrl: vi.fn(() => "https://api.example.com/api"),
@@ -20,6 +21,8 @@ const PRODUCT_LOOKUP_PROVIDER_FAILURE_STATUS = 502;
 const PROVIDER_UNAVAILABLE_MESSAGE = "Provider unavailable.";
 const PRODUCT_LOOKUP_AUTH_REQUIRED_MESSAGE =
   "Sign in is required before the online product catalog can be checked.";
+const AUTH_REQUIRED_CODE = "PRODUCT_LOOKUP_AUTH_REQUIRED";
+const SHARED_OATS_QUERY = "shared oats";
 const PRODUCT_LOOKUP_UNAVAILABLE_MESSAGE =
   "The online product catalog is temporarily unavailable. Try again in a moment.";
 const PRODUCT_LOOKUP_FAILED_MESSAGE =
@@ -48,6 +51,7 @@ describe("products api", () => {
   });
 
   afterEach(() => {
+    setCachedRemoteStateOwner(null);
     vi.unstubAllGlobals();
   });
 
@@ -284,5 +288,31 @@ describe("products api", () => {
       code: "PRODUCT_LOOKUP_BACKEND_UNAVAILABLE",
       message: PRODUCT_LOOKUP_UNAVAILABLE_MESSAGE,
     });
+  });
+
+  it.each(["other-account", "same-account-relogin"])("rejects a stale session before starting lookup after %s", async (transition) => {
+    setCachedRemoteStateOwner("catalog-reader-a"); const owner = captureRemoteStateOwner();
+    setCachedRemoteStateOwner(null); setCachedRemoteStateOwner(transition === "other-account" ? "catalog-reader-b" : owner.ownerUserId);
+    const fetchMock = vi.fn(); vi.stubGlobal("fetch", fetchMock);
+    await expect(searchProducts(SHARED_OATS_QUERY, owner)).rejects.toMatchObject({ code: AUTH_REQUIRED_CODE });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("rejects a late response from the previous session without returning its products", async () => {
+    let resolve!: (response: Response) => void;
+    vi.stubGlobal("fetch", vi.fn().mockReturnValue(new Promise<Response>((done) => { resolve = done; })));
+    setCachedRemoteStateOwner("late-catalog-reader");
+    const pending = searchProducts("private pending food");
+    const result = expect(pending).rejects.toMatchObject({ code: AUTH_REQUIRED_CODE });
+    setCachedRemoteStateOwner("next-catalog-reader");
+    resolve(new Response(JSON.stringify({ items: [createProductPayload({ status: "pending" })] }), { status: 200 }));
+    await result;
+  });
+
+  it("keeps approved shared catalog products available to different users", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockImplementation(async () => new Response(JSON.stringify({ items: [createProductPayload()] }), { status: 200 })));
+    setCachedRemoteStateOwner("shared-reader-a"); const first = await searchProducts(SHARED_OATS_QUERY);
+    setCachedRemoteStateOwner("shared-reader-b"); const second = await searchProducts(SHARED_OATS_QUERY);
+    expect(first).toEqual(second); expect(second[0]?.status).toBe("approved");
   });
 });

@@ -25,6 +25,7 @@ import { getProductPortionPresets, formatProductPortion } from "@domain/products
 import { productMatchesPreferences } from "@domain/user/preferences";
 import type { AppDispatch, RootState } from "../../app/store";
 import { searchProducts } from "../../shared/api/products";
+import { captureRemoteStateOwner } from "@shared/lib/remoteStateCache";
 import { selectInputValue } from "../../shared/lib/inputSelection";
 import { useLanguage } from "../../shared/language";
 import {
@@ -316,10 +317,11 @@ export const FoodCommandCenter = ({
     return () => window.clearTimeout(timeoutId);
   }, [feedback]);
 
+  const [lookupOwner] = useState(captureRemoteStateOwner);
   const productQuery = useQuery({
-    queryKey: ["food-command-products", debouncedQuery],
-    queryFn: () => searchProducts(debouncedQuery),
-    enabled: debouncedQuery.length >= 2,
+    queryKey: ["food-command-products", lookupOwner.ownerUserId, lookupOwner.epoch, debouncedQuery],
+    queryFn: () => searchProducts(debouncedQuery, lookupOwner),
+    enabled: debouncedQuery.length >= 2 && Boolean(lookupOwner.ownerUserId) && lookupOwner.isCurrent(),
     retry: 1,
     refetchOnWindowFocus: false,
     staleTime: 60_000,
@@ -516,6 +518,8 @@ export const FoodCommandCenter = ({
     setIsListening(true);
     recognition.start();
   };
+
+  if (!lookupOwner.isCurrent()) return null;
 
   return (
     <Paper

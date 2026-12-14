@@ -244,7 +244,8 @@ const inspectSeoDiscovery = async () => {
     "live AI discovery files describe public product only",
     llmsResponse.ok &&
       aiResponse.ok &&
-      llmsText.includes("Canonical site: https://www.smart-nutrition.club/") &&
+      /^# Smart Nutrition\s*$/m.test(llmsText) &&
+      llmsText.includes("Canonical site: [Smart Nutrition](https://www.smart-nutrition.club/)") &&
       llmsText.includes("Backend/cloud state is the source of truth") &&
       aiText.includes("LLM summary: https://www.smart-nutrition.club/llms.txt") &&
       protectedSitemapFragments.every((fragment) => !llmsText.includes(fragment)) &&
